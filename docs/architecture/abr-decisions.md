@@ -151,7 +151,7 @@ discards.
 | Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
 | Fetch window at the playhead plus the forward goal; buffer level as defined | On `main` | #1043 |
 | The source reports deliveries; the state machine accounts them into the player's statistics | On `main` (see "Where deliveries come from") | #1044 |
-| Web transport timing from Resource Timing | Not started | #1045 |
+| Web transport timing from Resource Timing | On `main` (see [web networking](web-networking.md)) | #1045 |
 | ABR simulator scenarios and a browser check of the demo presets | Not started | #1046 |
 
 Two defects found by the same browser runs are tracked separately: an automatic switch that leaves a hole of one or

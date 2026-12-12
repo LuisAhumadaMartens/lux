@@ -20,6 +20,7 @@ let pageOrigin;
 let mediaOrigin;
 let page;
 const streams = new Map();
+const throttled = { duration: 0 };
 const fixtures = new Map();
 const wasmTests = new Map();
 
@@ -81,6 +82,28 @@ before(async () => {
         "content-range": "bytes 5-13/14",
         "x-private": "hidden"
       }).end(request.headers.range || "missing");
+      return;
+    }
+    if (request.url === "/throttled") {
+      const chunk = Buffer.alloc(100 * 1024, 7);
+      response.writeHead(200, {
+        "access-control-allow-origin": "*",
+        "timing-allow-origin": "*",
+        "cache-control": "no-store"
+      });
+      response.flushHeaders();
+      const begin = performance.now();
+      let sent = 0;
+      const timer = setInterval(() => {
+        response.write(chunk);
+        sent += 1;
+        if (sent === 20) {
+          clearInterval(timer);
+          response.end();
+          throttled.duration = performance.now() - begin;
+        }
+      }, 50);
+      response.on("close", () => clearInterval(timer));
       return;
     }
     if (request.url !== "/stream" && request.url !== "/cancel") {
@@ -304,4 +327,32 @@ test("the web port passes the shared Penumbra transport suite", {
   assert.match(report, /\[\s+SKIPPED\s+\] 2 tests/, report);
   assert.match(report, /\[\s+SKIPPED\s+\].*SteppedTransportsDeliverNothingUntilDriven/, report);
   assert.match(report, /\[\s+SKIPPED\s+\].*DestroyingTheHandleCancelsTheRequest/, report);
+});
+
+test("a throttled 2 MB transfer is timed within 15 per cent while the page is busy", { timeout: 30000 }, async () => {
+  await page.evaluate(() => {
+    globalThis.busyTimer = setInterval(() => {
+      const end = performance.now() + 50;
+      while (performance.now() < end) {
+      }
+    }, 100);
+  });
+  try {
+    await start("/throttled");
+    await waitForEvent("ended");
+  } finally {
+    await page.evaluate(() => clearInterval(globalThis.busyTimer));
+  }
+  const result = await events();
+  const complete = result.find(event => event[0] === "complete")[1];
+  assert.equal(complete.bodyBytes, 20 * 100 * 1024);
+  const reported = complete.completion - complete.responseStart;
+  assert.ok(Math.abs(reported - throttled.duration) <= throttled.duration * 0.15,
+            `reported ${reported} ms against ${throttled.duration} ms at the server`);
+  const entry = await page.evaluate(url => {
+    const [last] = performance.getEntriesByName(url, "resource").slice(-1);
+    return { responseStart: last.responseStart, responseEnd: last.responseEnd };
+  }, `${mediaOrigin}/throttled`);
+  assert.equal(complete.completion, entry.responseEnd);
+  assert.equal(complete.responseStart, entry.responseStart);
 });

@@ -19,7 +19,10 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
     throw new TypeError("invalid fetch credentials mode");
   }
   const transfers = new Set();
+  const consumed = new WeakSet();
   let stopped = false;
+  const timingFor = (url, notBefore) => lastResourceTiming(url, notBefore, consumed);
+  const releaseBuffer = keepResourceTimingBuffer();
 
   function start(request, callbacks) {
     if (stopped) {
@@ -54,6 +57,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       resume: null,
       timeout: null,
       requestStart: performance.now(),
+      timingUrl: absoluteUrl(request.url),
       responseStart: null,
       bodyBytes: 0
     };
@@ -105,6 +109,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
         }
         init.signal = controller.signal;
         init.redirect = "follow";
+        transfer.timingUrl = absoluteUrl(url);
         transfer.timeout = setTimeout(() => controller.abort("connect timeout"), request.connectTimeoutMs);
         response = await fetchFunction(url, init);
       } catch (error) {
@@ -180,16 +185,25 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
         return;
       }
       transfer.terminal = true;
-      const completion = performance.now();
-      const timing = timingFor(request.url);
+      let completion = performance.now();
+      let responseStart = transfer.responseStart ?? completion;
+      const timing = timingFor(transfer.timingUrl, transfer.requestStart);
+      let cacheHit = false;
+      if (timing) {
+        consumed.add(timing);
+        responseStart = timing.responseStart > 0 ? timing.responseStart : timing.startTime;
+        completion = Math.max(timing.responseEnd, responseStart);
+        cacheHit = timing.transferSize === 0 && timing.decodedBodySize > 0;
+      }
       callbacks.complete({
         status: transfer.status ?? 0,
         requestStart: transfer.requestStart,
-        responseStart: transfer.responseStart ?? completion,
+        responseStart,
         completion,
         bodyBytes: transfer.bodyBytes,
         protocol: timing?.nextHopProtocol ? protocolFromName(timing.nextHopProtocol) : "unknown",
-        coarseTiming: true
+        coarseTiming: true,
+        cacheHit
       });
     };
 
@@ -233,6 +247,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
 
   function finish() {
     stopped = true;
+    releaseBuffer();
     for (const transfer of transfers) {
       transfer.cancelled = true;
       transfer.controller.abort();
@@ -303,7 +318,7 @@ function start(module, core, identifier, requestPointer, bodyPointer, bodySize) 
       core, identifier, metrics.status, metrics.requestStart, metrics.responseStart,
       metrics.completion, BigInt(metrics.bodyBytes),
       ["unknown", "http1_0", "http1_1", "http2", "http3"].indexOf(metrics.protocol),
-      metrics.coarseTiming ? 1 : 0),
+      metrics.coarseTiming ? 1 : 0, metrics.cacheHit ? 1 : 0),
     error: (code, detail) => module._lux_web_http_error(
       core, identifier,
       code === "DEADLINE_EXCEEDED" ? 1 : code === "FAILED_PRECONDITION" ? 2 : 0,
@@ -336,16 +351,75 @@ globalThis.LuxFetchTransport = Object.freeze({
   start
 });
 
+function absoluteUrl(url) {
+  try {
+    return new URL(url, globalThis.location?.href).href;
+  } catch {
+    return url;
+  }
+}
+
 function protocolFor(url) {
-  const timing = timingFor(url);
+  const timing = lastResourceTiming(url, 0, null);
   return timing?.nextHopProtocol ? protocolFromName(timing.nextHopProtocol) : "unknown";
 }
 
-function timingFor(url) {
+function lastResourceTiming(url, notBefore, consumed) {
   if (typeof performance === "undefined" || typeof performance.getEntriesByName !== "function") {
     return undefined;
   }
-  return performance.getEntriesByName(url, "resource").at(-1);
+  const entries = performance.getEntriesByName(url, "resource");
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry.startTime < notBefore) {
+      return undefined;
+    }
+    if (!consumed?.has(entry) && entry.responseEnd > 0) {
+      return entry;
+    }
+  }
+  return undefined;
+}
+
+const RESOURCE_TIMING_BUFFER_START = 1000;
+const RESOURCE_TIMING_BUFFER_LIMIT = 8000;
+const bufferStates = new WeakMap();
+
+function keepResourceTimingBuffer() {
+  if (typeof performance === "undefined" || typeof performance.setResourceTimingBufferSize !== "function" ||
+      typeof performance.addEventListener !== "function") {
+    return () => {};
+  }
+  const target = performance;
+  let state = bufferStates.get(target);
+  if (!state) {
+    state = { count: 0, size: RESOURCE_TIMING_BUFFER_START, listener: null };
+    bufferStates.set(target, state);
+  }
+  if (state.count === 0) {
+    state.size = RESOURCE_TIMING_BUFFER_START;
+    target.setResourceTimingBufferSize(state.size);
+    state.listener = () => {
+      if (state.size >= RESOURCE_TIMING_BUFFER_LIMIT) {
+        target.clearResourceTimings();
+      } else {
+        state.size *= 2;
+      }
+      target.setResourceTimingBufferSize(state.size);
+    };
+    target.addEventListener("resourcetimingbufferfull", state.listener);
+  }
+  state.count += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    state.count -= 1;
+    if (state.count === 0) {
+      target.removeEventListener("resourcetimingbufferfull", state.listener);
+      state.listener = null;
+    }
+  };
 }
 
 function protocolFromName(value) {

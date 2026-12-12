@@ -308,7 +308,7 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
 
   void Complete(uint32_t identifier, int status, double start, double response,
                 double completion, uint64_t body_bytes, int protocol,
-                bool coarse_timing) {
+                bool coarse_timing, bool cache_hit) {
     const std::shared_ptr<Transfer> transfer = Find(identifier);
     if (transfer == nullptr || transfer->cancelled.load() ||
         transfer->terminal.exchange(true)) {
@@ -323,6 +323,7 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
     metrics.completion = absl::Milliseconds(completion);
     metrics.body_bytes = body_bytes;
     metrics.coarse_timing = coarse_timing;
+    metrics.cache_hit = cache_hit;
     static_cast<void>(transfer->callbacks->OnComplete(std::move(metrics)));
   }
 
@@ -416,10 +417,10 @@ EMSCRIPTEN_KEEPALIVE void lux_web_http_chunk(uintptr_t core,
 EMSCRIPTEN_KEEPALIVE void lux_web_http_complete(
     uintptr_t core, uint32_t identifier, int status, double start,
     double response, double completion, uint64_t body_bytes, int protocol,
-    int coarse_timing) {
+    int coarse_timing, int cache_hit) {
   reinterpret_cast<FetchHttpTransport::Core*>(core)->Complete(
       identifier, status, start, response, completion, body_bytes, protocol,
-      coarse_timing != 0);
+      coarse_timing != 0, cache_hit != 0);
 }
 
 EMSCRIPTEN_KEEPALIVE void lux_web_http_error(uintptr_t core,
