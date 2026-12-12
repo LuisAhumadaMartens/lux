@@ -1,3 +1,4 @@
+import array
 import contextlib
 import io
 import json
@@ -105,7 +106,7 @@ class PlaybackEvidence(unittest.TestCase):
         self.checks = check.load_checks()
 
     def check_log(self, log):
-        return apple_hls_playback.check_playback(log, self.expectation, self.checks)
+        return apple_hls_playback.check_playback(evidence.read_log(log), self.expectation, self.checks)
 
     def test_playback_spanning_the_first_segment_boundary_is_accepted(self):
         log = evidence_log(extra=[("video_dropped", {"track": 1, "pts_us": 1, "reason": "late"})])
@@ -201,10 +202,38 @@ class ExitStatus(unittest.TestCase):
     def test_a_publisher_error_status_fails(self):
         self.assertEqual(self.run_main({}, assets.AssetError("404")), 1)
 
-    def test_both_apple_masters_are_manifest_entries(self):
-        ids = apple_hls_playback.APPLE_MASTERS
+    def test_apple_masters_are_manifest_entries(self):
+        ids = (*apple_hls_playback.APPLE_MASTERS, apple_hls_playback.SWITCH_MASTER)
         entries = manifest.select(manifest.load()["entries"], ids=ids, kinds=("remote",))
         self.assertEqual(sorted(entry["id"] for entry in entries), sorted(ids))
+
+
+class BipBopSwitch(unittest.TestCase):
+    @staticmethod
+    def signal(first_alternate=True, second_alternate=True, last_alternate=False):
+        silence = array.array("f", [0]) * 1764
+        signal = array.array("f", [0.5]) * 1764
+        pcm = bytearray()
+        for index in range(35 * 50):
+            second = index // 50
+            alternate = (10 <= second < 15 and first_alternate or
+                         20 <= second < 25 and second_alternate or
+                         30 <= second and last_alternate)
+            pcm.extend(signal if alternate or index % 50 < 3 else silence)
+        return pcm
+
+    def test_uses_the_audio_from_the_sink_across_the_video_switch(self):
+        self.assertEqual(apple_hls_playback.check_bipbop_signal(self.signal()), "6%, 100%, 100%, 6%")
+        for signal, start in [(self.signal(first_alternate=False), 10),
+                              (self.signal(second_alternate=False), 20),
+                              (self.signal(last_alternate=True), 30)]:
+            with self.subTest(start=start), self.assertRaisesRegex(assets.AssetError, f"at {start}"):
+                apple_hls_playback.check_bipbop_signal(signal)
+
+    def test_a_video_interruption_is_visible_even_if_playback_finishes(self):
+        log = evidence.read_log(evidence_log(video=(0, 35_000_000)))
+        with self.assertRaisesRegex(assets.AssetError, "video interrupted"):
+            apple_hls_playback.check_bipbop_video(log)
 
 
 if __name__ == "__main__":

@@ -426,7 +426,7 @@ endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
-  foreach(_id IN ITEMS apple-bipbop-advanced-ts-hls apple-bipbop-advanced-fmp4-hls)
+  foreach(_id IN ITEMS apple-bipbop-advanced-ts-hls apple-bipbop-advanced-fmp4-hls apple-bipbop-basic-16x9-hls)
     lux_add_test(NAME "conformance.apple_hls.${_id}"
       COMMAND "${Python3_EXECUTABLE}" "${_conformance_tools}/apple_hls_playback.py"
         "$<TARGET_FILE:lux-cli>" "${_id}"

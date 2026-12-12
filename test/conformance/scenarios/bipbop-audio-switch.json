@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "steps": [
+    {"after": {"event": "loadedmetadata"}, "do": "select_quality", "index": 0},
+    {"do": "play"},
+    {"after": {"position_us": 4000000}, "do": "select_audio", "index": 1},
+    {"after": {"position_us": 15000000}, "do": "select_quality", "index": 1},
+    {"after": {"position_us": 26000000}, "do": "select_audio", "index": 0},
+    {"after": {"position_us": 35000000}, "do": "quit"}
+  ]
+}

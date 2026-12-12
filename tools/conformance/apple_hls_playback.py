@@ -23,6 +23,8 @@ import evidence
 
 EXPECTATION = ROOT / "test" / "conformance" / "apple_hls_playback.expect.json"
 APPLE_MASTERS = ("apple-bipbop-advanced-ts-hls", "apple-bipbop-advanced-fmp4-hls")
+SWITCH_MASTER = "apple-bipbop-basic-16x9-hls"
+SWITCH_SCENARIO = ROOT / "test" / "conformance" / "scenarios" / "bipbop-audio-switch.json"
 PLAY_UNTIL_US = 7_000_000
 FIRST_SEGMENT_END_US = 6_000_000
 PAST_FIRST_SEGMENT_US = 6_500_000
@@ -102,8 +104,7 @@ class VariantHandler(http.server.BaseHTTPRequestHandler):
         return
 
 
-def check_playback(text, expectation, checks):
-    log = evidence.read_log(text)
+def check_playback(log, expectation, checks):
     results = evidence.evaluate(log, expectation, checks)
     if evidence.verdict(results, expectation) != evidence.PASSED:
         raise assets.AssetError(check.render(results, expectation).strip())
@@ -127,7 +128,7 @@ def run_variant(executable, url, scenario, log, expectation, checks):
         capture_output=True, text=True, errors="replace", check=False, timeout=VARIANT_TIMEOUT_S)
     if result.returncode:
         raise assets.AssetError(f"lux-cli exited with {result.returncode}\n{result.stderr.strip()}")
-    return check_playback(log.read_text(encoding="utf-8"), expectation, checks)
+    return check_playback(evidence.read_log(log.read_text(encoding="utf-8")), expectation, checks)
 
 
 def play_variants(executable, variants):
@@ -164,10 +165,67 @@ def play_variants(executable, variants):
     return 0 if successes == len(variants) else 1
 
 
+def check_bipbop_signal(pcm):
+    samples = memoryview(pcm).cast("f")
+    block_size = 44100 * 2 // 50
+    peaks = [max(map(abs, samples[start:start + block_size]))
+             for start in range(0, len(samples) - block_size + 1, block_size)]
+    first = next((index for index, peak in enumerate(peaks) if peak > 0.1), len(peaks))
+    fractions = []
+    for start, end, alternate in [(0, 3, False), (10, 14, True), (20, 24, True), (30, 34, False)]:
+        blocks = peaks[first + 50 * start:first + 50 * end]
+        if len(blocks) != 50 * (end - start):
+            raise assets.AssetError(f"audio ended before the {start}–{end} s observation")
+        fraction = sum(peak > 0.02 for peak in blocks) / len(blocks)
+        if alternate and fraction < 0.3:
+            raise assets.AssetError(f"expected alternate audio at {start}–{end} s, heard {fraction:.0%} activity")
+        if not alternate and not (0.02 <= fraction <= 0.15 and max(blocks) > 0.25):
+            raise assets.AssetError(f"expected muxed tones at {start}–{end} s, heard {fraction:.0%} activity")
+        fractions.append(f"{fraction:.0%}")
+    return ", ".join(fractions)
+
+
+def check_bipbop_video(log):
+    frames = log.of_kind("video_presented")
+    if not frames or frames[0].get("pts_us") > 500_000 or frames[-1].get("pts_us") < 34_500_000:
+        raise assets.AssetError("video did not span the audio round trip")
+    for left, right in zip(frames, frames[1:]):
+        delta = right.get("pts_us") - left.get("pts_us")
+        if delta < 0 or delta > 250_000 or right.time - left.time > 500_000_000:
+            raise assets.AssetError(f"video interrupted at {left.get('pts_us')} µs")
+    if not any(record.get("event") == "videotrackschange" and
+               15_000_000 <= record.get("current_time_us", 0) < 16_000_000
+               for record in log.of_kind("media_event")):
+        raise assets.AssetError("no video track change while alternate audio was playing")
+    if log.of_kind("seek"):
+        raise assets.AssetError("the audio round trip restarted playback")
+
+
+def play_audio_switch(executable, url):
+    with tempfile.TemporaryDirectory(prefix="lux-bipbop-") as directory:
+        log = pathlib.Path(directory) / "play.jsonl"
+        environment = {**os.environ, "SDL_AUDIO_DRIVER": "disk", "SDL_AUDIO_DISK_OUTPUT_FILE": "/dev/fd/1"}
+        result = subprocess.run(
+            [str(executable), "--headless", "--scenario", str(SWITCH_SCENARIO), "--evidence", str(log), url],
+            env=environment, capture_output=True, timeout=90)
+        diagnostics = result.stderr.decode(errors="replace")
+        if result.returncode:
+            raise assets.AssetError(f"lux-cli exited with {result.returncode}\n{diagnostics.strip()}")
+        if "format=F32LE channels=2 freq=44100" not in diagnostics:
+            raise assets.AssetError("expected 44.1 kHz stereo floating-point PCM from the SDL output")
+        playback = evidence.read_log(log.read_text(encoding="utf-8"))
+        summary = check_playback(playback, evidence.read_expectation(EXPECTATION.read_text(encoding="utf-8")),
+                                 check.load_checks())
+        check_bipbop_video(playback)
+        activity = check_bipbop_signal(result.stdout)
+        print(f"{summary}. Audible blocks before and after each selection: {activity}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("executable", type=pathlib.Path)
-    parser.add_argument("asset_id", choices=APPLE_MASTERS)
+    parser.add_argument("asset_id", choices=(*APPLE_MASTERS, SWITCH_MASTER))
     args = parser.parse_args()
     if assets.offline_from(os.environ):
         print("Offline mode skips Apple HLS playback")
@@ -175,12 +233,16 @@ def main():
     try:
         entry, = manifest.select(manifest.load()["entries"], ids=(args.asset_id,), kinds=("remote",))
         master_url, = entry["urls"]
-        variants = variant_manifests(master_url, assets.Network(timeout=10).prefix(master_url))
+        master = assets.Network(timeout=10).prefix(master_url)
+        if args.asset_id == SWITCH_MASTER:
+            return play_audio_switch(args.executable.resolve(), master_url)
+        variants = variant_manifests(master_url, master)
         return play_variants(args.executable.resolve(), variants)
     except assets.Unavailable as error:
         print(f"{args.asset_id}: {error}", file=sys.stderr)
         return assets.UNAVAILABLE
-    except (assets.AssetError, evidence.EvidenceError, manifest.ManifestError, OSError, ValueError) as error:
+    except (assets.AssetError, evidence.EvidenceError, manifest.ManifestError, OSError,
+            subprocess.TimeoutExpired, ValueError) as error:
         print(f"{args.asset_id}: {error}", file=sys.stderr)
         return 1
 

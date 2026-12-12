@@ -368,7 +368,9 @@ TEST(HlsParserTest, KeepsRenditionMetadataAndUnifiesSetsAcrossGroups) {
       "NAME=\"English CC\",LANGUAGE=\"en\",INSTREAM-ID=\"CC1\","
       "CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog\"\n"
       "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"muxed\",NAME=\"Muxed\","
-      "LANGUAGE=\"en\"\n"
+      "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"main\",NAME=\"Muxed\","
+      "LANGUAGE=\"en\",URI=\"audio-extra.m3u8\"\n"
       "#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS=\"avc1.64001f,mp4a.40.2\","
       "AUDIO=\"main\",CLOSED-CAPTIONS=\"cc\"\nvideo.m3u8\n"
       "#EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS=\"avc1.64001f,mp4a.40.2\","
@@ -393,6 +395,7 @@ TEST(HlsParserTest, KeepsRenditionMetadataAndUnifiesSetsAcrossGroups) {
   const auto* audio_extension =
       std::get_if<HlsTrackExtension>(&audio->tracks.front()->extension);
   ASSERT_NE(audio_extension, nullptr);
+  EXPECT_FALSE(audio->tracks.front()->IsMuxedAudio());
   EXPECT_EQ(audio_extension->associated_language, "es");
   EXPECT_EQ(audio_extension->channels, std::vector<std::string>{"6/JOC"});
   ASSERT_TRUE(parsed->hls.has_value());
@@ -408,9 +411,60 @@ TEST(HlsParserTest, KeepsRenditionMetadataAndUnifiesSetsAcrossGroups) {
   const SwitchingSet* video = period.FindSwitchingSet(HlsVideoSwitchingSetId());
   ASSERT_NE(video, nullptr);
   ASSERT_EQ(video->tracks.size(), 2U);
+  const HlsRenditionKey muxed_key{.type = RenditionType::kAudio,
+                                  .group_id = "muxed",
+                                  .name = "Muxed",
+                                  .language = "en",
+                                  .characteristics = ""};
+  const SwitchingSetId muxed_id = HlsRenditionSwitchingSetId(muxed_key);
+  const SwitchingSet* muxed_set = period.FindSwitchingSet(muxed_id);
+  ASSERT_NE(muxed_set, nullptr);
+  EXPECT_TRUE(muxed_set->is_default);
+  EXPECT_TRUE(muxed_set->autoselect);
+  ASSERT_EQ(muxed_set->tracks.size(), 2U);
+  const Track* muxed = muxed_set->FindTrack(HlsRenditionTrackId(muxed_key));
+  ASSERT_NE(muxed, nullptr);
+  EXPECT_TRUE(muxed->IsMuxedAudio());
+  EXPECT_EQ(muxed->segments.Index(), nullptr);
+  EXPECT_FALSE(muxed->segments.Location().has_value());
+  EXPECT_EQ(std::get<HlsTrackExtension>(muxed->extension).audio_group, "muxed");
+  const Track& alternate = *muxed_set->tracks[1];
+  EXPECT_FALSE(alternate.IsMuxedAudio());
+  ASSERT_TRUE(alternate.segments.Location().has_value());
+  EXPECT_EQ(alternate.segments.Location()->uri,
+            "https://media.example.test/audio-extra.m3u8");
+  EXPECT_EQ(std::get<HlsTrackExtension>(alternate.extension).audio_group,
+            "main");
   EXPECT_EQ(video->tracks[0]->allowed_audio,
-            std::vector<SwitchingSetId>{audio_id});
-  EXPECT_TRUE(video->tracks[1]->allowed_audio.empty());
+            (std::vector<SwitchingSetId>{audio_id, muxed_id}));
+  EXPECT_EQ(video->tracks[1]->allowed_audio,
+            std::vector<SwitchingSetId>{muxed_id});
+}
+
+TEST(HlsParserTest, KeepsTheExternalAudioWhenAMuxedDeclarationRepeatsItsId) {
+  const std::string tag =
+      R"(#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Main")";
+  const std::string muxed = tag + ",DEFAULT=YES\n";
+  const std::string external = tag + ",URI=\"main.m3u8\"\n";
+  for (const auto& declarations : {muxed + external, external + muxed}) {
+    SCOPED_TRACE(declarations);
+    auto parsed = ParseHlsPlaylist(
+        "#EXTM3U\n" + declarations +
+        "#EXT-X-STREAM-INF:BANDWIDTH=300000,AUDIO=\"aud\"\nvideo.m3u8\n");
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    const auto id = HlsRenditionSwitchingSetId({.type = RenditionType::kAudio,
+                                                .group_id = "aud",
+                                                .name = "Main",
+                                                .language = "",
+                                                .characteristics = ""});
+    const auto* set = parsed->periods.front()->FindSwitchingSet(id);
+    ASSERT_NE(set, nullptr);
+    ASSERT_EQ(set->tracks.size(), 1U);
+    EXPECT_FALSE(set->is_default);
+    EXPECT_FALSE(set->tracks.front()->IsMuxedAudio());
+    ASSERT_TRUE(set->tracks.front()->segments.Location().has_value());
+    EXPECT_EQ(set->tracks.front()->segments.Location()->uri, "main.m3u8");
+  }
 }
 
 TEST(HlsParserTest, RetainsAlternateVideoRenditionsAndVariantGroup) {

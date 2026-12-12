@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -643,21 +644,15 @@ class RoutedSource final : public pipeline::SampleSource {
       bool autoselect;
     };
 
-    void SelectInitialAudioTrack(
-        const std::vector<AudioCandidate>& audio_sets, bool prefer_hls_default,
-        const std::optional<std::string>& muxed_default_language) {
+    void SelectInitialAudioTrack(const std::vector<AudioCandidate>& audio_sets,
+                                 bool prefer_hls_default) {
       if (audio_sets.empty()) {
         return;
       }
-      const std::size_t offset = muxed_default_language.has_value() ? 1 : 0;
       std::vector<std::string> languages;
       std::vector<std::uint8_t> descriptions;
-      languages.reserve(audio_sets.size() + offset);
-      descriptions.reserve(audio_sets.size() + offset);
-      if (muxed_default_language.has_value()) {
-        languages.push_back(*muxed_default_language);
-        descriptions.push_back(0);
-      }
+      languages.reserve(audio_sets.size());
+      descriptions.reserve(audio_sets.size());
       for (const auto& candidate : audio_sets) {
         languages.push_back(candidate.set->language);
         descriptions.push_back(
@@ -669,15 +664,6 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       auto index = FindPreferredAudioTrack(preferred_languages_, languages,
                                            descriptions, prefer_descriptions_);
-      if (index.has_value() && *index < offset) {
-        return;
-      }
-      if (index.has_value()) {
-        *index -= offset;
-      }
-      if (!index.has_value() && muxed_default_language.has_value()) {
-        return;
-      }
       if (!index.has_value()) {
         auto preferred = audio_sets.end();
         if (prefer_hls_default) {
@@ -748,41 +734,6 @@ class RoutedSource final : public pipeline::SampleSource {
       return first_group.has_value();
     }
 
-    static bool HasMuxedAudioGroup(
-        const manifest::Presentation& presentation,
-        const std::optional<std::string>& active_group) {
-      if (!active_group.has_value() || !presentation.hls.has_value()) {
-        return false;
-      }
-      bool found = false;
-      for (const auto& rendition : presentation.hls->renditions) {
-        if (rendition.type == manifest::RenditionType::kAudio &&
-            rendition.group_id == *active_group) {
-          found = true;
-          if (rendition.uri.has_value()) {
-            return false;
-          }
-        }
-      }
-      return found;
-    }
-
-    static std::optional<std::string> MuxedDefaultLanguage(
-        const manifest::Presentation& presentation,
-        const std::optional<std::string>& active_group) {
-      if (!active_group.has_value() || !presentation.hls.has_value()) {
-        return std::nullopt;
-      }
-      for (const auto& rendition : presentation.hls->renditions) {
-        if (rendition.type == manifest::RenditionType::kAudio &&
-            rendition.group_id == *active_group && rendition.is_default &&
-            !rendition.uri.has_value()) {
-          return rendition.language.value_or("");
-        }
-      }
-      return std::nullopt;
-    }
-
     absl::Status ConfigureInitialAudio(
         const manifest::Presentation& presentation) {
       const auto* video = InitialVideoTrack(presentation);
@@ -791,15 +742,21 @@ class RoutedSource final : public pipeline::SampleSource {
       if (!candidates.ok()) {
         return candidates.status();
       }
-      if (active_group.has_value() && candidates->empty() &&
-          !HasMuxedAudioGroup(presentation, active_group)) {
+      if (active_group.has_value() && candidates->empty()) {
         return absl::InvalidArgumentError(
             "initial HLS video audio group has no usable rendition");
       }
+      const auto muxed_default = std::ranges::find_if(
+          *candidates, [](const AudioCandidate& candidate) {
+            return candidate.is_default && candidate.track->IsMuxedAudio();
+          });
+      if (muxed_default != candidates->end()) {
+        std::rotate(candidates->begin(), muxed_default,
+                    std::next(muxed_default));
+      }
       SelectInitialAudioTrack(
           *candidates,
-          active_group.has_value() || HasSingleAudioGroup(presentation),
-          MuxedDefaultLanguage(presentation, active_group));
+          active_group.has_value() || HasSingleAudioGroup(presentation));
       return absl::OkStatus();
     }
 
@@ -871,43 +828,41 @@ class RoutedSource final : public pipeline::SampleSource {
 
     static bool MatchesRendition(const manifest::HlsRendition& rendition,
                                  const manifest::SwitchingSet& set,
-                                 std::string_view group,
-                                 const manifest::HlsTrackExtension* extension) {
-      if (extension == nullptr ||
-          rendition.type != manifest::RenditionType::kAudio ||
-          rendition.group_id != group || rendition.name != set.label ||
+                                 const manifest::HlsTrackExtension& extension) {
+      if (rendition.type != manifest::RenditionType::kAudio ||
+          rendition.group_id != extension.audio_group ||
+          rendition.name != set.label ||
           rendition.language.value_or("") != set.language ||
-          !rendition.uri.has_value() ||
-          rendition.characteristics != extension->characteristics) {
+          rendition.uri.has_value() == extension.muxed_audio ||
+          rendition.characteristics != extension.characteristics) {
         return false;
       }
       if (!rendition.channels.has_value()) {
-        return extension->channels.empty();
+        return extension.channels.empty();
       }
-      return extension->channels.size() == 1 &&
-             extension->channels.front() == *rendition.channels;
+      return extension.channels.size() == 1 &&
+             extension.channels.front() == *rendition.channels;
     }
 
     static absl::StatusOr<std::optional<AudioCandidate>> HlsAudioCandidate(
         const manifest::HlsPresentationExtension& hls,
         const std::shared_ptr<const manifest::SwitchingSet>& set,
-        std::string_view group) {
-      const auto prefix = manifest::HlsRenditionTrackId(
-          {.type = manifest::RenditionType::kAudio,
-           .group_id = std::string(group),
-           .name = set->label,
-           .language = set->language,
-           .characteristics = ""});
-      const auto track = std::ranges::find_if(set->tracks, [&](const auto& t) {
-        return t->id.Value().starts_with(prefix.Value());
-      });
+        const std::optional<std::string>& group) {
+      const auto track =
+          std::ranges::find_if(set->tracks, [&](const auto& candidate) {
+            const auto* extension =
+                std::get_if<manifest::HlsTrackExtension>(&candidate->extension);
+            return extension != nullptr &&
+                   (group.has_value() ? extension->audio_group == group
+                                      : !extension->muxed_audio);
+          });
       if (track == set->tracks.end()) {
         return std::nullopt;
       }
-      const auto* extension =
-          std::get_if<manifest::HlsTrackExtension>(&(*track)->extension);
+      const auto& extension =
+          std::get<manifest::HlsTrackExtension>((*track)->extension);
       const auto matches = [&](const auto& rendition) {
-        return MatchesRendition(rendition, *set, group, extension);
+        return MatchesRendition(rendition, *set, extension);
       };
       const auto rendition = std::ranges::find_if(hls.renditions, matches);
       if (rendition == hls.renditions.end()) {
@@ -923,7 +878,8 @@ class RoutedSource final : public pipeline::SampleSource {
         return absl::InvalidArgumentError(
             "ambiguous HLS audio rendition metadata");
       }
-      if (!(*track)->segments.Location().has_value() &&
+      if (!(*track)->IsMuxedAudio() &&
+          !(*track)->segments.Location().has_value() &&
           !(*track)->segments.is_resolved()) {
         return std::nullopt;
       }
@@ -941,18 +897,18 @@ class RoutedSource final : public pipeline::SampleSource {
       if (set->type != penumbra::StreamType::kAudio || set->tracks.empty()) {
         return std::nullopt;
       }
-      if (!active_group.has_value()) {
+      if (!presentation.hls.has_value()) {
         return AudioCandidate{.set = set,
                               .track = set->tracks.front(),
                               .is_default = set->is_default,
                               .autoselect = set->autoselect};
       }
-      if (!presentation.hls.has_value() ||
+      if (active_group.has_value() &&
           std::ranges::find(video->allowed_audio, set->id) ==
               video->allowed_audio.end()) {
         return std::nullopt;
       }
-      return HlsAudioCandidate(*presentation.hls, set, *active_group);
+      return HlsAudioCandidate(*presentation.hls, set, active_group);
     }
 
     static absl::StatusOr<std::vector<AudioCandidate>> AudioCandidates(

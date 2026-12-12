@@ -1749,8 +1749,7 @@ class HlsParser {
         location.uri = Resolve(options_.base_uri, *expanded);
         track.segments = SegmentIndexProvider::Deferred(std::move(location));
       }
-    }
-    if (!uri) {
+    } else if (kind != RenditionType::kAudio) {
       return;
     }
     set.tracks.push_back(Freeze(std::move(track)));
@@ -1760,17 +1759,36 @@ class HlsParser {
         group_sets.push_back(set.id);
       }
     }
+    MergeRenditionSet(period, std::move(set));
+  }
+
+  static void MergeRenditionSet(Period& period, SwitchingSet set) {
     const auto existing = std::ranges::find_if(
         period.switching_sets,
         [&](const auto& candidate) { return candidate->id == set.id; });
     if (existing == period.switching_sets.end()) {
       period.switching_sets.push_back(Freeze(std::move(set)));
-    } else {
-      SwitchingSet combined = **existing;
-      combined.tracks.insert(combined.tracks.end(), set.tracks.begin(),
-                             set.tracks.end());
-      *existing = Freeze(std::move(combined));
+      return;
     }
+    SwitchingSet combined = **existing;
+    const auto& track = set.tracks.front();
+    const auto duplicate = std::ranges::find_if(
+        combined.tracks,
+        [&](const auto& other) { return other->id == track->id; });
+    if (duplicate != combined.tracks.end() && track->IsMuxedAudio()) {
+      return;
+    }
+    if (duplicate != combined.tracks.end() && (*duplicate)->IsMuxedAudio()) {
+      *duplicate = track;
+      if (duplicate == combined.tracks.begin()) {
+        set.tracks = std::move(combined.tracks);
+        *existing = Freeze(std::move(set));
+        return;
+      }
+    } else {
+      combined.tracks.push_back(track);
+    }
+    *existing = Freeze(std::move(combined));
   }
 
   static void AddRoles(SwitchingSet& set, std::string_view characteristics) {
@@ -1819,6 +1837,10 @@ class HlsParser {
     track.bandwidth_bps.reset();
     track.extension = HlsTrackExtension{};
     auto* extension = std::get_if<HlsTrackExtension>(&track.extension);
+    if (key.type == RenditionType::kAudio) {
+      extension->audio_group = key.group_id;
+      extension->muxed_audio = !Get(rendition.attributes, "URI").has_value();
+    }
     extension->associated_language =
         Get(rendition.attributes, "ASSOC-LANGUAGE");
     extension->in_stream_id = Get(rendition.attributes, "INSTREAM-ID");

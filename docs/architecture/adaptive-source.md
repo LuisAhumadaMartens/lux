@@ -60,31 +60,28 @@ the current video and audio.
 For a muxed-only HLS audio group, the source does not select an unrelated
 audio rendition. Muxed audio plays instead (see below). Changing video between
 muxed-only and external-audio groups does not reconcile audio.
-When a group mixes a `DEFAULT=YES` rendition that has no `URI` with renditions
-that have one, the `DEFAULT=YES` rendition is the audio in the video segments,
-and the muxed audio plays by default. The renditions with a `URI` stay in the
-audio track list and can be selected. The viewer's language preferences count
-the muxed default as a candidate, listed ahead of the others, so a preference
-that matches only an alternate rendition selects that rendition, and a tie
-goes to the muxed default. The Apple Bip Bop 16:9 vector is laid out this way.
+A declared audio rendition without a `URI` appears in the audio track list with
+its name, language and enabled state. Its audio comes from the selected video
+variant. When it is the group default, a matching language preference chooses
+it ahead of an alternate in the same language. A preference that matches only
+an external rendition selects that rendition. Apple's Bip Bop 16:9 playlist
+has both forms in one group.
 
 ### Muxed audio in HLS segments
 
-An HLS media playlist, or a variant whose audio group has no `URI`, carries its
-audio in the video segments. When no audio rendition is selected, the source
-accepts the first audio stream that the demuxer announces for the video
-segments and delivers it as pipeline track 2, next to the video on track 1.
-The description lists the audio stream, so the player opens an audio output and
-the audio becomes the media clock master. Without this the stream has no audio
-clock and drains at decode speed, because video alone is not paced yet.
+The first audio stream in a muxed video segment supplies pipeline track 2.
+A standalone media playlist can carry audio this way without declaring an
+audio menu entry. The audio follows video fetches through seeks and ends
+with the video stream.
 
-The muxed audio shares the video fetcher, so it follows the video through seeks
-and rendition switches. A seek keeps its stream information when the video
-demuxer keeps its own (transport streams); otherwise the next segment announces
-it again. When the video stream ends, the audio stream ends with it. The audio
-stream is not listed as an audio track, because the manifest declares no audio
-rendition for it, so it cannot be selected or disabled. When an audio rendition
-is selected, the source ignores any audio in the video segments.
+When a group offers a choice between muxed and external audio, the source
+retains encoded muxed audio ahead of the playhead, bounded by the audio byte
+budget. Choosing external audio starts the audio fetcher at the handover.
+Choosing the muxed rendition again takes audio from the video segments
+already fetched and continues with incoming segments. Both use the audio
+track's replacement window and the normal sample-store splice. Video keeps
+its position, buffered samples and outstanding requests.
+
 Audio recovery uses the first track with the selected ID and does not add other
 same-ID period tracks as alternatives; lookup itself is not period-scoped. It
 does not switch to a corresponding rendition in another audio group because
@@ -481,8 +478,8 @@ The source refuses, so the selection applies to the next fetch, when:
 - The ticket is not the source's current one, the source is not open, a seek is pending, or the call comes from inside
   a delivery of samples or a presentation update.
 - The track is unknown, has no selected rendition, or the window is reversed or not finite.
-- The video kind carries muxed audio, or an audio-only video-kind playlist supplies track 2. Track 2 then comes
-  from the video segments and cannot be repositioned alone.
+- An audio-only video-kind playlist supplies track 2, or restarting video would also reposition muxed audio.
+  A declared muxed audio rendition can restart on its own when a retained audio access point lies in the window.
 - A DASH window starts before the period of the selected rendition or ends after it, so a window never crosses a
   period boundary.
 - The presentation is dynamic and the window is not inside the available range: the DASH availability window at the
