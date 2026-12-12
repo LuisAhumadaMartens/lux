@@ -510,6 +510,18 @@ endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  foreach(_id IN ITEMS apple-bipbop-advanced-fmp4-hls dashif-testvector-segmenttemplate-number)
+    if(_id STREQUAL "apple-bipbop-advanced-fmp4-hls")
+      set(_suite apple_hls)
+    else()
+      set(_suite dash_playback)
+    endif()
+    lux_add_test(NAME "conformance.${_suite}.${_id}.quality_switch"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/remote_quality_switch.py"
+        "${_id}" "$<TARGET_FILE:lux-cli>"
+      LABELS conformance network slow
+      PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
+  endforeach()
   foreach(_id IN ITEMS apple-bipbop-advanced-ts-hls apple-bipbop-advanced-fmp4-hls apple-bipbop-basic-16x9-hls)
     lux_add_test(NAME "conformance.apple_hls.${_id}"
       COMMAND "${Python3_EXECUTABLE}" "${_conformance_tools}/apple_hls_playback.py"
@@ -574,6 +586,9 @@ add_test(NAME conformance_desktop_playback_unittests
 add_test(NAME conformance_dash_playback_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_dash_playback.py")
+add_test(NAME conformance_remote_quality_switch_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_remote_quality_switch.py")
 add_test(NAME conformance_evidence_playback_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_evidence_playback.py")
@@ -586,6 +601,6 @@ add_test(NAME conformance_tag_labels
 set_tests_properties(
   conformance_manifest_validation conformance_attribution_current
   conformance_tools_unittests conformance_desktop_playback_unittests
-  conformance_dash_playback_unittests
+  conformance_dash_playback_unittests conformance_remote_quality_switch_unittests
   conformance_evidence_playback_unittests conformance_tag_labels
   PROPERTIES LABELS conformance_tools)

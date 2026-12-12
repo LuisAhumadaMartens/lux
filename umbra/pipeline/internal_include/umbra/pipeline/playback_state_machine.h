@@ -252,6 +252,7 @@ class PlaybackStateMachine {
   void RestartTracks();
   void RestartForSelection(penumbra::StreamType type);
   void RestartForOverload();
+  [[nodiscard]] bool FinishQueuedVideoGroup(TrackState& track);
   [[nodiscard]] RestartOutcome RestartTrack(penumbra::StreamType type,
                                             int32_t replaced_height);
   [[nodiscard]] SwitchPolicy CurrentSwitchPolicy() const;

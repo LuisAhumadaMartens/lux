@@ -160,6 +160,9 @@ class RoutedSource final : public pipeline::SampleSource {
   [[nodiscard]] bool ClearVideoTrackSelection() override {
     return impl_->ClearVideoTrackSelection();
   }
+  [[nodiscard]] size_t QueuedVideoContinuation() const override {
+    return impl_->QueuedVideoContinuation();
+  }
   [[nodiscard]] bool RestartTrack(
       penumbra::SeekTicket ticket, uint32_t track_id,
       const pipeline::TrackRestart& window) override {
@@ -1286,6 +1289,10 @@ class RoutedSource final : public pipeline::SampleSource {
 
     bool ClearVideoTrackSelection() const {
       return active_ != nullptr && active_->ClearVideoTrackSelection();
+    }
+
+    size_t QueuedVideoContinuation() const {
+      return active_ == nullptr ? 0 : active_->QueuedVideoContinuation();
     }
 
     bool RestartTrack(penumbra::SeekTicket ticket, uint32_t track_id,

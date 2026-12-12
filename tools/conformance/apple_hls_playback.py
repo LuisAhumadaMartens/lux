@@ -206,15 +206,18 @@ def check_bipbop_video(log):
         raise assets.AssetError("the audio round trip restarted playback")
 
 
+def presented_rendition(frame, renditions):
+    return next((record.get("index") for record in reversed(renditions)
+                 if record.line < frame.line and record.ticket == frame.ticket and
+                 record.get("track") == frame.get("track") and
+                 record.get("pts_us") is not None and record.get("pts_us") <= frame.get("pts_us")), None)
+
+
 def presented_renditions(frames, renditions, start, end):
     indices = set()
     for frame in frames:
-        pts = frame.get("pts_us")
-        if start <= pts < end:
-            index = next((record.get("index") for record in reversed(renditions)
-                          if record.line < frame.line and record.ticket == frame.ticket and
-                          record.get("track") == frame.get("track") and
-                          record.get("pts_us") is not None and record.get("pts_us") <= pts), None)
+        if start <= frame.get("pts_us") < end:
+            index = presented_rendition(frame, renditions)
             if index is not None:
                 indices.add(index)
     return indices
