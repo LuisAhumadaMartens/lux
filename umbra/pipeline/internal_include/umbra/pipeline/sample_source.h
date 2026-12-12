@@ -3,10 +3,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/time/time.h"
@@ -14,6 +16,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "umbra/base/error_detail.h"
+#include "umbra/player/statistics.h"
 #include "umbra/player/tracks.h"
 
 namespace umbra::pipeline {
@@ -37,6 +40,8 @@ struct TrackRestart {
   penumbra::MediaTime latest;
 };
 
+enum class VideoReplacement : uint8_t { kAvailable, kUnavailable, kUndecided };
+
 struct AdaptationLimits {
   bool automatic = true;
   bool cap_to_display = true;
@@ -53,6 +58,15 @@ struct DeliveredMedia {
   uint64_t bytes = 0;
   penumbra::MediaTime start;
   penumbra::TimeDelta duration;
+};
+
+struct RenditionCap {
+  int32_t height = 0;
+  umbra::player::RenditionCapReason reason =
+      umbra::player::RenditionCapReason::kDisplay;
+
+  friend constexpr bool operator==(const RenditionCap&,
+                                   const RenditionCap&) = default;
 };
 
 struct SourceDescription {
@@ -85,6 +99,10 @@ class SampleSink {
     static_cast<void>(ticket);
     return std::nullopt;
   }
+  [[nodiscard]] virtual std::optional<AdaptationLimits>
+  StartupAdaptationLimits() {
+    return std::nullopt;
+  }
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;
   virtual void OnTracksChanged(
@@ -107,6 +125,11 @@ class SampleSink {
     static_cast<void>(track_id);
     static_cast<void>(media);
   }
+  virtual void OnRenditionCap(penumbra::SeekTicket ticket,
+                              const std::optional<RenditionCap>& cap) {
+    static_cast<void>(ticket);
+    static_cast<void>(cap);
+  }
   virtual void OnSourceError(base::ErrorDetail detail) = 0;
 };
 
@@ -119,6 +142,15 @@ class SampleSource {
   [[nodiscard]] virtual SeekPoint ResolveSeek(penumbra::MediaTime position,
                                               SeekMode mode,
                                               FastSeekSnap snap) const = 0;
+  [[nodiscard]] virtual bool ScansForAccessPoints() const { return false; }
+  [[nodiscard]] virtual bool ResolveSeekByScanning(
+      penumbra::MediaTime position, FastSeekSnap snap,
+      std::function<void(SeekPoint)> resolved) {
+    static_cast<void>(position);
+    static_cast<void>(snap);
+    const std::function<void(SeekPoint)> discarded = std::move(resolved);
+    return false;
+  }
   virtual void Seek(penumbra::SeekTicket ticket,
                     penumbra::MediaTime decode_position) = 0;
   [[nodiscard]] virtual bool SelectAudioTrack(std::string_view id) {
@@ -137,6 +169,10 @@ class SampleSource {
     static_cast<void>(track_id);
     static_cast<void>(window);
     return false;
+  }
+  [[nodiscard]] virtual VideoReplacement VideoReplacementBelow(int32_t height) {
+    static_cast<void>(height);
+    return VideoReplacement::kUnavailable;
   }
   [[nodiscard]] virtual std::string SelectedAudioTrackId() const { return {}; }
   [[nodiscard]] virtual std::string SelectedVideoTrackId() const { return {}; }

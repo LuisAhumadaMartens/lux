@@ -7,10 +7,12 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/components.h"
 #include "penumbra/interface/default_port.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/task_runner.h"
+#include "umbra/abr/bandwidth_estimator.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/url_redactor.h"
 #include "umbra/player/player.h"
@@ -80,8 +82,10 @@ std::unique_ptr<Player> Player::Create(PlayerOptions options) {
     return nullptr;
   }
 #if defined(LUX_DEFAULT_DESKTOP_PORT) || defined(LUX_DEFAULT_WEB_PORT)
-  auto created =
-      penumbra::CreateDefaultPort(options.headless, options.ca_bundle_path);
+  auto created = penumbra::CreateDefaultPort(
+      options.headless, options.ca_bundle_path,
+      penumbra::DisplayBox{.width = options.headless_display_width,
+                           .height = options.headless_display_height});
   if (!created.ok()) {
     return nullptr;
   }
@@ -136,7 +140,8 @@ std::unique_ptr<Player> PlayerAccess::CreateWithPort(
   dependencies.resolve_source = internal::CreateSourceResolver(
       source_resolver,
       std::static_pointer_cast<base::SequencedTaskRunner>(control),
-      std::move(*http), redactor, text_track_loader, dependencies.capabilities);
+      std::move(*http), redactor, text_track_loader, dependencies.capabilities,
+      abr::CreateBandwidthEstimator());
   dependencies.load_text_track = std::move(text_track_loader);
   return PlayerAccess::Create(std::move(options), std::move(control),
                               std::move(dependencies));

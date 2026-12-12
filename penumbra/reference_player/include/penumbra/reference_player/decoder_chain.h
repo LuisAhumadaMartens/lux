@@ -96,6 +96,7 @@ class DecoderChain final : public Decoder {
   void RecordFrameDue(TimeDelta now);
   void RecordDroppedFrame(DropCause cause, TimeDelta now);
   void PollDropTrigger(TimeDelta now);
+  void RestartDropWindow();
   void UpdateDropThresholds(int32_t max_percent, TimeDelta window);
   [[nodiscard]] DecoderChainStats GetStats() const;
   [[nodiscard]] absl::Status GetDeliveryStatus() const;

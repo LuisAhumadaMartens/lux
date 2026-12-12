@@ -223,7 +223,8 @@ TEST(TimeStretcherTest, ContentTimeLocatesAFeatureAtItsSourceTime) {
           static_cast<double>(block.content_duration.InMicroseconds()) /
           static_cast<double>(block.samples.size());
       for (size_t index = 0; index < block.samples.size(); ++index) {
-        const double energy = block.samples[index] * block.samples[index];
+        const double sample = block.samples[index];
+        const double energy = sample * sample;
         weighted_time_us +=
             energy *
             (static_cast<double>(block.content_start.InMicroseconds()) +

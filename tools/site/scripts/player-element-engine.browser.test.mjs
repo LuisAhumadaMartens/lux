@@ -102,7 +102,7 @@ after(async () => {
   }
 });
 
-async function openEngine(settings, source, initScript) {
+async function openEngine(settings, source, initScript, width = 640) {
   const context = await browser.newContext({ viewport: { width: 900, height: 600 } });
   const page = await context.newPage();
   const failures = [];
@@ -111,7 +111,7 @@ async function openEngine(settings, source, initScript) {
     await page.addInitScript(initScript);
   }
   await page.goto(`${origin}/`);
-  await page.evaluate(async ({ values, src }) => {
+  await page.evaluate(async ({ values, src, size }) => {
     const { defineLuxPlayer } = await import("/web/lux_player_element.mjs");
     const { LuxPlayer } = await import("/web/lux.mjs");
     const { default: createModule } = await import("/engine/lux_web_bindings.mjs");
@@ -120,7 +120,7 @@ async function openEngine(settings, source, initScript) {
     const element = document.createElement("lux-player");
     element.setAttribute("controls", "");
     element.style.display = "block";
-    element.style.width = "640px";
+    element.style.width = `${size}px`;
     document.body.append(element);
     const player = LuxPlayer.create(module, { video: element.videoElement });
     for (const [key, value] of Object.entries(values)) {
@@ -131,7 +131,7 @@ async function openEngine(settings, source, initScript) {
     element.player = player;
     player.src = new URL(src, location.href).href;
     player.load();
-  }, { values: settings, src: source });
+  }, { values: settings, src: source, size: width });
   return { context, page, failures };
 }
 
@@ -518,6 +518,9 @@ test("a quality choice while playing reaches the picture within three seconds of
     const result = await settled(page, 1);
     assert.equal(result.choices.length, 1, JSON.stringify(result));
     assert.deepEqual(result.widths.map(({ width }) => width), [160, 320], JSON.stringify(result.widths));
+    const statistics = await fixture(page, "({ switches: Number(player.getStatistics().renditionSwitchCount), bitrate: Number(player.getStatistics().averagePlaybackBitrateKbps) })");
+    assert.ok(statistics.switches >= 1, JSON.stringify(statistics));
+    assert.ok(statistics.bitrate > 0, JSON.stringify(statistics));
     const [choiceTime] = result.choices;
     const switchTime = result.widths[1].at;
     const elapsed = switchTime - choiceTime;
@@ -549,6 +552,23 @@ test("an audio language choice while playing is heard within two seconds and the
     assert.ok(Math.abs((await page.evaluate(() => globalThis.tone.peak())) - 660) < 25);
     assert.deepEqual(result.widths.map(({ width }) => width), [160], JSON.stringify(result.widths));
     assertUninterrupted(result);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a small element shows its size and the cap it puts on the quality in the statistics panel", { skip: skipChromium }, async () => {
+  const { context, page, failures } = await openEngine({}, "/switch/master.m3u8", undefined, 160);
+  try {
+    await ready(page);
+    await page.getByRole("button", { name: "Statistics" }).click();
+    await startPlayback(page, 2.5);
+    await page.waitForFunction(() => /Capped at/.test(globalThis.fixture.element.shadowRoot.querySelector("[part=stats]").innerText), undefined, { timeout: 30000 });
+    const stats = await page.locator("lux-player [part=stats]").innerText();
+    assert.match(stats, /Display\s+160×\d+/, stats);
+    assert.match(stats, /Capped at\s+90p \(display\)/, stats);
+    assert.equal(await fixture(page, "element.videoElement.videoWidth"), 160);
     assert.deepEqual(failures, []);
   } finally {
     await context.close();

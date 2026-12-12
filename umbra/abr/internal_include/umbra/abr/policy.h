@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "umbra/abr/rendition_filter.h"
+#include "umbra/settings/store.h"
 
 namespace umbra::abr {
 
@@ -75,6 +76,8 @@ class AbrPolicy {
 
 [[nodiscard]] std::unique_ptr<AbrPolicy> CreateAbrPolicy(
     AbrPolicyConfig config = {});
+[[nodiscard]] AbrPolicyConfig ReadAbrPolicyConfig(
+    const settings::Snapshot& load_settings);
 [[nodiscard]] std::string_view ToString(AbrReason reason);
 
 }

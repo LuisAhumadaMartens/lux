@@ -202,6 +202,7 @@ enum class OptionKind {
   kCaBundle,
   kEvidence,
   kScenario,
+  kDisplaySize,
   kSource,
   kUnknown,
 };
@@ -235,6 +236,9 @@ OptionKind Classify(std::string_view argument) {
   if (argument == "--scenario") {
     return OptionKind::kScenario;
   }
+  if (argument == "--display-size") {
+    return OptionKind::kDisplaySize;
+  }
   if (argument.starts_with('-')) {
     return OptionKind::kUnknown;
   }
@@ -245,7 +249,7 @@ bool RequiresValue(OptionKind kind) {
   return kind == OptionKind::kSet || kind == OptionKind::kStart ||
          kind == OptionKind::kLogLevel || kind == OptionKind::kTrace ||
          kind == OptionKind::kCaBundle || kind == OptionKind::kEvidence ||
-         kind == OptionKind::kScenario;
+         kind == OptionKind::kScenario || kind == OptionKind::kDisplaySize;
 }
 
 std::optional<std::string> NextValue(const std::vector<std::string>& args,
@@ -262,6 +266,31 @@ std::optional<std::string> NextValue(const std::vector<std::string>& args,
 bool IsLogLevel(std::string_view level) {
   return level == "verbose" || level == "debug" || level == "info" ||
          level == "warning" || level == "error";
+}
+
+std::optional<std::int32_t> ParseDimension(std::string_view text) {
+  std::int32_t value = 0;
+  const char* const begin = text.data();
+  const char* const limit =
+      std::next(begin, static_cast<std::ptrdiff_t>(text.size()));
+  const auto [end, error] = std::from_chars(begin, limit, value);
+  if (error != std::errc() || end != limit || value <= 0) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::optional<DisplaySize> ParseDisplaySize(std::string_view text) {
+  const std::size_t separator = text.find('x');
+  if (separator == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto width = ParseDimension(text.substr(0, separator));
+  const auto height = ParseDimension(text.substr(separator + 1));
+  if (!width.has_value() || !height.has_value()) {
+    return std::nullopt;
+  }
+  return DisplaySize{.width = *width, .height = *height};
 }
 
 bool ApplyOption(OptionKind kind, std::string value, Options* options,
@@ -325,11 +354,28 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
       }
       options->scenario_path = std::move(value);
       break;
+    case OptionKind::kDisplaySize:
+      options->display_size = ParseDisplaySize(value);
+      if (!options->display_size.has_value()) {
+        *error = "--display-size requires <width>x<height> in pixels";
+        return false;
+      }
+      break;
     case OptionKind::kSource:
     case OptionKind::kUnknown:
       break;
   }
   return true;
+}
+
+std::string CheckOptionCombinations(const Options& options) {
+  if (options.display_size.has_value() && !options.headless) {
+    return "--display-size requires --headless";
+  }
+  if (options.scenario_path.has_value() && options.start_seconds.has_value()) {
+    return "--start cannot be combined with --scenario";
+  }
+  return {};
 }
 
 }
@@ -375,9 +421,8 @@ ParseResult ParseArguments(const std::vector<std::string>& args) {
       !result.options.list_settings && !has_source) {
     result.error = "a URL or path is required";
   }
-  if (result.error.empty() && result.options.scenario_path.has_value() &&
-      result.options.start_seconds.has_value()) {
-    result.error = "--start cannot be combined with --scenario";
+  if (result.error.empty()) {
+    result.error = CheckOptionCombinations(result.options);
   }
   return result;
 }
@@ -388,6 +433,8 @@ std::string HelpText() {
          "  --list-settings       List setting defaults\n"
          "  --start <seconds>    Start playback at a position\n"
          "  --headless            Play without a window\n"
+         "  --display-size <WxH>  Display size in pixels that a headless run "
+         "reports\n"
          "  --ca-bundle <path>    Use a PEM CA bundle for HTTPS\n"
          "  --log-level <level>   verbose, debug, info, warning or error\n"
          "  --trace <categories>  Enable trace categories\n"

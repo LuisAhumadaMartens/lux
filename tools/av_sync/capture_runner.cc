@@ -31,6 +31,8 @@
 
 namespace {
 
+constexpr int32_t kMaxTimeout = 7200;
+
 bool ParsePlaybackRate(std::string_view text, double& rate) {
   size_t position = 0;
   const auto consume_digits = [&] {
@@ -154,14 +156,14 @@ bool WriteCapture(const std::filesystem::path& path,
          << capture.SampleRate() << R"(,
     "first_sample_position": 0,
     "first_sample_capture_ms": )"
-         << capture.FirstAudioCaptureMs() << R"(,
+         << audio.front().capture_ms << R"(,
     "windows": [
 )";
   for (size_t index = 0; index < audio.size(); ++index) {
     const auto& window = audio[index];
     output << R"(      {"sample_position": )" << window.sample_position
-           << R"(, "level": )" << window.level << "}"
-           << (index + 1 == audio.size() ? "\n" : ",\n");
+           << R"(, "capture_ms": )" << window.capture_ms << R"(, "level": )"
+           << window.level << "}" << (index + 1 == audio.size() ? "\n" : ",\n");
   }
   output << R"(    ]
   }
@@ -173,6 +175,7 @@ bool WriteCapture(const std::filesystem::path& path,
 struct CaptureArguments {
   bool require_gpu = false;
   double rate = 1.0;
+  int32_t timeout_seconds = 30;
   const char* clip = nullptr;
   const char* output = nullptr;
 };
@@ -181,6 +184,7 @@ std::optional<CaptureArguments> ParseArguments(std::span<char*> arguments) {
   CaptureArguments result;
   size_t index = 1;
   bool rate_seen = false;
+  bool timeout_seen = false;
   while (index < arguments.size()) {
     const std::string_view argument(arguments[index]);
     if (argument == "--require-gpu" && !result.require_gpu) {
@@ -195,6 +199,19 @@ std::optional<CaptureArguments> ParseArguments(std::span<char*> arguments) {
       }
       rate_seen = true;
       index += 2;
+    } else if (argument == "--timeout" && !timeout_seen &&
+               index + 1 < arguments.size()) {
+      const std::string_view value(arguments[index + 1]);
+      const bool digits_only =
+          !value.empty() &&
+          value.find_first_not_of("0123456789") == std::string_view::npos;
+      if (!digits_only || !absl::SimpleAtoi(value, &result.timeout_seconds) ||
+          result.timeout_seconds < 1 || result.timeout_seconds > kMaxTimeout) {
+        std::cerr << "invalid timeout\n";
+        return std::nullopt;
+      }
+      timeout_seen = true;
+      index += 2;
     } else {
       break;
     }
@@ -202,8 +219,7 @@ std::optional<CaptureArguments> ParseArguments(std::span<char*> arguments) {
   if (arguments.size() - index != 2 ||
       std::string_view(arguments[index]).starts_with("--")) {
     std::cerr << "usage: av_sync_capture_runner [--require-gpu] [--rate "
-                 "<rate>] <clip> "
-                 "<capture.json>\n";
+                 "<rate>] [--timeout <seconds>] <clip> <capture.json>\n";
     return std::nullopt;
   }
   result.clip = arguments[index];
@@ -254,15 +270,19 @@ int RunCapture(int argc, char** argv) {
     return 1;
   }
   player->Play([](const umbra::player::PlayResult&) {});
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(30);
-  while (!player->ended() && !player->error().has_value() &&
-         std::chrono::steady_clock::now() < deadline) {
-    while (tasks.RunReady()) {
-    }
-    player->DispatchEvents();
+  const auto publish_time = [&] {
     capture->SetPlayerMediaTime(penumbra::MediaTime::FromMicroseconds(
         std::llround(player->current_time() * 1'000'000.0)));
+  };
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::seconds(arguments->timeout_seconds);
+  while (!player->ended() && !player->error().has_value() &&
+         std::chrono::steady_clock::now() < deadline) {
+    do {
+      publish_time();
+    } while (std::chrono::steady_clock::now() < deadline && tasks.RunReady());
+    player->DispatchEvents();
+    publish_time();
     tasks.Wait();
   }
   player->DispatchEvents();

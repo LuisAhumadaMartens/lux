@@ -152,10 +152,16 @@ function createModule() {
       return 0;
     },
     _lux_player_get_statistics(handle, output) {
-      this.HEAPU64[(output + 8) >>> 3] = (1n << 0n) | (1n << 1n) | (1n << 9n);
+      assert.equal(this.HEAPU32[output >>> 2], 120);
+      this.HEAPU64[(output + 8) >>> 3] =
+        (1n << 0n) | (1n << 1n) | (1n << 9n) | (1n << 10n) | (1n << 11n) | (1n << 13n) | (1n << 14n);
       this.HEAPF64[(output + 16) >>> 3] = 1.5;
       this.HEAPU64[(output + 24) >>> 3] = 2n;
       this.HEAPF64[(output + 88) >>> 3] = 125;
+      this.HEAPU32[(output + 96) >>> 2] = 1280;
+      this.HEAPU32[(output + 100) >>> 2] = 720;
+      this.HEAPU32[(output + 108) >>> 2] = 360;
+      this.HEAPU32[(output + 112) >>> 2] = 1;
       return 0;
     },
     _lux_player_get_error(handle, info, message, size) {
@@ -469,7 +475,12 @@ test("player bindings expose state and dispose every handle", () => {
       averageSegmentBitrateBps: null,
       renditionSwitchCount: null,
       droppedFrames: null,
-      liveLatencyMs: 125
+      liveLatencyMs: 125,
+      displayWidth: 1280,
+      displayHeight: 720,
+      overloadHeight: null,
+      renditionCapHeight: 360,
+      renditionCapReason: "decode"
     });
     player.dispose();
     player.dispose();

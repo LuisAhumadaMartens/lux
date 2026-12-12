@@ -15,7 +15,7 @@ class WindowPresenter : public Presenter {
  public:
   virtual bool HandleEvent(const SDL_Event& event) = 0;
   virtual void SetWindowLifetime(std::shared_ptr<void> lifetime) = 0;
-  [[nodiscard]] virtual PixelSize TargetPixels() const = 0;
+  [[nodiscard]] PixelSize TargetPixels() const override = 0;
   [[nodiscard]] virtual float PixelDensity() const = 0;
   [[nodiscard]] virtual PixelRect VideoRect() const = 0;
 };
