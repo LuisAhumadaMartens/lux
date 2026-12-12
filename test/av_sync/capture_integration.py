@@ -20,9 +20,21 @@ def clip_seconds(rate):
     return int(round(12 * max(1.0, float(rate))))
 
 
-def opening_flash_is_captured(capture):
-    frames = json.loads(capture.read_text(encoding="utf-8"))["frames"]
+def opening_flash_is_captured(frames):
     return bool(frames) and frames[0]["media_time_ms"] < 40.0 and frames[0]["luma"] >= 0.8
+
+
+def presenter_timing_is_recorded(capture):
+    try:
+        metadata = capture["metadata"]
+        return (
+            metadata["presenter_iterations"] > 0
+            and metadata["presenter_frames"] == len(capture["frames"]) > 0
+            and 0 <= metadata["presenter_oversleep_p95_ms"] <= metadata["presenter_oversleep_max_ms"]
+            and 0 < metadata["presenter_cost_p95_ms"] <= metadata["presenter_cost_max_ms"]
+        )
+    except (KeyError, TypeError):
+        return False
 
 
 def main():
@@ -66,7 +78,11 @@ def main():
         result = run([*invocation, str(clip), str(capture)], cwd=root)
         if result != 0:
             return result
-        if container == "ts" and not opening_flash_is_captured(capture):
+        observations = json.loads(capture.read_text(encoding="utf-8"))
+        if not presenter_timing_is_recorded(observations):
+            print("the capture lacks valid presenter timings", file=sys.stderr)
+            return 1
+        if container == "ts" and not opening_flash_is_captured(observations["frames"]):
             print("the capture lacks the opening flash of the clip", file=sys.stderr)
             return 1
         invocation = [
