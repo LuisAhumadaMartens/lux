@@ -3620,7 +3620,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (type == penumbra::StreamType::kAudio) {
       audio_join_.reset();
     }
-    Enqueue(queue, std::move(sample));
+    Enqueue(queue, std::move(sample), kind);
     Deliver(id, queue);
   }
 
@@ -3642,7 +3642,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
   }
 
-  static void Enqueue(Queue& queue, penumbra::EncodedSample sample) {
+  void Enqueue(Queue& queue, penumbra::EncodedSample sample,
+               std::optional<fetch::StreamKind> kind) {
     UpdateBuffered(queue.buffered, sample);
     if (queue.segment_media.has_value()) {
       queue.deliveries.emplace_back(queue.queued_samples,
@@ -3650,7 +3651,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       queue.segment_media.reset();
     }
     ++queue.queued_samples;
-    NoteRendition(kind, id, queue);
+    NoteRendition(kind, sample.track_id, queue);
     queue.samples.push_back(std::move(sample));
   }
 
@@ -3659,13 +3660,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     size_t count;
   };
 
-  void NoteRendition(fetch::StreamKind kind, uint32_t track_id, Queue& queue) {
+  void NoteRendition(std::optional<fetch::StreamKind> kind, uint32_t track_id,
+                     Queue& queue) {
     if (!deliver_rendition_provenance_ && config_.evidence == nullptr) {
       return;
     }
     const auto published =
-        PipelineTrack(kind) == track_id
-            ? segment_renditions_.at(static_cast<size_t>(kind))
+        kind.has_value() && PipelineTrack(*kind) == track_id
+            ? segment_renditions_.at(static_cast<size_t>(*kind))
             : nullptr;
     if (!queue.runs.empty() && queue.runs.back().rendition == published) {
       ++queue.runs.back().count;
@@ -4654,7 +4656,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   void AppendRetainedMuxedAudio(penumbra::MediaTime from) {
     for (const auto& sample : retained_muxed_audio_) {
       if (AudioStartsAtOrAfter(sample, from)) {
-        Enqueue(audio_queue_, sample);
+        Enqueue(audio_queue_, sample, std::nullopt);
       }
     }
   }
