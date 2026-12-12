@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <sstream>
@@ -38,6 +39,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "ts_builder.h"
 #include "umbra/abr/bandwidth_estimator.h"
+#include "umbra/abr/policy.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
@@ -150,13 +152,14 @@ class SegmentBodyTransport final : public penumbra::HttpTransport {
       return absl::NotFoundError("no scripted body");
     }
     penumbra::test::HttpScript script;
-    script.request_start = absl::Milliseconds(0);
-    script.response_start = absl::Milliseconds(1);
-    script.completion = absl::Milliseconds(2);
+    script.request_start = timeline_end_;
+    script.response_start = timeline_end_ + absl::Milliseconds(1);
+    script.completion = timeline_end_ + absl::Milliseconds(2);
     penumbra::HttpChunk chunk;
     chunk.data = penumbra::SharedBytes::Copy(body->second);
-    chunk.arrival_time = absl::Milliseconds(2);
+    chunk.arrival_time = script.completion;
     script.chunks.push_back(std::move(chunk));
+    timeline_end_ = script.completion;
     auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
     absl::Status status = transport->SetScript(std::move(script));
     if (!status.ok()) {
@@ -176,6 +179,56 @@ class SegmentBodyTransport final : public penumbra::HttpTransport {
   }
 
  private:
+  std::vector<std::shared_ptr<penumbra::test::FakeHttpTransport>> transports_;
+  absl::Duration timeline_end_ = absl::ZeroDuration();
+};
+
+class RangedBodyTransport final : public penumbra::HttpTransport {
+ public:
+  explicit RangedBodyTransport(std::vector<uint8_t> body)
+      : body_(std::move(body)) {}
+
+  absl::StatusOr<std::unique_ptr<penumbra::HttpRequestHandle>> Start(
+      penumbra::HttpRequest request,
+      std::shared_ptr<penumbra::HttpTransportCallbacks> callbacks) override {
+    size_t offset = 0;
+    size_t length = body_.size();
+    if (request.range.has_value()) {
+      offset =
+          std::min(static_cast<size_t>(request.range->offset), body_.size());
+      length = std::min(
+          static_cast<size_t>(request.range->length.value_or(body_.size())),
+          body_.size() - offset);
+    }
+    penumbra::test::HttpScript script;
+    script.status = request.range.has_value() ? 206 : 200;
+    script.request_start = absl::Milliseconds(0);
+    script.response_start = absl::Milliseconds(1);
+    script.completion = absl::Milliseconds(2);
+    script.chunks.push_back(
+        {.data = penumbra::SharedBytes::Copy(
+             std::span<const uint8_t>(body_).subspan(offset, length)),
+         .arrival_time = absl::Milliseconds(2)});
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    absl::Status status = transport->SetScript(std::move(script));
+    if (!status.ok()) {
+      return status;
+    }
+    transports_.push_back(transport);
+    return transport->Start(std::move(request), std::move(callbacks));
+  }
+
+  absl::Status Stop() override { return absl::OkStatus(); }
+
+  void Pump() {
+    const auto snapshot = transports_;
+    for (const auto& transport : snapshot) {
+      transport->Pump();
+    }
+  }
+
+ private:
+  std::vector<uint8_t> body_;
   std::vector<std::shared_ptr<penumbra::test::FakeHttpTransport>> transports_;
 };
 
@@ -293,6 +346,36 @@ class RecordingSink : public SampleSink {
   bool ended = false;
 };
 
+class ScriptedAbrPolicy final : public abr::AbrPolicy {
+ public:
+  explicit ScriptedAbrPolicy(const RecordingSink* sink) : sink_(sink) {}
+
+  [[nodiscard]] abr::AbrDecision Decide(
+      const abr::AbrSnapshot& snapshot) const override {
+    if (snapshot.current_rendition_id == 0) {
+      abr::AbrDecision startup;
+      startup.rendition_id = 1;
+      startup.reason = abr::AbrReason::kStartup;
+      return startup;
+    }
+    snapshots.push_back(snapshot);
+    if (choice != 1 && !decided_at.has_value()) {
+      decided_at = sink_->position;
+    }
+    abr::AbrDecision decision;
+    decision.rendition_id = choice;
+    decision.reason = abr::AbrReason::kThroughput;
+    return decision;
+  }
+
+  std::uint64_t choice = 1;
+  mutable std::vector<abr::AbrSnapshot> snapshots;
+  mutable std::optional<penumbra::MediaTime> decided_at;
+
+ private:
+  const RecordingSink* sink_;
+};
+
 class ClosingSink final : public RecordingSink {
  public:
   void OnOpened(SourceDescription value) override {
@@ -314,16 +397,18 @@ class ClosingSink final : public RecordingSink {
 
 std::shared_ptr<const manifest::Track> MakeVideoTrack(
     const std::string& extension = "m4s", int64_t segment_count = 3,
-    std::string id = "video") {
+    std::string id = "video", int64_t segment_seconds = 4,
+    const std::string& name = "segment") {
   manifest::ExplicitSegmentIndexParameters parameters;
   parameters.first_sequence_number = 0;
   for (int64_t sequence = 0; sequence < segment_count; ++sequence) {
     manifest::Segment segment;
     segment.sequence_number = sequence;
-    segment.start = penumbra::MediaTime::FromSeconds(sequence * 4);
-    segment.duration = penumbra::TimeDelta::FromSeconds(4);
-    segment.uri = "https://cdn.example/segment" + std::to_string(sequence) +
-                  "." + extension;
+    segment.start =
+        penumbra::MediaTime::FromSeconds(sequence * segment_seconds);
+    segment.duration = penumbra::TimeDelta::FromSeconds(segment_seconds);
+    segment.uri =
+        absl::StrCat("https://cdn.example/", name, sequence, ".", extension);
     parameters.segments.push_back(std::move(segment));
   }
   auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
@@ -1979,7 +2064,7 @@ TEST(AdaptiveSourceTest, DemuxesAndDeliversFetchedDashSegment) {
   EXPECT_FALSE(sink->error.has_value());
 }
 
-TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
+TEST(AdaptiveSourceTest, AutomaticRenditionIsDecidedWithoutAPlaybackPosition) {
   for (const auto& [known_position, bind_ticket] :
        {std::pair{false, true}, std::pair{true, false},
         std::pair{true, true}}) {
@@ -1999,6 +2084,10 @@ TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
     presentation.periods.front() = manifest::Freeze(std::move(period));
     config.presentation =
         std::make_shared<const manifest::Presentation>(std::move(presentation));
+    auto sink = std::make_shared<RecordingSink>();
+    auto policy = std::make_shared<ScriptedAbrPolicy>(sink.get());
+    policy->choice = 2;
+    config.abr_policy = policy;
 
     auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
     const auto fixture = ReadFixture("fragmented_sidx.mp4");
@@ -2013,11 +2102,9 @@ TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
     ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
     config.transport = transport;
     auto runner = config.runner;
-    const auto estimator = StartOnTheFirstRendition(config);
     auto created = AdaptiveSource::Create(std::move(config));
     ASSERT_TRUE(created.ok()) << created.status();
     auto source = std::move(*created);
-    auto sink = std::make_shared<RecordingSink>();
     if (known_position) {
       sink->position = penumbra::MediaTime::Zero();
     }
@@ -2025,21 +2112,26 @@ TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
     if (bind_ticket) {
       sink->on_open = [&] { source->RequestSamples(7, 1, 1); };
     }
-    runner->PostTask([&] {
-      source->Open(sink);
-      SlowTheLinkToTheDefaultEstimate(*estimator);
-    });
+    runner->PostTask([&] { source->Open(sink); });
     environment.RunUntilIdle();
     transport->Pump();
     environment.RunUntilIdle();
 
     ASSERT_TRUE(sink->opened);
     EXPECT_FALSE(sink->error.has_value());
-    EXPECT_EQ(source->SelectedVideoTrackId(),
-              known_position && bind_ticket ? "low" : "high");
-    EXPECT_EQ(sink->position_requests,
-              bind_ticket ? std::vector<penumbra::SeekTicket>{7}
-                          : std::vector<penumbra::SeekTicket>{});
+    EXPECT_EQ(source->SelectedVideoTrackId(), bind_ticket ? "low" : "high");
+    EXPECT_EQ(policy->snapshots.empty(), !bind_ticket);
+    for (const abr::AbrSnapshot& snapshot : policy->snapshots) {
+      if (known_position) {
+        EXPECT_GE(snapshot.buffer_ms, 0);
+      } else {
+        EXPECT_EQ(snapshot.buffer_ms, -1);
+      }
+    }
+    EXPECT_EQ(sink->position_requests.empty(), !bind_ticket);
+    EXPECT_TRUE(std::ranges::all_of(
+        sink->position_requests,
+        [](penumbra::SeekTicket ticket) { return ticket == 7; }));
   }
 }
 
@@ -3460,33 +3552,39 @@ TEST(AdaptiveSourceTest, RequestBeforeSamplesKeepsFetchWindowAtStartPosition) {
   }
 }
 
-TEST(AdaptiveSourceTest, FetchWindowFollowsDeliveredSamplesNotDemuxedOnes) {
-  constexpr int64_t kSegmentCount = 15;
-  constexpr int64_t kSegmentSeconds = 4;
-  constexpr int64_t kGoalSeconds = 8;
+struct WindowCase {
+  int64_t segment_seconds;
+  int64_t goal_seconds;
+  int64_t segment_count;
+  int64_t playhead_lag_seconds;
+  int64_t slow_fill_frontier_seconds;
+};
+
+void ExpectFetchFrontierFollowsThePlayhead(const WindowCase& test) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
   manifest::Presentation presentation = *config.presentation;
   presentation.protocol = manifest::Protocol::kHls;
-  presentation.duration =
-      penumbra::TimeDelta::FromSeconds(kSegmentCount * kSegmentSeconds);
+  presentation.duration = penumbra::TimeDelta::FromSeconds(
+      test.segment_count * test.segment_seconds);
   manifest::Period period = *presentation.periods.front();
   period.duration = presentation.duration;
   manifest::SwitchingSet set = *period.switching_sets.front();
-  set.tracks.front() = MakeVideoTrack("ts", kSegmentCount);
+  set.tracks.front() =
+      MakeVideoTrack("ts", test.segment_count, "video", test.segment_seconds);
   period.switching_sets.front() = manifest::Freeze(std::move(set));
   presentation.periods.front() = manifest::Freeze(std::move(period));
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(presentation));
-  config.buffer.forward_goal_ms = kGoalSeconds * 1000;
+  config.buffer.forward_goal_ms = test.goal_seconds * 1000;
 
   auto transport = std::make_shared<SegmentBodyTransport>();
-  for (int64_t segment = 0; segment < kSegmentCount; ++segment) {
+  for (int64_t segment = 0; segment < test.segment_count; ++segment) {
     umbra::demux::test::SyntheticSpec spec;
-    spec.frames = 100;
+    spec.frames = static_cast<size_t>(test.segment_seconds * 25);
     spec.audio = false;
     spec.start =
-        static_cast<uint64_t>(segment * kSegmentSeconds) * uint64_t{90000};
+        static_cast<uint64_t>(segment * test.segment_seconds) * uint64_t{90000};
     transport->bodies["https://cdn.example/segment" + std::to_string(segment) +
                       ".ts"] =
         umbra::demux::test::Flatten(
@@ -3506,20 +3604,21 @@ TEST(AdaptiveSourceTest, FetchWindowFollowsDeliveredSamplesNotDemuxedOnes) {
 
   penumbra::MediaTime delivered_end = penumbra::MediaTime::Zero();
   size_t counted = 0;
-  const auto highest_requested_start = [&transport] {
+  const auto highest_requested_start = [&] {
     int64_t highest = 0;
     for (const std::string& url : transport->urls) {
       const std::string prefix = "https://cdn.example/segment";
       if (url.starts_with(prefix)) {
-        highest = std::max<int64_t>(
-            highest, std::stoll(url.substr(prefix.size())) * kSegmentSeconds);
+        highest =
+            std::max<int64_t>(highest, std::stoll(url.substr(prefix.size())) *
+                                           test.segment_seconds);
       }
     }
     return highest;
   };
   bool bounded = true;
   int rounds = 0;
-  for (; rounds < 800 && !sink->ended; ++rounds) {
+  for (; rounds < 2000 && !sink->ended; ++rounds) {
     const size_t grant = rounds < 40 ? 2 : 25;
     runner->PostTask([&source, grant] { source->RequestSamples(1, 1, grant); });
     environment.RunUntilIdle();
@@ -3536,17 +3635,467 @@ TEST(AdaptiveSourceTest, FetchWindowFollowsDeliveredSamplesNotDemuxedOnes) {
           std::max(delivered_end,
                    *start + duration.value_or(penumbra::TimeDelta::Zero()));
     }
-    bounded = bounded &&
-              highest_requested_start() * 1'000'000 <
-                  delivered_end.InMicroseconds() + (kGoalSeconds * 1'000'000);
+    sink->position = std::max(penumbra::MediaTime::Zero(),
+                              delivered_end - penumbra::TimeDelta::FromSeconds(
+                                                  test.playhead_lag_seconds));
+    bounded = bounded && highest_requested_start() * 1'000'000 <
+                             sink->position->InMicroseconds() +
+                                 (test.goal_seconds * 1'000'000);
     if (rounds == 39) {
-      EXPECT_LT(highest_requested_start(), 3 * kSegmentSeconds);
+      EXPECT_LT(highest_requested_start(), test.slow_fill_frontier_seconds);
     }
   }
   EXPECT_TRUE(bounded);
   EXPECT_TRUE(sink->ended);
-  EXPECT_EQ(highest_requested_start(), (kSegmentCount - 1) * kSegmentSeconds);
+  EXPECT_EQ(highest_requested_start(),
+            (test.segment_count - 1) * test.segment_seconds);
   EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest, FetchWindowFollowsThePlayheadNotDeliveredSamples) {
+  ExpectFetchFrontierFollowsThePlayhead({.segment_seconds = 4,
+                                         .goal_seconds = 8,
+                                         .segment_count = 15,
+                                         .playhead_lag_seconds = 6,
+                                         .slow_fill_frontier_seconds = 12});
+}
+
+TEST(AdaptiveSourceTest, FetchFrontierStaysWithinTheGoalPlusOneSegment) {
+  ExpectFetchFrontierFollowsThePlayhead({.segment_seconds = 2,
+                                         .goal_seconds = 30,
+                                         .segment_count = 60,
+                                         .playhead_lag_seconds = 20,
+                                         .slow_fill_frontier_seconds = 32});
+}
+
+struct SegmentSpan {
+  int64_t start_seconds;
+  int64_t seconds;
+};
+
+std::vector<SegmentSpan> UniformSpans(size_t count, int64_t seconds) {
+  std::vector<SegmentSpan> spans;
+  spans.reserve(count);
+  for (size_t index = 0; index < count; ++index) {
+    spans.push_back({.start_seconds = static_cast<int64_t>(index) * seconds,
+                     .seconds = seconds});
+  }
+  return spans;
+}
+
+std::shared_ptr<const manifest::Track> MakeSpanTrack(
+    const std::string& id, const std::string& name,
+    const std::vector<SegmentSpan>& spans, int64_t bandwidth_bps) {
+  manifest::ExplicitSegmentIndexParameters parameters;
+  parameters.first_sequence_number = 0;
+  int64_t sequence = 0;
+  for (const SegmentSpan& span : spans) {
+    manifest::Segment segment;
+    segment.sequence_number = sequence;
+    segment.start = penumbra::MediaTime::FromSeconds(span.start_seconds);
+    segment.duration = penumbra::TimeDelta::FromSeconds(span.seconds);
+    segment.uri =
+        "https://cdn.example/" + name + std::to_string(sequence) + ".ts";
+    parameters.segments.push_back(std::move(segment));
+    ++sequence;
+  }
+  manifest::Track track = *MakeVideoTrack("ts", 1, id);
+  track.bandwidth_bps = bandwidth_bps;
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  EXPECT_TRUE(index.ok()) << index.status();
+  track.segments = manifest::SegmentIndexProvider::Resolved(*index);
+  return manifest::Freeze(std::move(track));
+}
+
+void UseHlsTracks(AdaptiveSourceConfig& config, int64_t duration_seconds,
+                  std::vector<std::shared_ptr<const manifest::Track>> tracks) {
+  manifest::Presentation presentation = *config.presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  presentation.duration = penumbra::TimeDelta::FromSeconds(duration_seconds);
+  manifest::Period period = *presentation.periods.front();
+  period.duration = presentation.duration;
+  manifest::SwitchingSet set = *period.switching_sets.front();
+  set.tracks = std::move(tracks);
+  period.switching_sets.front() = manifest::Freeze(std::move(set));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+}
+
+void AddTsBodies(SegmentBodyTransport& transport, const std::string& name,
+                 const std::vector<SegmentSpan>& spans, size_t video_bytes) {
+  size_t sequence = 0;
+  for (const SegmentSpan& span : spans) {
+    umbra::demux::test::SyntheticSpec spec;
+    spec.frames = static_cast<size_t>(span.seconds * 25);
+    spec.audio = false;
+    spec.video_bytes = video_bytes;
+    spec.start = static_cast<uint64_t>(span.start_seconds) * uint64_t{90000};
+    transport.bodies["https://cdn.example/" + name + std::to_string(sequence) +
+                     ".ts"] =
+        umbra::demux::test::Flatten(
+            umbra::demux::test::BuildSynthetic(spec).packets);
+    ++sequence;
+  }
+}
+
+std::optional<penumbra::MediaTime> HighestSamplePts(const RecordingSink& sink) {
+  std::optional<penumbra::MediaTime> highest;
+  for (const penumbra::EncodedSample& sample : sink.samples) {
+    const auto pts =
+        penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+    if (pts.has_value() && (!highest.has_value() || *pts > *highest)) {
+      highest = pts;
+    }
+  }
+  return highest;
+}
+
+TEST(AdaptiveSourceTest,
+     AGrantOutstandingAcrossTheLastWindowRequestStillAdvances) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  const std::vector<SegmentSpan> spans = UniformSpans(10, 2);
+  UseHlsTracks(config, 20,
+               {MakeSpanTrack("video", "segment", spans, 1'000'000)});
+  config.buffer.forward_goal_ms = 4000;
+  config.fetch.max_concurrent_requests = 1;
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  AddTsBodies(*transport, "segment", spans, 1500);
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+  ASSERT_EQ(transport->urls,
+            (std::vector<std::string>{"https://cdn.example/segment0.ts",
+                                      "https://cdn.example/segment1.ts"}));
+
+  runner->PostTask([&source] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  ASSERT_FALSE(sink->samples.empty());
+  EXPECT_LT(*HighestSamplePts(*sink),
+            penumbra::MediaTime::FromMilliseconds(2060));
+
+  transport->Pump();
+  environment.RunUntilIdle();
+  EXPECT_GE(*HighestSamplePts(*sink),
+            penumbra::MediaTime::FromMilliseconds(2060));
+  EXPECT_LT(*HighestSamplePts(*sink),
+            penumbra::MediaTime::FromMilliseconds(4060));
+  EXPECT_EQ(transport->urls.size(), 2U);
+
+  for (int64_t second = 2; second <= 8; second += 2) {
+    SCOPED_TRACE(second);
+    sink->position = penumbra::MediaTime::FromSeconds(second);
+    environment.FastForwardBy(absl::Milliseconds(300));
+    transport->Pump();
+    environment.RunUntilIdle();
+    EXPECT_GE(*HighestSamplePts(*sink),
+              penumbra::MediaTime::FromSeconds(second + 4));
+  }
+  EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest, BufferLevelStopsAtAHoleInTheBufferedMedia) {
+  struct Case {
+    int64_t playhead_seconds;
+    size_t grant;
+    bool restart;
+    int64_t lowest_ms;
+    int64_t highest_ms;
+  };
+  constexpr size_t all = std::numeric_limits<size_t>::max();
+  for (const Case& test : {Case{.playhead_seconds = 0,
+                                .grant = all,
+                                .restart = false,
+                                .lowest_ms = 4000,
+                                .highest_ms = 4200},
+                           Case{.playhead_seconds = 1,
+                                .grant = all,
+                                .restart = false,
+                                .lowest_ms = 3000,
+                                .highest_ms = 3200},
+                           Case{.playhead_seconds = 5,
+                                .grant = all,
+                                .restart = false,
+                                .lowest_ms = 0,
+                                .highest_ms = 0},
+                           Case{.playhead_seconds = 9,
+                                .grant = all,
+                                .restart = false,
+                                .lowest_ms = 3000,
+                                .highest_ms = 3200},
+                           Case{.playhead_seconds = 5,
+                                .grant = all,
+                                .restart = true,
+                                .lowest_ms = 0,
+                                .highest_ms = 0},
+                           Case{.playhead_seconds = 1,
+                                .grant = all,
+                                .restart = true,
+                                .lowest_ms = 3000,
+                                .highest_ms = 3200},
+                           Case{.playhead_seconds = 9,
+                                .grant = all,
+                                .restart = true,
+                                .lowest_ms = 1000,
+                                .highest_ms = 3200},
+                           Case{.playhead_seconds = 3,
+                                .grant = 1,
+                                .restart = true,
+                                .lowest_ms = 0,
+                                .highest_ms = 0}}) {
+    SCOPED_TRACE(test.playhead_seconds);
+    SCOPED_TRACE(test.grant);
+    SCOPED_TRACE(test.restart);
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    const std::vector<SegmentSpan> spans = {
+        {.start_seconds = 0, .seconds = 2},
+        {.start_seconds = 2, .seconds = 2},
+        {.start_seconds = 8, .seconds = 2},
+        {.start_seconds = 10, .seconds = 2}};
+    UseHlsTracks(config, 12,
+                 {MakeSpanTrack("high", "high", spans, 1'000'000),
+                  MakeSpanTrack("low", "low", spans, 100'000)});
+    config.buffer.forward_goal_ms = 60'000;
+    config.fetch.link_min_sample_bytes = 1;
+    config.fetch.max_concurrent_requests = 1;
+    config.fetch.max_queued_segments_per_stream = 1;
+    auto sink = std::make_shared<RecordingSink>();
+    auto policy = std::make_shared<ScriptedAbrPolicy>(sink.get());
+    config.abr_policy = policy;
+    auto transport = std::make_shared<SegmentBodyTransport>();
+    AddTsBodies(*transport, "high", spans, 1500);
+    AddTsBodies(*transport, "low", spans, 700);
+    config.transport = transport;
+    auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    sink->position = penumbra::MediaTime::FromSeconds(test.playhead_seconds);
+    sink->on_open = [&source, &test] {
+      source->RequestSamples(1, 1, test.grant);
+    };
+    runner->PostTask([&source, sink] { source->Open(sink); });
+    environment.RunUntilIdle();
+    for (int round = 0; round < 8; ++round) {
+      transport->Pump();
+      environment.RunUntilIdle();
+    }
+    ASSERT_TRUE(sink->opened);
+    if (test.restart) {
+      bool restarted = false;
+      runner->PostTask([&] {
+        const auto boundary = penumbra::MediaTime::FromSeconds(10);
+        restarted = source->RestartTrack(
+            1, 1, {.earliest = boundary, .latest = boundary});
+      });
+      environment.RunUntilIdle();
+      ASSERT_TRUE(restarted);
+      policy->snapshots.clear();
+      transport->Pump();
+      environment.RunUntilIdle();
+      ASSERT_FALSE(policy->snapshots.empty());
+    } else {
+      ASSERT_GE(policy->snapshots.size(), 4U);
+    }
+    const int64_t highest =
+        std::ranges::max_element(policy->snapshots, {},
+                                 &abr::AbrSnapshot::buffer_ms)
+            ->buffer_ms;
+    EXPECT_GE(highest, test.lowest_ms);
+    EXPECT_LE(highest, test.highest_ms);
+    runner->PostTask([&source] { source->Close(); });
+    environment.RunUntilIdle();
+  }
+}
+
+TEST(AdaptiveSourceTest, PolicySeesTheDurationOfTheNextSegmentInTheIndex) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  const std::vector<SegmentSpan> spans = {{.start_seconds = 0, .seconds = 2},
+                                          {.start_seconds = 2, .seconds = 2},
+                                          {.start_seconds = 8, .seconds = 5},
+                                          {.start_seconds = 13, .seconds = 1}};
+  UseHlsTracks(config, 14,
+               {MakeSpanTrack("high", "high", spans, 1'000'000),
+                MakeSpanTrack("low", "low", spans, 100'000)});
+  config.buffer.forward_goal_ms = 60'000;
+  config.fetch.link_min_sample_bytes = 1;
+  config.fetch.max_concurrent_requests = 1;
+  config.fetch.max_queued_segments_per_stream = 1;
+  auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  auto policy = std::make_shared<ScriptedAbrPolicy>(sink.get());
+  config.abr_policy = policy;
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  AddTsBodies(*transport, "high", spans, 1500);
+  AddTsBodies(*transport, "low", spans, 700);
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  sink->on_open = [&source] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  };
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  for (int round = 0; round < 8; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
+  std::vector<int64_t> durations;
+  for (const abr::AbrSnapshot& snapshot : policy->snapshots) {
+    if (durations.empty() || durations.back() != snapshot.segment_duration_ms) {
+      durations.push_back(snapshot.segment_duration_ms);
+    }
+  }
+  EXPECT_EQ(durations, (std::vector<int64_t>{2000, 5000, 1000, 4000}));
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest, PolicySeesTheSegmentBaseSegmentDuration) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
+      "<Period><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='high' bandwidth='1000000' width='640' height='360'>"
+      "<SegmentBase indexRange='0-1276'/></Representation>"
+      "<Representation id='low' bandwidth='100000' width='320' height='180'>"
+      "<SegmentBase indexRange='0-1276'/></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  auto presentation = manifest::ParseDashMpd(xml);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(*presentation));
+  config.buffer.forward_goal_ms = 1000;
+  config.fetch.link_min_sample_bytes = 1;
+  config.fetch.max_concurrent_requests = 1;
+  config.fetch.max_queued_segments_per_stream = 1;
+  auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  auto policy = std::make_shared<ScriptedAbrPolicy>(sink.get());
+  config.abr_policy = policy;
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_GE(fixture.size(), 1277U);
+  auto transport = std::make_shared<RangedBodyTransport>(fixture);
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  runner->PostTask([&source] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  for (int round = 0; round < 4; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
+  ASSERT_FALSE(policy->snapshots.empty());
+  EXPECT_EQ(policy->snapshots.front().segment_duration_ms, 1000);
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest, AutomaticDownSwitchReachesTheSinkWithinTheGoal) {
+  constexpr int64_t kSegmentCount = 40;
+  constexpr int64_t kSegmentSeconds = 2;
+  constexpr int64_t kGoalSeconds = 10;
+  constexpr int64_t kDecisionSeconds = 20;
+  constexpr size_t kHighBytes = 1500;
+  constexpr size_t kLowBytes = 700;
+  constexpr auto kTsPresentationDelay =
+      penumbra::TimeDelta::FromMilliseconds(80);
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  const std::vector<SegmentSpan> spans =
+      UniformSpans(kSegmentCount, kSegmentSeconds);
+  UseHlsTracks(config, kSegmentCount * kSegmentSeconds,
+               {MakeSpanTrack("high", "high", spans, 1'000'000),
+                MakeSpanTrack("low", "low", spans, 100'000)});
+  config.buffer.forward_goal_ms = kGoalSeconds * 1000;
+  config.fetch.link_min_sample_bytes = 1;
+  auto sink = std::make_shared<RecordingSink>();
+  auto policy = std::make_shared<ScriptedAbrPolicy>(sink.get());
+  config.abr_policy = policy;
+
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  AddTsBodies(*transport, "high", spans, kHighBytes);
+  AddTsBodies(*transport, "low", spans, kLowBytes);
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+
+  penumbra::MediaTime delivered_end = penumbra::MediaTime::Zero();
+  size_t counted = 0;
+  for (int rounds = 0; rounds < 2000 && !sink->ended; ++rounds) {
+    runner->PostTask([&source] { source->RequestSamples(1, 1, 25); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+    for (; counted < sink->samples.size(); ++counted) {
+      const penumbra::EncodedSample& sample = sink->samples[counted];
+      const auto start =
+          penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+      ASSERT_TRUE(start.has_value());
+      delivered_end = std::max(delivered_end, *start);
+    }
+    sink->position = std::max(
+        penumbra::MediaTime::Zero(),
+        delivered_end - penumbra::TimeDelta::FromSeconds(kGoalSeconds));
+    if (*sink->position >= penumbra::MediaTime::FromSeconds(kDecisionSeconds)) {
+      policy->choice = 2;
+    }
+  }
+  EXPECT_TRUE(sink->ended);
+  EXPECT_FALSE(sink->error.has_value());
+  ASSERT_TRUE(policy->decided_at.has_value());
+
+  const auto is_low = [](const penumbra::EncodedSample& sample) {
+    return sample.data.size() < (kHighBytes + kLowBytes) / 2;
+  };
+  const auto first_low = std::ranges::find_if(sink->samples, is_low);
+  ASSERT_NE(first_low, sink->samples.end());
+  EXPECT_TRUE(std::ranges::none_of(
+      std::ranges::subrange(sink->samples.begin(), first_low), is_low));
+  EXPECT_TRUE(std::ranges::all_of(
+      std::ranges::subrange(first_low, sink->samples.end()), is_low));
+  const auto first_low_pts =
+      penumbra::ToMediaTime(first_low->pts, penumbra::Rounding::kNearest);
+  ASSERT_TRUE(first_low_pts.has_value());
+  EXPECT_GE(*first_low_pts, *policy->decided_at);
+  EXPECT_LE(*first_low_pts - kTsPresentationDelay,
+            *policy->decided_at + penumbra::TimeDelta::FromSeconds(
+                                      kGoalSeconds + kSegmentSeconds));
   runner->PostTask([&source] { source->Close(); });
   environment.RunUntilIdle();
 }
@@ -4185,6 +4734,7 @@ std::vector<penumbra::HttpRequest> RunBufferedCmcdLoad(
     const std::shared_ptr<RecordingSink>& sink) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
+  config.buffer.forward_goal_ms = 20000;
   config.fetch.max_media_requests_per_stream = 4;
   config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   {
@@ -4228,6 +4778,7 @@ std::vector<penumbra::HttpRequest> RunBufferedCmcdLoad(
   environment.RunUntilIdle();
   transport->Pump();
   environment.RunUntilIdle();
+  sink->position = penumbra::MediaTime::FromSeconds(1);
   runner->PostTask([&source] {
     source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
   });
@@ -4250,7 +4801,8 @@ TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
   }
   for (std::size_t i = 4; i < requests.size(); ++i) {
     SCOPED_TRACE(requests[i].url);
-    EXPECT_NE(requests[i].url.find("bl%3D2100%2C"), std::string::npos);
+    EXPECT_NE(requests[i].url.find(i == 4 ? "bl%3D2100%2C" : "bl%3D1100%2C"),
+              std::string::npos);
     EXPECT_NE(requests[i].url.find("mtp%3D"), std::string::npos);
     EXPECT_EQ(requests[i].url.find("%2Csu"), std::string::npos);
   }
@@ -4262,10 +4814,10 @@ TEST(AdaptiveSourceTest, CmcdReportsPlaybackRateAndDeadlineOnceTicketed) {
     std::string pr;
     std::string dl;
   };
-  const std::vector<Case> cases = {{2.0, "pr%3D2%2C", "dl%3D1000%2C"},
-                                   {0.5, "pr%3D0.5%2C", "dl%3D4200%2C"},
+  const std::vector<Case> cases = {{2.0, "pr%3D2%2C", "dl%3D500%2C"},
+                                   {0.5, "pr%3D0.5%2C", "dl%3D2200%2C"},
                                    {0.0, "pr%3D0%2C", ""},
-                                   {1.0, "", "dl%3D2100%2C"},
+                                   {1.0, "", "dl%3D1100%2C"},
                                    {std::nullopt, "", ""}};
   for (const Case& test : cases) {
     SCOPED_TRACE(test.pr + test.dl);
@@ -7833,6 +8385,7 @@ TEST(AdaptiveSourceTest, HlsAudioSteeringCloneKeepsSelectedTrack) {
   transport->primary->Pump();
   environment.RunUntilIdle();
   ASSERT_TRUE(sink->opened);
+  sink->position = penumbra::MediaTime::FromSeconds(1);
   runner->PostTask([&source] {
     source->RequestSamples(1, 2, std::numeric_limits<size_t>::max());
   });
@@ -8011,6 +8564,7 @@ TEST(AdaptiveSourceTest, SteeringCloneRedirectsRedundantSegments) {
   transport->primary->Pump();
   environment.RunUntilIdle();
   ASSERT_TRUE(sink->opened);
+  sink->position = penumbra::MediaTime::FromSeconds(1);
   runner->PostTask([&source] {
     source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
   });
@@ -8317,6 +8871,61 @@ TEST(AdaptiveSourceTest, StaticDashPlaysConsecutivePeriodsBeforeEnding) {
   EXPECT_LT(first, second);
   EXPECT_TRUE(sink->ended);
   EXPECT_EQ(sink->ended_tracks.size(), 1U);
+  EXPECT_FALSE(sink->error.has_value());
+  source->Close();
+}
+
+TEST(AdaptiveSourceTest, StaticDashLoadsTheNextPeriodAcrossAPlaybackGap) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeGappedDashConfig(environment);
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period third = *presentation.periods.back();
+  third.id = manifest::PeriodId("2");
+  third.start = penumbra::MediaTime::FromSeconds(12);
+  manifest::SwitchingSet video = *third.switching_sets.front();
+  const std::string third_url = "https://cdn.example/period2.m4s";
+  video.tracks.front() =
+      MakeTrackAt("video", penumbra::StreamType::kVideo, 12, third_url);
+  third.switching_sets.front() = manifest::Freeze(std::move(video));
+  presentation.periods.push_back(manifest::Freeze(std::move(third)));
+  presentation.duration = penumbra::TimeDelta::FromSeconds(16);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  config.buffer.forward_goal_ms = 2000;
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(RepeatingFixtureScript()).ok());
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  const auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  runner->PostTask([&source, sink] {
+    source->Open(sink);
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  const std::string second_url = "https://cdn.example/period1.m4s";
+  const auto before_gap = RequestedUrls(*transport);
+  EXPECT_NE(std::ranges::find(before_gap, "https://cdn.example/period0.m4s"),
+            before_gap.end());
+  EXPECT_EQ(std::ranges::find(before_gap, second_url), before_gap.end());
+
+  sink->position = penumbra::MediaTime::FromSeconds(4);
+  environment.FastForwardBy(absl::Seconds(2));
+  transport->Pump();
+  environment.RunUntilIdle();
+  const auto across_gap = RequestedUrls(*transport);
+  EXPECT_NE(std::ranges::find(across_gap, second_url), across_gap.end());
+  EXPECT_EQ(std::ranges::find(across_gap, third_url), across_gap.end());
+
+  sink->position = penumbra::MediaTime::FromSeconds(11);
+  environment.FastForwardBy(absl::Seconds(2));
+  const auto after_gap = RequestedUrls(*transport);
+  EXPECT_NE(std::ranges::find(after_gap, third_url), after_gap.end());
   EXPECT_FALSE(sink->error.has_value());
   source->Close();
 }
@@ -9906,6 +10515,7 @@ class RestartFixture {
     config.transport = transport;
     config.fetch.max_concurrent_requests = 1;
     config.buffer.forward_goal_ms = 60000;
+    config.abr_policy = std::make_shared<ScriptedAbrPolicy>(sink.get());
     runner_ = config.runner;
     auto created = AdaptiveSource::Create(std::move(config));
     if (!created.ok()) {
@@ -10828,28 +11438,35 @@ TEST(AdaptiveSourceTest, SlidingRefreshDroppingTheExhaustedPeriodHandsOver) {
 }
 
 TEST(AdaptiveSourceTest, JumpPastTheDefaultFetchWindowKeepsFetching) {
-  TimedHarness harness;
-  const auto base = *harness.config.presentation;
-  const auto first = MakeTimedTrack("video", penumbra::StreamType::kVideo, 0,
-                                    {{0, 1000, Cdn("p0-0.m4s")}});
-  const auto second = MakeTimedTrack("video", penumbra::StreamType::kVideo,
-                                     64000, {{64000, 1000, Cdn("p1-0.m4s")}});
-  harness.Start(
-      MakeTimedPresentation(base,
-                            {MakeTimedPeriod("p0", 0, 1000, {{first}}),
-                             MakeTimedPeriod("p1", 64000, 1000, {{second}})},
-                            false));
-  harness.runner->PostTask([&harness] {
-    harness.source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
-  });
-  harness.environment.RunUntilIdle();
-  for (int round = 0; round < 12 && !harness.sink->ended; ++round) {
-    harness.transport->Pump();
+  for (const int start_ms : {0, 1500}) {
+    SCOPED_TRACE(start_ms);
+    TimedHarness harness;
+    harness.config.initial_position =
+        penumbra::MediaTime::FromMilliseconds(start_ms);
+    const auto base = *harness.config.presentation;
+    const auto first = MakeTimedTrack("video", penumbra::StreamType::kVideo, 0,
+                                      {{0, 1000, Cdn("p0-0.m4s")}});
+    const auto second = MakeTimedTrack("video", penumbra::StreamType::kVideo,
+                                       64000, {{64000, 1000, Cdn("p1-0.m4s")}});
+    harness.Start(
+        MakeTimedPresentation(base,
+                              {MakeTimedPeriod("p0", 0, 2000, {{first}}),
+                               MakeTimedPeriod("p1", 64000, 1000, {{second}})},
+                              false));
+    harness.runner->PostTask([&harness] {
+      harness.source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+    });
     harness.environment.RunUntilIdle();
+    for (int round = 0; round < 12 && !harness.sink->ended; ++round) {
+      harness.transport->Pump();
+      harness.environment.RunUntilIdle();
+    }
+    const auto urls = harness.Urls();
+    EXPECT_EQ(TimedHarness::IndexOf(urls, Cdn("p0-0.m4s")) >= 0, start_ms == 0);
+    EXPECT_GE(TimedHarness::IndexOf(urls, Cdn("p1-0.m4s")), 0);
+    EXPECT_TRUE(harness.sink->ended);
+    EXPECT_FALSE(harness.sink->error.has_value());
   }
-  EXPECT_GE(TimedHarness::IndexOf(harness.Urls(), Cdn("p1-0.m4s")), 0);
-  EXPECT_TRUE(harness.sink->ended);
-  EXPECT_FALSE(harness.sink->error.has_value());
 }
 
 struct SplitPeriodHarness {
