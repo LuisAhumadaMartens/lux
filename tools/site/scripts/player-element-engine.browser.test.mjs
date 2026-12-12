@@ -28,6 +28,7 @@ const types = new Map([
   [".mpd", "application/dash+xml"],
   [".ts", "video/mp2t"],
   [".webm", "video/webm"],
+  [".vtt", "text/vtt"],
 ]);
 const routes = [
   ["/web/", resolve(repositoryRoot, "web")],
@@ -39,6 +40,7 @@ const routes = [
   ["/av1.mp4", resolve(repositoryRoot, "test/fixtures/decode/av1_main.mp4")],
   ["/progressive.mp4", resolve(repositoryRoot, "test/umbra/demux/fixtures/progressive_faststart.mp4")],
   ["/unsupported.webm", resolve(repositoryRoot, "test/umbra/demux/fixtures/webm_vp8_vorbis.webm")],
+  ["/captions.vtt", resolve(repositoryRoot, "test/antumbra/desktop_ui/captions/sidecar.vtt")],
   ["/tokens.css", resolve(repositoryRoot, "antumbra/generated/design-tokens.css")],
 ];
 
@@ -332,6 +334,56 @@ test("a click and the shared keys play, pause and seek through the machine, and 
     const box = await page.locator("lux-player [part=seekbar]").boundingBox();
     await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
     await page.waitForFunction(() => globalThis.fixture.player.currentTime > 1.5, undefined, { timeout: 30000 });
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the shared menu selects captions and speed, and c restores the selected track", { skip: skipChromium }, async () => {
+  const { context, page, failures } = await openEngine({}, "/hls/master.m3u8");
+  try {
+    await ready(page);
+    await page.evaluate(() => {
+      const { player } = globalThis.fixture;
+      player.addTextTrack(1, "English captions", "en").dispose();
+      const url = new URL("/captions.vtt", location.href).href;
+      globalThis.fixture.captions = player.addTextTrackFromUrl(url, 1, "French captions", "fr");
+    });
+
+    assert.equal(await page.getByRole("button", { name: "Captions" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Speed" }).count(), 0);
+    const settings = page.locator("lux-player [data-control=settings]");
+    await openSettings(page);
+    await page.getByRole("menuitem", { name: "Captions" }).click();
+    const off = page.getByRole("menuitemradio", { name: "Off" });
+    await off.waitFor();
+    assert.equal(await off.getAttribute("aria-checked"), "true");
+    await page.getByRole("menuitemradio", { name: "French captions" }).click();
+    await page.getByRole("menu").waitFor({ state: "detached" });
+    await page.waitForFunction(() => globalThis.fixture.captions.mode === 2);
+    const cue = page.locator("lux-player [data-caption-cue]");
+    await cue.waitFor({ state: "attached", timeout: 5000 });
+    assert.equal(await cue.textContent(), "WebVTT sidecar caption");
+
+    await settings.focus();
+    await page.keyboard.press("c");
+    await page.waitForFunction(() => globalThis.fixture.captions.mode === 0);
+    await cue.waitFor({ state: "detached", timeout: 5000 });
+    await page.keyboard.press("Shift+C");
+    await page.waitForFunction(() => globalThis.fixture.captions.mode === 2);
+    await cue.waitFor({ state: "attached", timeout: 5000 });
+
+    await openSettings(page);
+    await page.getByRole("menuitem", { name: "Speed" }).click();
+    const normal = page.getByRole("menuitemradio", { name: "Normal" });
+    await normal.waitFor();
+    assert.equal(await normal.getAttribute("aria-checked"), "true");
+    await page.getByRole("menuitemradio", { name: "1.5×" }).press("Space");
+    await page.getByRole("menu").waitFor({ state: "detached" });
+    await page.waitForFunction(() => globalThis.fixture.player.playbackRate === 1.5);
+    await page.evaluate(() => globalThis.fixture.captions.dispose());
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
     assert.deepEqual(failures, []);
   } finally {
     await context.close();
