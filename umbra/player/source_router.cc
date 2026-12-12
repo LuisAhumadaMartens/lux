@@ -163,6 +163,10 @@ class RoutedSource final : public pipeline::SampleSource {
       const pipeline::TrackRestart& window) override {
     return impl_->RestartTrack(ticket, track_id, window);
   }
+  [[nodiscard]] pipeline::VideoReplacement VideoReplacementBelow(
+      int32_t height) override {
+    return impl_->VideoReplacementBelow(height);
+  }
   [[nodiscard]] std::string SelectedAudioTrackId() const override {
     return impl_->SelectedAudioTrackId();
   }
@@ -1290,6 +1294,11 @@ class RoutedSource final : public pipeline::SampleSource {
                       const pipeline::TrackRestart& window) const {
       return active_ != nullptr &&
              active_->RestartTrack(ticket, track_id, window);
+    }
+
+    pipeline::VideoReplacement VideoReplacementBelow(int32_t height) const {
+      return active_ == nullptr ? pipeline::VideoReplacement::kUnavailable
+                                : active_->VideoReplacementBelow(height);
     }
 
     std::string SelectedAudioTrackId() const {
