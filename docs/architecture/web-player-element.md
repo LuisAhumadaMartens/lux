@@ -189,12 +189,10 @@ The matrix records what the code relies on. A real-device check belongs to the c
 
 ## Custom chrome
 
-Three buttons are not machine controls yet: captions, speed and statistics. They sit before the machine's trailing
-controls. Captions and speed open a small menu with `menuitemradio` rows and read the text tracks and the playback
-rate from the player; statistics toggles the overlay. They are reachable with Tab and not with the arrow keys of the
-`tv` layout, because the machine's focus graph does not know them. The captions and speed menus move into the
-machine's menu with #929, and these buttons go away with them. The `c` shortcut toggles the first caption track while
-the machine does not map it.
+The shared Settings menu provides the Captions and Speed submenus. Captions appears when a subtitle or caption track
+is present. The shared keyboard map handles `c`, so turning captions back on restores the last selected track.
+The statistics and picture-in-picture buttons sit before the machine's trailing controls. Tab reaches those buttons
+when they are visible.
 
 The statistics overlay shows the position, dropped frames, bitrate and rendition switches from `getStatistics()`,
 plus `statsExtras`. It refreshes on `timeupdate` while it is visible. It is the one place that reads playback state
