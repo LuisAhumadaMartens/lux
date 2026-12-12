@@ -34,6 +34,7 @@ const routes = [
   ["/engine/", bindingsDirectory],
   ["/hls/", resolve(repositoryRoot, "test/fixtures/web/hls_menu")],
   ["/switch/", resolve(repositoryRoot, "test/fixtures/web/hls_switch")],
+  ["/viewport/", resolve(repositoryRoot, "test/fixtures/web/hls_two_heights")],
   ["/mse/", resolve(repositoryRoot, "test/fixtures/web/mse_conformance")],
   ["/av1.mp4", resolve(repositoryRoot, "test/fixtures/decode/av1_main.mp4")],
   ["/progressive.mp4", resolve(repositoryRoot, "test/umbra/demux/fixtures/progressive_faststart.mp4")],
@@ -102,11 +103,12 @@ after(async () => {
   }
 });
 
-async function openEngine(settings, source, initScript, width = 640) {
+async function openEngine(settings, source, initScript, width = 640, preparePage) {
   const context = await browser.newContext({ viewport: { width: 900, height: 600 } });
   const page = await context.newPage();
   const failures = [];
   page.on("pageerror", (error) => failures.push(error.message));
+  await preparePage?.(page);
   if (initScript) {
     await page.addInitScript(initScript);
   }
@@ -571,6 +573,53 @@ test("a small element shows its size and the cap it puts on the quality in the s
     assert.equal(await fixture(page, "element.videoElement.videoWidth"), 160);
     assert.deepEqual(failures, []);
   } finally {
+    await context.close();
+  }
+});
+
+test("automatic quality stays within the display box and rises when the element is enlarged", { skip: skipChromium }, async () => {
+  const requests = [];
+  const resize = Promise.withResolvers();
+  const preparePage = async (page) => {
+    await page.route("**/viewport/video_*/seg_*.m4s", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const [, rendition, index] = /^\/viewport\/video_(low|high)\/seg_(\d+)\.m4s$/.exec(path);
+      const segment = Number(index);
+      requests.push({ rendition, segment });
+      if (segment === 3) {
+        await resize.promise;
+      }
+      await route.continue();
+    });
+  };
+  const { context, page, failures } = await openEngine({
+    "abr.default_bandwidth_bps": 200000,
+    "abr.switch_buffer_ms": 2500,
+  }, "/viewport/master.m3u8", undefined, 320, preparePage);
+  try {
+    await ready(page);
+    await page.evaluate(observeTimeline);
+    await startPlayback(page, 2.1);
+    await page.waitForFunction(() => globalThis.timeline.widths.at(-1)?.width === 320);
+    assert.ok(requests.some(({ rendition, segment }) => rendition === "low" && segment >= 2), JSON.stringify(requests));
+    assert.ok(requests.every(({ rendition, segment }) => rendition === "low" || segment === 0), JSON.stringify(requests));
+    assert.equal(await fixture(page, "element.videoElement.videoHeight"), 180);
+    assert.deepEqual(await fixture(page, "[element.videoElement.clientWidth, element.videoElement.clientHeight]"), [320, 180]);
+    const { renditionCapHeight, renditionCapReason } = await fixture(page, "player.getStatistics()");
+    assert.equal(renditionCapHeight, 180);
+    assert.equal(renditionCapReason, "display");
+
+    await page.locator("lux-player").evaluate((element) => { element.style.width = "640px"; });
+    await page.waitForFunction(() => globalThis.fixture.player.getStatistics().displayWidth === 640);
+    resize.resolve();
+    await page.waitForFunction(() => globalThis.timeline.widths.at(-1)?.width === 640, undefined, { timeout: 15000 });
+    assert.deepEqual(await page.evaluate(() => globalThis.timeline.widths.map(({ width }) => width)), [320, 640]);
+    assert.ok(requests.some(({ rendition, segment }) => rendition === "high" && segment > 0), JSON.stringify(requests));
+    assert.equal(await fixture(page, "element.videoElement.videoHeight"), 360);
+    assert.deepEqual(await fixture(page, "[player.error, element.videoElement.error, ...globalThis.fixture.errors]"), [null, null]);
+    assert.deepEqual(failures, []);
+  } finally {
+    resize.resolve();
     await context.close();
   }
 });

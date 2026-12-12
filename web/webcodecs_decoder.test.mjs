@@ -989,3 +989,78 @@ test("the trampoline reaches every operation the module bridge uses", async () =
   outputs.invoke(FrameOutputOperation.release, output);
   assert.equal(outputs.invoke(99, 1, 2, 3), 0);
 });
+
+test("the canvas trampoline draws from its claimed frame registry and stops callbacks", async () => {
+  const codec = fakeCodec(StreamKind.video);
+  const module = fakeModule();
+  const callbacks = new Map();
+  const ticks = [];
+  const draws = [];
+  let nextCallback = 1;
+  module._lux_web_canvas_event = (...args) => ticks.push(args);
+  codec.api.requestAnimationFrame = (callback) => {
+    const id = nextCallback++;
+    callbacks.set(id, callback);
+    return id;
+  };
+  codec.api.cancelAnimationFrame = (id) => callbacks.delete(id);
+
+  const context = {
+    clearRect() {},
+    fillRect() {},
+    drawImage: (...args) => draws.push(args),
+  };
+  const canvas = new EventTarget();
+  Object.assign(canvas, {
+    clientWidth: 640,
+    clientHeight: 360,
+    width: 640,
+    height: 360,
+    getBoundingClientRect: () => ({ width: 640, height: 360 }),
+    getContext: (type) => type === "2d" ? context : null,
+  });
+
+  const outputs = offerFrameOutput(module, codec.api, canvas);
+  assert.equal(offerFrameOutput(module, codec.api), outputs);
+  const op = FrameOutputOperation;
+  const core = 172;
+  const output = outputs.invoke(op.claim);
+  const noCanvas = outputs.invoke(op.claim);
+  offerFrameOutput(module, codec.api, {});
+  const invalidCanvas = outputs.invoke(op.claim);
+  assert.equal(outputs.invoke(op.createCanvas, noCanvas, core), false);
+  assert.equal(outputs.invoke(op.createCanvas, invalidCanvas, core), false);
+  assert.equal(outputs.invoke(op.createCanvas, output, core), true);
+  assert.equal(outputs.invoke(op.startCanvas, core), true);
+  assert.equal(outputs.invoke(op.drawCanvas, core, 1, 1920, 1080), false);
+
+  outputs.invoke(op.createCodec, output, StreamKind.video, 73);
+  outputs.configure(73, h264);
+  await settle();
+  const frame = new FakeFrame(0);
+  codec.created[0].init.output(frame);
+  await settle();
+  const id = module.calls.find(([name]) => name === "video_frame")[3];
+  assert.equal(outputs.invoke(op.drawCanvas, core, id, 1920, 1080), true);
+  assert.equal(draws[0][0], frame);
+  assert.equal(frame.closes, 0);
+
+  const [callbackId, callback] = callbacks.entries().next().value;
+  callbacks.delete(callbackId);
+  callback(10);
+  assert.equal(ticks.length, 1);
+  assert.deepEqual(ticks[0].slice(0, 3), [core, 0, 10]);
+  outputs.invoke(op.clearCanvas, core);
+  outputs.invoke(op.stopCanvas, core);
+  assert.equal(callbacks.size, 0);
+  assert.equal(outputs.invoke(op.startCanvas, core), true);
+  outputs.invoke(op.destroyCanvas, core);
+  assert.equal(callbacks.size, 0);
+  assert.equal(outputs.invoke(op.startCanvas, core), false);
+
+  outputs.invoke(op.destroyCodec, 73);
+  outputs.invoke(op.release, output);
+  outputs.invoke(op.release, noCanvas);
+  outputs.invoke(op.release, invalidCanvas);
+  assert.equal(frame.closes, 1);
+});

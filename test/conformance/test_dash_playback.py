@@ -77,5 +77,51 @@ class VerifyPlaybackTest(unittest.TestCase):
             self.verify(playback() + [lost])
 
 
+class VerifyLivePlaybackTest(unittest.TestCase):
+    def verify(self, audio_periods=5, video_periods=5, events=(), video_edit=None):
+        period = dash_playback.LIVE_PERIOD_US
+        first = 2 * period - SPAN_US
+        audio = spans("audio_rendered", first, first + audio_periods * period)
+        video = spans("video_presented", first, first + video_periods * period)
+        if video_edit is not None:
+            video_edit(video)
+        playing = {"t": 2, "kind": "media_event", "event": "playing"}
+        waiting = {"t": 1, "kind": "media_event", "event": "waiting"}
+        return dash_playback.verify_live_playback(log_of([waiting, playing, *audio, *video, *events]))
+
+    def test_accepts_five_boundaries_after_initial_waiting(self):
+        self.assertEqual(self.verify(), 5)
+
+    def test_requires_both_sinks_to_cross_five_boundaries(self):
+        with self.assertRaisesRegex(evidence_playback.HarnessError, "both sinks crossed 4"):
+            self.verify(audio_periods=4)
+
+    def test_rejects_a_drop_at_the_boundary(self):
+        with self.assertRaisesRegex(evidence_playback.HarnessError, "jumped .* across boundary"):
+            self.verify(video_edit=lambda video: video.pop(1))
+
+    def test_rejects_incomplete_sink_timing(self):
+        for field in ("pts_us", "duration_us"):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(evidence_playback.HarnessError, "lacks a timestamp"):
+                    self.verify(video_edit=lambda video: video[-1].pop(field))
+
+    def test_rejects_a_frozen_picture(self):
+        def delay_video(video):
+            for record in video[1:]:
+                record["t"] += dash_playback.MAX_OUTPUT_WAIT_NS + 1
+
+        with self.assertRaisesRegex(evidence_playback.HarnessError, "video_presented stalled"):
+            self.verify(video_edit=delay_video)
+
+    def test_rejects_waiting_after_playing(self):
+        with self.assertRaisesRegex(evidence_playback.HarnessError, "waiting after playing"):
+            self.verify(events=[{"t": 999_000_000, "kind": "media_event", "event": "waiting"}])
+
+    def test_rejects_port_starvation(self):
+        with self.assertRaisesRegex(evidence_playback.HarnessError, "reported starved"):
+            self.verify(events=[{"t": 999_000_000, "kind": "player_state", "state": "starved"}])
+
+
 if __name__ == "__main__":
     unittest.main()

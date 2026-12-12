@@ -176,6 +176,13 @@ class ClassifyChangesTest(unittest.TestCase):
                 self.assertEqual(self.decisions()["wasm"], "true")
                 self.assertEqual(self.decisions()["site"], "true")
 
+    def test_wasm_classifier_selects_viewport_test_inputs(self):
+        for path in ("tools/site/scripts/player-element-engine.browser.test.mjs",
+                     "test/fixtures/web/hls_two_heights/master.m3u8"):
+            with self.subTest(path=path), mock.patch.object(
+                    classify_changes, "changed_files", return_value=[path]):
+                self.assertEqual(self.decisions()["wasm"], "true")
+
     def test_reference_inputs_run_the_reference_job(self):
         reference = [
             "docs/api/cpp/index.md", "docs/api/cpp/umbra/base/base.md",
