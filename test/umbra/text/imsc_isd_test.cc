@@ -29,7 +29,8 @@ std::string ReadFixture(const std::string& name) {
 
 void WriteParagraph(const player::TextCue& cue, std::ostream& output) {
   output << "paragraph " << std::quoted(cue.region) << ' '
-         << (cue.vertical ? 'v' : 'h') << '\n';
+         << (cue.vertical ? 'v' : 'h') << ' '
+         << (cue.right_to_left ? "rtl" : "ltr") << '\n';
   std::string text;
   std::string flags;
   const auto flush = [&] {
@@ -97,14 +98,14 @@ TEST_P(ImscIsdTest, MatchesReferenceTextStructure) {
   EXPECT_EQ(ProjectCues(parsed->text_cues), reference);
 }
 
-INSTANTIATE_TEST_SUITE_P(W3cImsc1, ImscIsdTest,
-                         testing::Values("BasicTiming001", "BeginDur001",
-                                         "FontStyle001", "FontWeight001",
-                                         "MediaParTiming001",
-                                         "TextDecoration007", "WritingMode009"),
-                         [](const testing::TestParamInfo<std::string>& info) {
-                           return info.param;
-                         });
+INSTANTIATE_TEST_SUITE_P(
+    W3cImsc1, ImscIsdTest,
+    testing::Values("BasicTiming001", "BeginDur001", "Br001", "Direction001",
+                    "Direction003", "Direction005", "FontStyle001",
+                    "FontWeight001", "MediaParTiming001", "TextDecoration007",
+                    "WritingMode002", "WritingMode003", "WritingMode007",
+                    "WritingMode009"),
+    [](const testing::TestParamInfo<std::string>& info) { return info.param; });
 
 }
 }

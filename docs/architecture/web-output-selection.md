@@ -48,7 +48,10 @@ node --test web/output_selection.test.mjs
 ```
 
 The tests cover the selection branches, explicit preference fallback, real frame-rate probing, per-session cache,
-mixed-codec rendition filtering and the add-on height limit. The web port and Playwright conformance harness are not
-present on this branch. The future port must pass its actual browser APIs into `CapabilitySession`, provide
-presentation stream descriptions, apply the eligible rendition set before ABR, and publish probe and decision
-results to stats and logs.
+mixed-codec rendition filtering and the add-on height limit.
+
+The [Web MSE conformance suite](web-port.md#tests) runs the JavaScript policy with real browser probes for the four
+H.264/AAC playback fixtures in Chromium, Firefox, and WebKit. It uses the MIME types observed on the player's
+source buffers, including the fMP4 output of the TS remuxer. Each case checks the policy log for `mse` and
+`mse_supports_rendition` and verifies that the player presents the stream through MSE. Reporting the playback
+engine's own selection and reason remains part of [#151](https://github.com/LuisAhumadaMartens/lux/issues/151).

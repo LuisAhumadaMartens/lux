@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import functools
 import http.server
 import json
@@ -104,9 +105,10 @@ def apply_fault(fault, log_text):
 
 
 class RangeHandler(http.server.BaseHTTPRequestHandler):
-    def __init__(self, *args, root, manifest, **kwargs):
+    def __init__(self, *args, root, manifest, record_get, **kwargs):
         self.manifest = manifest
         self.root = root
+        self.record_get = record_get
         super().__init__(*args, **kwargs)
 
     def log_message(self, format, *arguments):
@@ -143,6 +145,8 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
                 self.send_error(416)
                 return
             status = 206
+        if with_body:
+            self.record_get(path.relative_to(self.root).as_posix())
         self.send_response(status)
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
@@ -170,7 +174,10 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
 
 class LoopbackServer:
     def __init__(self, root, manifest=None):
-        handler = functools.partial(RangeHandler, root=root.resolve(), manifest=manifest)
+        self._gets = set()
+        self._lock = threading.Lock()
+        handler = functools.partial(
+            RangeHandler, root=root.resolve(), manifest=manifest, record_get=self._record_get)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever)
 
@@ -186,6 +193,14 @@ class LoopbackServer:
     def url(self, name):
         host, port = self.server.server_address
         return f"http://{host}:{port}/{urllib.parse.quote(name)}"
+
+    def _record_get(self, path):
+        with self._lock:
+            self._gets.add(path)
+
+    def missing_gets(self, required):
+        with self._lock:
+            return sorted(set(required) - self._gets)
 
 
 def resolve_clip(assets, clip):
@@ -248,6 +263,22 @@ def scenario_seeks(path, mode):
     if not seeks or any(type(target) is not int for target, _ in seeks):
         raise HarnessError(f"{path} needs seek steps with integer targets")
     return seeks[-1:] if mode == "last" else seeks
+
+
+def scenario_video_switch(path, max_latency_us):
+    if path is None:
+        raise HarnessError("--video-switch-max-us needs --scenario")
+    try:
+        steps = json.loads(path.read_text(encoding="utf-8"))["steps"]
+        if len(steps) != 2 or steps[0] != {"do": "play"}:
+            raise ValueError("expected play followed by one position-triggered select_quality")
+        selection = steps[1]
+        if selection["do"] != "select_quality":
+            raise ValueError("expected select_quality")
+        return {"position_us": selection["after"]["position_us"],
+                "rendition": selection["index"], "max_latency_us": max_latency_us}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise HarnessError(f"invalid video switch scenario at {path}: {error}") from error
 
 
 def seek_mismatch(log, expected, mode):
@@ -319,6 +350,10 @@ def play_once(options, directory, expectation, media, server, expected_seeks):
         options.lux_cli, log, options.scenario, options.set, source,
         windowed=options.windowed)
     failure = run_player(command, output, options.timeout)
+    if failure is None and options.require_http_get:
+        missing = server.missing_gets(options.require_http_get)
+        if missing:
+            failure = f"missing HTTP GET for {', '.join(missing)}"
     return run_checker(directory, expectation, failure,
                        expected_seeks, options.check_seeks,
                        options.stream_sequence, options.frames_per_segment)
@@ -334,23 +369,17 @@ def keep_attempt(directory, number):
 
 
 def play_with_attempts(options, directory, expectation, media, expected_seeks):
-    server = None
-    if options.transport != "file":
-        manifest = media.name if options.transport == "http-plain" else None
-        server = LoopbackServer(media.parent, manifest)
-    if server is not None:
-        server.__enter__()
-    try:
-        for number in range(1, options.attempts + 1):
+    manifest = media.name if options.transport == "http-plain" else None
+    for number in range(1, options.attempts + 1):
+        connection = (contextlib.nullcontext() if options.transport == "file" else
+                      LoopbackServer(media.parent, manifest))
+        with connection as server:
             report, summary = play_once(
                 options, directory, expectation, media, server, expected_seeks)
-            if report["result"] == evidence.PASSED or number == options.attempts:
-                return report, summary
-            sys.stdout.write(f"attempt {number} of {options.attempts} failed:\n{summary}")
-            keep_attempt(directory, number)
-    finally:
-        if server is not None:
-            server.__exit__(None, None, None)
+        if report["result"] == evidence.PASSED or number == options.attempts:
+            return report, summary
+        sys.stdout.write(f"attempt {number} of {options.attempts} failed:\n{summary}")
+        keep_attempt(directory, number)
 
 
 def prepare_directory(path):
@@ -377,8 +406,12 @@ def run(options):
         raise HarnessError("--check-seeks needs a playback run")
     if options.stream_sequence is not None and options.from_run:
         raise HarnessError("--stream-sequence needs a playback run")
+    if options.video_switch_max_us is not None and options.from_run:
+        raise HarnessError("--video-switch-max-us needs a playback run")
     if options.windowed and options.from_run:
         raise HarnessError("--windowed needs a playback run")
+    if options.require_http_get and (options.from_run or options.transport == "file"):
+        raise HarnessError("--require-http-get needs an HTTP playback run")
     expected_seeks = (scenario_seeks(options.scenario, options.check_seeks)
                       if options.check_seeks else ())
     if options.timeout < 1:
@@ -403,6 +436,9 @@ def run(options):
         json.loads(clip_text), split_rules(options.require),
         parse_allow(options.allow), False if options.no_end else None,
         options.clock_rate_millionths)
+    if options.video_switch_max_us is not None:
+        expectation["video_switch"] = scenario_video_switch(
+            options.scenario, options.video_switch_max_us)
     expectation_text = json.dumps(expectation, indent=2) + "\n"
     expectation = evidence.read_expectation(expectation_text)
     directory = prepare_directory(options.output)
@@ -460,9 +496,11 @@ def parse(arguments):
     parser.add_argument("--check-seeks", choices=("all", "last"))
     parser.add_argument("--stream-sequence")
     parser.add_argument("--frames-per-segment", type=int)
+    parser.add_argument("--video-switch-max-us", type=int)
     parser.add_argument("--set", action="append", default=[])
     parser.add_argument("--scenario", type=pathlib.Path)
     parser.add_argument("--transport", choices=("file", "http", "http-plain"), default="file")
+    parser.add_argument("--require-http-get", action="append", default=[])
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--attempts", type=int, default=1)
     parser.add_argument("--from-run", type=pathlib.Path)

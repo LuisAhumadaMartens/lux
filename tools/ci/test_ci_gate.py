@@ -43,6 +43,14 @@ class RequiredJobsTest(unittest.TestCase):
         needs["changes"]["outputs"]["site"] = "true"
         self.assertEqual(validation_error(needs), "")
 
+    def test_pull_request_requires_wasm_reports_even_for_unrelated_paths(self):
+        needs = needs_for(ALWAYS | {"wasm"}, "false", "false")
+        self.assertEqual(validation_error(needs, "pull_request"), "")
+        for result in ("failure", "skipped", "cancelled"):
+            with self.subTest(result=result):
+                needs["wasm"]["result"] = result
+                self.assertIn("wasm", validation_error(needs, "pull_request"))
+
     def test_invalid_policy_or_classification_fails_closed(self):
         for flag in ("full_ci", *FLAGS):
             for invalid in ("", "yes", None):

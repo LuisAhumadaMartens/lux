@@ -41,6 +41,8 @@ def main():
     parser = argparse.ArgumentParser(description="Capture and check desktop A/V sync")
     parser.add_argument("--container", choices=("mp4", "ts"), default="mp4")
     parser.add_argument("--long", action="store_true", help="Check a ten-minute clip")
+    parser.add_argument("--output-dir", type=pathlib.Path,
+                        help="Keep the capture and reports in a new directory")
     parser.add_argument("runner")
     parser.add_argument("analyser")
     parser.add_argument("rate", nargs="?")
@@ -55,9 +57,13 @@ def main():
     runner = str(pathlib.Path(args.runner).resolve())
     with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
+        output = root
+        if args.output_dir is not None:
+            output = args.output_dir.resolve()
+            output.mkdir(parents=True)
         clip = root / f"capture.{container}"
         capture = root / "capture.json"
-        report = root / "report.json"
+        report = output / "report.json"
         result = run([
             sys.executable,
             str(ROOT / "tools/av_sync/generate_clip.py"),
@@ -76,6 +82,8 @@ def main():
         if args.long:
             invocation += ["--require-gpu", "--timeout", "1440"]
         result = run([*invocation, str(clip), str(capture)], cwd=root)
+        if output != root and capture.exists():
+            capture = pathlib.Path(shutil.move(capture, output / capture.name))
         if result != 0:
             return result
         observations = json.loads(capture.read_text(encoding="utf-8"))
@@ -89,7 +97,7 @@ def main():
             sys.executable,
             args.analyser,
             "analyse", str(capture), "--json", str(report),
-            "--plot", str(root / "report.svg"), "--enforce",
+            "--plot", str(output / "report.svg"), "--enforce",
         ]
         if rate is not None:
             invocation.append("--require-steady-state")

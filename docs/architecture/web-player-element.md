@@ -65,6 +65,9 @@ The layout decides what the arrow keys mean inside the machine: on `desktop` and
 volume while nothing is focused; on `tv` they wake the controls and move focus. The `ui.*` settings are read by the
 machine when the UI is created, so a change to them reaches a running element only when it is attached again.
 
+On `mobile`, the control bar wraps so the buttons and sliders fit inside the player. Long settings menus scroll within
+the player, and the highlighted entry stays in view as focus moves.
+
 ## What the element draws
 
 Each frame the UI reports which sections changed. The element reads only those and updates the matching DOM.
@@ -114,9 +117,11 @@ activate focused buttons and menu rows. Tab moves focus natively while the contr
 machine to wake hidden controls. The element leaves keys with Control, Alt or Meta held to the browser. The seek bar
 also handles Page Up, Page Down, Home and End.
 
-When the setting is off, native control keys still work: Space and Enter on a button, the arrow keys on the seek bar
-as `SEEK_STEPS` and on the volume slider as `VOLUME_STEPS`. On the `tv` layout the arrow keys and Enter still send
-`NAVIGATE` and `ACTIVATE_FOCUSED`, so a remote works whatever the setting says.
+When the setting is off, Space and Enter still activate buttons. The arrow keys send `SEEK_STEPS` on the seek bar
+and `VOLUME_STEPS` on the volume slider. Use the arrow keys to navigate inside the settings menu. Escape returns to the
+parent level or closes the menu at its root. Closing a menu opened from the keyboard restores focus to the settings
+control. On the `tv` layout the arrow keys and Enter still send `NAVIGATE` and `ACTIVATE_FOCUSED`, so a remote works
+whatever the setting says.
 
 ## Fullscreen and picture-in-picture
 
@@ -247,6 +252,10 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   registration. Attaching the SDK player starts the load. The cases play progressive MP4, HLS TS, HLS fMP4, and DASH
   in Chromium, Firefox, WebKit, and Chrome on Android. They check playback from the visible Play button and require
   the element to forward the SDK's `playing` and `ended` events.
+- The same engine suite compares screenshots of the fullscreen button and a WebVTT cue against captures with each
+  overlay made transparent. On Android, it taps to enter element fullscreen, verifies the landscape lock, and taps
+  Play/Pause before checking that exit restores portrait. The Chromium picture-in-picture case checks that the MSE
+  video keeps playing in the browser's picture-in-picture window and that the inline controls return on exit.
 - `player-element.browser.test.mjs` also covers the caption layer in the element: cues are painted only while a track
   shows, sit above the controls while the chrome is visible, and stop with picture-in-picture suspension and detaching.
   The layer itself is tested in `caption-layer.browser.test.mjs`.

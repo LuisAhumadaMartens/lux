@@ -106,9 +106,10 @@ workflow edits start it only when they change `dependency-scan.yml`; the daily a
 
 The Web MSE conformance workflow ([`web-conformance.yml`](../.github/workflows/web-conformance.yml)) builds the
 WebAssembly engine on macOS and plays the [MSE conformance streams](architecture/web-port.md#tests) in Chromium,
-Firefox, and WebKit. A Linux job downloads that engine and plays the same streams in Chrome on an Android emulator.
-All four browsers must pass. The workflow runs on relevant pushes to `main`, on relevant pull requests with
-`full-ci`, and each Tuesday at 03:41 UTC. It also supports manual dispatch.
+Google Chrome, Microsoft Edge, Firefox, and WebKit. The desktop job logs the browser versions and uploads
+Playwright traces with screenshots and DOM snapshots when a stream fails. A Linux job downloads the engine
+and plays the same streams in Chrome on an Android emulator. The workflow runs on relevant pushes
+to `main`, on relevant pull requests with `full-ci`, and nightly at 03:41 UTC. It also supports manual dispatch.
 
 [ADR-0021](adr/0021-testing-strategy.md) defines the testing strategy and the merge/release evidence
 boundary. The table below describes implemented jobs, not its staged future gates. Missing assets,
@@ -174,10 +175,12 @@ NUL-delimited Git output preserves literal Unicode, tab and newline filenames.
 
 The classifier separately decides whether the **C++ API reference** job runs: for changes to `docs/api/**`, an `include/` directory under `umbra/` or `penumbra/`, `test/consumer/examples/**`, `tools/cpp-reference/**`, `errors/**`, `tools/errors/**` or the CI workflow, and, failing closed, for an empty diff or an event without a comparable base. On a labelled pull request, a change to the sidecars alone skips the C++ matrix but still builds the reference. `ci-ok` requires the job to succeed when it is needed and to be skipped otherwise.
 
-The WebAssembly job has its own fail-closed output, `wasm`. On labelled pull requests it runs for CMake files and presets, the vcpkg manifest,
-Umbra code, the Penumbra interface and web port code, error catalogues, settings schemas, WASM tools, the web loader and its
-smoke tests, or CI workflow changes. `ci-ok` requires success for those inputs and an explicit skip for unrelated
-changes. Its release bundle size report is described in the [web build guide](architecture/web-build.md).
+Every pull request builds the WebAssembly release bundles and publishes size and startup reports against its
+base. `ci-ok` requires the job to succeed, including the bundle size gate. On pull requests with `full-ci`, the
+job also runs the Wasm test suites when the fail-closed `wasm` classifier selects the changes. Its inputs include
+CMake files and presets, the vcpkg manifest, Umbra code, the Penumbra interface and web port code, error
+catalogues, settings schemas, Wasm tools, the web loader and its smoke tests, and CI workflow changes. The
+[web build guide](architecture/web-build.md) describes the reports.
 
 **Toolchains.** Runners are named explicitly, never `*-latest`. Linux uses `ubuntu-26.04` with `g++-15` and
 `clang++-21` (libstdc++ 15) plus `nasm` for the x64 FFmpeg and dav1d builds. macOS uses `macos-26` (arm64) with

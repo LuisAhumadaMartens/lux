@@ -4,6 +4,7 @@ import io
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -18,7 +19,7 @@ SPEC.loader.exec_module(integration)
 
 class CaptureIntegrationTest(unittest.TestCase):
     def invoke(self, rate=None, analyser_result=0, phases=None, container=None,
-               first_frame=None, long=False, presenter_frames=1):
+               first_frame=None, long=False, presenter_frames=1, output_dir=None):
         commands = []
 
         def run(command, cwd=integration.ROOT):
@@ -36,7 +37,7 @@ class CaptureIntegrationTest(unittest.TestCase):
                         "presenter_cost_max_ms": 2.4,
                     },
                 }), encoding="utf-8")
-            if len(commands) == 3 and rate is not None and analyser_result == 0:
+            if len(commands) == 3 and rate is not None:
                 report = pathlib.Path(command[command.index("--json") + 1])
                 report.write_text(json.dumps({
                     "metadata": {"playback_rate": float(rate)},
@@ -44,6 +45,8 @@ class CaptureIntegrationTest(unittest.TestCase):
                         "startup": {}, "steady_state": {},
                     },
                 }), encoding="utf-8")
+                plot = pathlib.Path(command[command.index("--plot") + 1])
+                plot.write_text("<svg/>", encoding="utf-8")
             return analyser_result if len(commands) == 3 else 0
 
         arguments = ["capture_integration.py"]
@@ -52,6 +55,8 @@ class CaptureIntegrationTest(unittest.TestCase):
         arguments += ["runner", "analyser"]
         if container is not None:
             arguments += ["--container", container]
+        if output_dir is not None:
+            arguments += ["--output-dir", str(output_dir)]
         if rate is not None:
             arguments.append(rate)
         with (mock.patch.object(sys, "argv", arguments),
@@ -126,6 +131,18 @@ class CaptureIntegrationTest(unittest.TestCase):
             with self.subTest(rate=rate), self.assertRaises(SystemExit) as error:
                 self.invoke(rate, long=True)
             self.assertEqual(error.exception.code, 2)
+
+    def test_requested_artifacts_survive_a_failed_timing_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "half-speed"
+            result, (generator, runner, analyser) = self.invoke(
+                "0.5", analyser_result=1, long=True, output_dir=output)
+            self.assertEqual(result, 1)
+            self.assertEqual({path.name for path in output.iterdir()},
+                             {"capture.json", "report.json", "report.svg"})
+            self.assertFalse(pathlib.Path(generator[2]).parent.exists())
+            self.assertNotEqual(pathlib.Path(runner[-1]), output / "capture.json")
+            self.assertEqual(pathlib.Path(analyser[3]), output.resolve() / "capture.json")
 
     def test_container_defaults_to_mp4_and_rejects_unknown_values(self):
         _, commands = self.invoke()

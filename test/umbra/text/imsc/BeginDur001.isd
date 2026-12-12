@@ -1,37 +1,37 @@
 at 0
-paragraph "" h
+paragraph "" h ltr
 text --- "This test is going to display a message"
 break
 text --- "every other second."
 at 6
-paragraph "" h
+paragraph "" h ltr
 text --- "From 6s to 7s,"
 at 7
 at 8
-paragraph "" h
+paragraph "" h ltr
 text --- "from 8s to 9s,"
 at 9
 at 10
-paragraph "" h
+paragraph "" h ltr
 text --- "from 10s to 11s,"
 at 11
 at 12
-paragraph "" h
+paragraph "" h ltr
 text --- "from 12s to 13s,"
 at 13
 at 14
-paragraph "" h
+paragraph "" h ltr
 text --- "from 14s to 15s,"
 at 15
 at 16
-paragraph "" h
+paragraph "" h ltr
 text --- "from 16s to 17s,"
 at 17
 at 18
-paragraph "" h
+paragraph "" h ltr
 text --- "and, from 18s to 19s."
 at 19
 at 20
-paragraph "" h
+paragraph "" h ltr
 text --- "This test is over."
 at 25
