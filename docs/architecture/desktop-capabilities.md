@@ -71,8 +71,9 @@ candidates the decoder selection allows), which the port sets again when the pre
 - Hardware decoding on Linux (VA-API and NVDEC, #917).
 - Windows ([ADR-0031](../adr/0031-windows-support-scope-and-toolchain.md)) has no capability code.
 - `CanChangeType` accepts supported clear H.264 video configuration changes
-  with unchanged track and texture output. Other codec changes require a
-  player recreation.
+  and AAC audio renditions with the same framing and AudioSpecificConfig.
+  The track ID and texture output mode stay the same. AAC renditions may use
+  different timestamp units, as happens with MPEG-TS and packed audio in HLS.
 - The narrowed FFmpeg build of #85 contains every decoder in the table except AV1, which is dav1d ([dav1d decoder](dav1d-decoder.md)). A build that drops the
   patent-encumbered decoders ([FFmpeg decoders](ffmpeg-decoders.md#patent-encumbered-decoders)) makes the probe report
   them unsupported.

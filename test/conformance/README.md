@@ -298,6 +298,14 @@ The output reports frame counts, audio continuity (C7), and rebuffering (C11) fo
 the runner's decode capacity affect those results. The [A/V synchronisation harness](../av_sync/README.md) measures
 synchronisation.
 
+The basic 16:9 example uses the original master and a
+[track selection scenario](scenarios/bipbop-audio-switch.json). It requests the first video quality before playback,
+selects the alternate audio at 4 s, requests the second video quality at 15 s and returns to muxed audio at 26 s. SDL sends the
+decoded stereo samples through a pipe. The test measures how often a 20 ms block contains sound. The muxed audio
+contains a short tone each second. The alternate audio contains speech during the first few seconds of each ten-second
+interval. The test checks for speech before and after the video selection and for the return of the tones. It also checks
+that video output changes from rendition 0 to rendition 1 during the alternate audio and advances through both audio switches.
+
 ```sh
 cmake --preset release -DLUX_CONFORMANCE_ASSETS=ON
 cmake --build --preset release --target lux-cli
@@ -343,7 +351,7 @@ fails unless the CTest label selection equals `assets.py list --tags`.
   `http.server` fixture, no real network) with PyYAML parity required, and
   generates and verifies every synthetic clip with `LUX_ASSET_OFFLINE=1`,
   then fails unless a second run serves every clip from the cache.
-- **Apple HLS playback** builds the player on Linux and runs the two `conformance.apple_hls` tests weekly and on demand.
+- **Apple HLS playback** builds the player on Linux and runs the `conformance.apple_hls` tests weekly and on demand.
 - **Probe remote conformance vectors** runs on full CI and probes the remote streams and every download URL, then
   downloads and probes the downloads of up to 16 MiB. A failure reports an outage or link rot and fails `ci-ok`.
 
