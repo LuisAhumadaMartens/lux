@@ -481,6 +481,14 @@ class RoutedSource final : public pipeline::SampleSource {
             return false;
           }
         }
+        if (const auto selection = text_options_.cea_selection) {
+          const auto candidate = track->second;
+          selection->AddCandidate(snapshot.digital, snapshot.service,
+                                  candidate);
+          if (closed_ || generation != caption_generation_) {
+            return false;
+          }
+        }
       }
       caption_timelines_[key].Apply(*track->second, snapshot);
       return true;
@@ -1391,6 +1399,9 @@ class RoutedSource final : public pipeline::SampleSource {
       const auto keep_alive = shared_from_this();
       closed_ = true;
       static_cast<void>(ResetCaptions());
+      if (const auto selection = text_options_.cea_selection) {
+        selection->Clear();
+      }
       if (open_request_ != nullptr) {
         open_request_->Cancel();
         open_request_.reset();

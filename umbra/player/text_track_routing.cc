@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -255,6 +257,87 @@ bool ParseTimestampMapField(std::string_view field,
   return true;
 }
 
+}
+
+CeaCaptionSelection::CeaCaptionSelection(TextTrackList& tracks)
+    : tracks_(tracks) {}
+
+void CeaCaptionSelection::SetPreferences(uint8_t channel, bool prefer_digital,
+                                         bool enabled) {
+  channel_ = channel;
+  prefer_digital_ = prefer_digital;
+  enabled_ = enabled;
+  Select();
+}
+
+void CeaCaptionSelection::Clear() {
+  analog_ = {};
+  digital_ = {};
+  enabled_ = false;
+  Select();
+}
+
+void CeaCaptionSelection::AddCandidate(
+    bool digital, uint8_t service, const std::shared_ptr<TextTrack>& track) {
+  const auto candidates = digital
+                              ? std::span<std::weak_ptr<TextTrack>>(digital_)
+                              : std::span<std::weak_ptr<TextTrack>>(analog_);
+  if (service == 0 || service > candidates.size()) {
+    return;
+  }
+  auto& candidate = candidates[service - 1];
+  if (candidate.expired()) {
+    candidate = track;
+    Select();
+  }
+}
+
+std::shared_ptr<TextTrack> CeaCaptionSelection::FindCandidate(
+    bool digital) const {
+  const size_t index = channel_ - 1;
+  return digital ? digital_.at(index / 2).lock() : analog_.at(index).lock();
+}
+
+bool CeaCaptionSelection::OtherTrackShowing(const TextTrack* current) const {
+  for (size_t index = 0; index < tracks_.length(); ++index) {
+    const std::shared_ptr<TextTrack> track = tracks_.item(index);
+    if (track.get() != current && track->mode() == TextTrackMode::kShowing) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void CeaCaptionSelection::Select() {
+  const uint64_t revision = ++selection_revision_;
+  const std::shared_ptr<TextTrack> previous = automatic_.lock();
+  if (previous != nullptr && previous->mode() != TextTrackMode::kShowing) {
+    viewer_changed_mode_ = true;
+    automatic_.reset();
+  }
+  if (viewer_changed_mode_) {
+    return;
+  }
+  std::shared_ptr<TextTrack> next;
+  if (enabled_) {
+    next = FindCandidate(prefer_digital_);
+    if (next == nullptr) {
+      next = FindCandidate(!prefer_digital_);
+    }
+  }
+  if (next == previous ||
+      (next != nullptr && OtherTrackShowing(previous.get()))) {
+    return;
+  }
+  automatic_.reset();
+  if (previous != nullptr) {
+    previous->set_mode(TextTrackMode::kDisabled);
+  }
+  if (next != nullptr && revision == selection_revision_ &&
+      next->mode() == TextTrackMode::kDisabled && !OtherTrackShowing(nullptr)) {
+    automatic_ = next;
+    next->set_mode(TextTrackMode::kShowing);
+  }
 }
 
 void CaptionCueTimeline::Apply(TextTrack& track,

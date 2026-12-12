@@ -1,8 +1,10 @@
 #ifndef UMBRA_PLAYER_INTERNAL_TEXT_TRACK_ROUTING_H_
 #define UMBRA_PLAYER_INTERNAL_TEXT_TRACK_ROUTING_H_
 
+#include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +30,30 @@ class TextTrackCueIdAllocator {
   static void EndBatch(TextTrack& track);
   [[nodiscard]] static bool MatchesCaption(const TextTrack& track, uint64_t id,
                                            const TextCue& cue);
+};
+
+class CeaCaptionSelection {
+ public:
+  explicit CeaCaptionSelection(TextTrackList& tracks);
+  void SetPreferences(uint8_t channel, bool prefer_digital, bool enabled);
+  void Clear();
+  void AddCandidate(bool digital, uint8_t service,
+                    const std::shared_ptr<TextTrack>& track);
+
+ private:
+  void Select();
+  [[nodiscard]] bool OtherTrackShowing(const TextTrack* current) const;
+  [[nodiscard]] std::shared_ptr<TextTrack> FindCandidate(bool digital) const;
+
+  TextTrackList& tracks_;
+  std::array<std::weak_ptr<TextTrack>, 4> analog_;
+  std::array<std::weak_ptr<TextTrack>, 2> digital_;
+  std::weak_ptr<TextTrack> automatic_;
+  uint64_t selection_revision_ = 0;
+  uint8_t channel_ = 1;
+  bool prefer_digital_ = true;
+  bool enabled_ = false;
+  bool viewer_changed_mode_ = false;
 };
 
 class CaptionCueTimeline {

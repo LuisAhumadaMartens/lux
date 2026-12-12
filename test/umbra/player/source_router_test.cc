@@ -1,6 +1,7 @@
 #include "umbra/player/source_router.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -1468,6 +1469,109 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
   EXPECT_TRUE(reentered_close);
   EXPECT_TRUE(caption_track->active_cues().empty());
   EXPECT_TRUE(caption_track->cues().empty());
+}
+
+TEST_F(SourceRouterTest, DefaultCaptionSelectionFollowsTheCeaSettings) {
+  struct Case {
+    uint8_t channel;
+    bool prefer_708;
+    bool show;
+    TextTrackMode cc;
+    TextTrackMode service;
+  };
+  const std::array<Case, 6> cases = {{
+      {.channel = 1,
+       .prefer_708 = true,
+       .show = false,
+       .cc = TextTrackMode::kDisabled,
+       .service = TextTrackMode::kDisabled},
+      {.channel = 1,
+       .prefer_708 = true,
+       .show = true,
+       .cc = TextTrackMode::kDisabled,
+       .service = TextTrackMode::kShowing},
+      {.channel = 1,
+       .prefer_708 = false,
+       .show = true,
+       .cc = TextTrackMode::kShowing,
+       .service = TextTrackMode::kDisabled},
+      {.channel = 2,
+       .prefer_708 = true,
+       .show = true,
+       .cc = TextTrackMode::kDisabled,
+       .service = TextTrackMode::kShowing},
+      {.channel = 3,
+       .prefer_708 = true,
+       .show = true,
+       .cc = TextTrackMode::kDisabled,
+       .service = TextTrackMode::kDisabled},
+      {.channel = 4,
+       .prefer_708 = false,
+       .show = true,
+       .cc = TextTrackMode::kDisabled,
+       .service = TextTrackMode::kDisabled},
+  }};
+
+  for (const Case& item : cases) {
+    SCOPED_TRACE(testing::Message()
+                 << "channel " << int{item.channel} << " prefer708 "
+                 << item.prefer_708 << " show " << item.show);
+    demux::test::SyntheticSpec spec;
+    spec.frames = 10;
+    spec.audio = false;
+    spec.captions = true;
+    spec.caption_data = {0xFC, 0x14, 0x20, 0xFC, 0x14, 0x20, 0xFC, 0x48, 0x49,
+                         0xFC, 0x14, 0x2F, 0xFC, 0x14, 0x2F, 0xFF, 0x06, 0x29,
+                         0xFE, 0x41, 0x90, 0xFE, 0x12, 0xC5, 0xFE, 0x91, 0x9C,
+                         0xFE, 0x40, 0x03, 0xFE, 0x42, 0x00};
+    const demux::test::Synthetic synthetic = demux::test::BuildSynthetic(spec);
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        demux::test::Flatten(synthetic.packets), true, true, 4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create = CreateSourceResolver(
+        resolver, runner_,
+        std::static_pointer_cast<penumbra::HttpTransport>(transport_),
+        redactor_);
+    TextTrackRoutingOptions options = DefaultTextOptions();
+    TextTrackList tracks;
+    options.cea_selection = std::make_shared<CeaCaptionSelection>(tracks);
+    options.cea_selection->SetPreferences(item.channel, item.prefer_708,
+                                          item.show);
+    auto routed = create("fake://example.test/captions.ts", &tracks, options,
+                         {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    for (size_t attempt = 0; attempt < 30 && !sink->description.has_value();
+         ++attempt) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+    }
+    ASSERT_TRUE(sink->description.has_value());
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get()] { source->RequestSamples(1, 0x101, 100); }));
+    for (size_t attempt = 0; attempt < 30 && tracks.length() < 2; ++attempt) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+    }
+    ASSERT_EQ(tracks.length(), 2U);
+    for (size_t index = 0; index < tracks.length(); ++index) {
+      const std::shared_ptr<TextTrack> track = tracks.item(index);
+      EXPECT_EQ(track->mode(), track->label() == "CC1" ? item.cc : item.service)
+          << track->label();
+    }
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+    for (size_t index = 0; index < tracks.length(); ++index) {
+      EXPECT_EQ(tracks.item(index)->mode(), TextTrackMode::kDisabled);
+    }
+  }
 }
 
 TEST_F(SourceRouterTest, ReordersCaptionMetadataIntoPresentationOrder) {

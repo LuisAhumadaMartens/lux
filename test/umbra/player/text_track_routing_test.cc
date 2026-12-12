@@ -62,6 +62,40 @@ penumbra::EncodedSample TextSample(std::vector<uint8_t> bytes) {
 
 }
 
+TEST(CeaCaptionSelectionTest, KeepsCaptionsOffWhenViewerDisablesFallback) {
+  TextTrackList tracks;
+  CeaCaptionSelection selection(tracks);
+  auto fallback =
+      std::make_shared<TextTrack>(TextTrackKind::kCaptions, "CC1", "", 4096);
+  auto preferred = std::make_shared<TextTrack>(TextTrackKind::kCaptions,
+                                               "SERVICE1", "", 4096);
+  tracks.Add(fallback);
+  tracks.Add(preferred);
+  selection.SetPreferences(1, true, true);
+  selection.AddCandidate(false, 1, fallback);
+  ASSERT_EQ(fallback->mode(), TextTrackMode::kShowing);
+  fallback->set_mode(TextTrackMode::kDisabled);
+  selection.AddCandidate(true, 1, preferred);
+  EXPECT_EQ(fallback->mode(), TextTrackMode::kDisabled);
+  EXPECT_EQ(preferred->mode(), TextTrackMode::kDisabled);
+}
+
+TEST(CeaCaptionSelectionTest, KeepsTheTrackChosenByTheViewer) {
+  TextTrackList tracks;
+  CeaCaptionSelection selection(tracks);
+  auto chosen = std::make_shared<TextTrack>(TextTrackKind::kSubtitles,
+                                            "English", "en", 4096);
+  auto preferred = std::make_shared<TextTrack>(TextTrackKind::kCaptions,
+                                               "SERVICE1", "", 4096);
+  tracks.Add(chosen);
+  tracks.Add(preferred);
+  chosen->set_mode(TextTrackMode::kShowing);
+  selection.SetPreferences(1, true, true);
+  selection.AddCandidate(true, 1, preferred);
+  EXPECT_EQ(chosen->mode(), TextTrackMode::kShowing);
+  EXPECT_EQ(preferred->mode(), TextTrackMode::kDisabled);
+}
+
 TEST(TextTrackRoutingTest, SniffsFormatsFromContent) {
   EXPECT_EQ(SniffTextFormat("WEBVTT\n"), TextFormat::kWebVtt);
   EXPECT_EQ(SniffTextFormat("1\n00:00:01,000 --> 00:00:02,000\n"),
