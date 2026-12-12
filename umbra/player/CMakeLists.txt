@@ -43,6 +43,7 @@ target_link_libraries(umbra_player
     umbra::base
     penumbra::interface
   PRIVATE
+    umbra::abr
     umbra::observability
     umbra::settings
     umbra::pipeline
