@@ -23,6 +23,7 @@
 namespace penumbra::desktop {
 
 class AvSyncCapture;
+class CaptionAppearanceSource;
 
 struct DesktopPortOptions {
   bool headless = false;
@@ -61,6 +62,9 @@ struct DesktopDecodeStatistics {
     DesktopPortOptions options = {});
 [[nodiscard]] std::optional<DesktopDecodeStatistics> GetDesktopDecodeStatistics(
     const Port& port);
+[[nodiscard]] absl::StatusOr<std::unique_ptr<Port>> CreatePort(
+    DesktopPortOptions options,
+    std::unique_ptr<CaptionAppearanceSource> caption_appearance);
 [[nodiscard]] DesktopWindowControl* GetDesktopWindowControl(Port& port);
 
 absl::Status SetControlTaskRunnerForTesting(

@@ -367,6 +367,24 @@ The number of dropped video frames.
 \var lux_statistics::live_latency_ms
 The latest live latency in milliseconds.
 
+\var lux_statistics::display_width
+The width in pixels of the box that shows the video, as the port reports it. Unstable diagnostic value, present when both display values are known.
+
+\var lux_statistics::display_height
+The height in pixels of the box that shows the video. Unstable diagnostic value, present when both display values are known.
+
+\var lux_statistics::overload_height
+The lowest video height at which the decoder chain overloaded during this load. Unstable diagnostic value, present only after an overload.
+
+\var lux_statistics::rendition_cap_height
+The height in pixels of the tallest rendition that the lowest height limit admits at the last automatic decision. Unstable diagnostic value, present only while a limit excludes a rendition.
+
+\var lux_statistics::rendition_cap_reason
+The `LUX_RENDITION_CAP_REASON_*` value naming the limit behind `rendition_cap_height`. Unstable diagnostic value, present with it.
+
+\var lux_statistics::reserved_limits
+Reserved. Always zero.
+
 \struct lux_ui_config
 UI creation options.
 
@@ -624,6 +642,30 @@ Select dropped frames in the statistics presence mask.
 
 \def LUX_STATISTIC_LIVE_LATENCY
 Select live latency in the statistics presence mask.
+
+\def LUX_STATISTIC_DISPLAY_WIDTH
+Select display width in the statistics presence mask.
+
+\def LUX_STATISTIC_DISPLAY_HEIGHT
+Select display height in the statistics presence mask.
+
+\def LUX_STATISTIC_OVERLOAD_HEIGHT
+Select overload height in the statistics presence mask.
+
+\def LUX_STATISTIC_RENDITION_CAP_HEIGHT
+Select rendition cap height in the statistics presence mask.
+
+\def LUX_STATISTIC_RENDITION_CAP_REASON
+Select rendition cap reason in the statistics presence mask.
+
+\def LUX_RENDITION_CAP_REASON_DISPLAY
+The display box caps the rendition height.
+
+\def LUX_RENDITION_CAP_REASON_DECODE
+A decoder overload caps the rendition height.
+
+\def LUX_RENDITION_CAP_REASON_SETTING
+The `abr.max_height` setting caps the rendition height.
 
 \def LUX_UI_SECTION_COUNT
 The number of UI sections, which is the length of `lux_ui_frame::section_versions`.
@@ -961,7 +1003,7 @@ Reads the HTML ready state value from zero to four.
 Reads the HTML network state value from zero to three.
 
 \fn lux_status lux_player_get_statistics(lux_handle player, lux_statistics* statistics)
-Reads the statistics snapshot and identifies populated values in its presence mask.
+Reads the statistics snapshot and identifies populated values in its presence mask. A caller built against an earlier header may pass a smaller `struct_size`, and only the fields that fit are written.
 
 \fn lux_status lux_player_get_error(lux_handle player, lux_error_info* error, char* message, size_t* message_size)
 Reads the current media error and copies its message when a buffer is supplied.

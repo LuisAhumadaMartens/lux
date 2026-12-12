@@ -816,7 +816,8 @@ class DesktopPort final : public Port,
 
  public:
   static absl::StatusOr<std::unique_ptr<DesktopPort>> Create(
-      DesktopPortOptions options) {
+      DesktopPortOptions options,
+      std::unique_ptr<CaptionAppearanceSource> caption_appearance) {
     auto log_sink = std::make_shared<StderrLogSink>();
     auto transport = CurlHttpTransport::Create(
         {.ca_bundle_path = std::move(options.ca_bundle_path),
@@ -826,8 +827,9 @@ class DesktopPort final : public Port,
     if (!transport.ok()) {
       return transport.status();
     }
-    return std::unique_ptr<DesktopPort>(new DesktopPort(
-        std::move(options), std::move(*transport), std::move(log_sink)));
+    return std::unique_ptr<DesktopPort>(
+        new DesktopPort(std::move(options), std::move(*transport),
+                        std::move(log_sink), std::move(caption_appearance)));
   }
 
   ~DesktopPort() override { static_cast<void>(transport_->Stop()); }
@@ -1362,7 +1364,8 @@ class DesktopPort final : public Port,
 
   DesktopPort(DesktopPortOptions options,
               std::shared_ptr<CurlHttpTransport> transport,
-              std::shared_ptr<StderrLogSink> log_sink)
+              std::shared_ptr<StderrLogSink> log_sink,
+              std::unique_ptr<CaptionAppearanceSource> caption_appearance)
       : options_(std::move(options)),
         transport_(std::move(transport)),
         log_sink_(std::move(log_sink)),
@@ -1381,7 +1384,10 @@ class DesktopPort final : public Port,
                      .videotoolbox_frame_wrapper = MakeHardwareFrameWrapper()},
                     MakeDecoderProbe()),
         decoder_settings_(options_.decoder_settings),
-        surfaces_(ExpectedSurfaces(options_)) {
+        surfaces_(ExpectedSurfaces(options_)),
+        caption_preferences_(caption_appearance
+                                 ? std::move(caption_appearance)
+                                 : CreateCaptionAppearanceSource()) {
     ApplyDecodePolicy();
   }
 
@@ -1407,8 +1413,7 @@ class DesktopPort final : public Port,
   std::atomic<bool> hardware_offered_{false};
   std::shared_ptr<DecodeReport> decode_report_ =
       std::make_shared<DecodeReport>();
-  DesktopCaptionPreferences caption_preferences_{
-      CreateCaptionAppearanceSource()};
+  DesktopCaptionPreferences caption_preferences_;
   std::unique_ptr<AudioPreferenceSource> audio_preferences_ =
       CreateAudioPreferenceSource();
   FfmpegFallbackProvider fallback_provider_;
@@ -1429,7 +1434,14 @@ class DesktopPort final : public Port,
 }
 
 absl::StatusOr<std::unique_ptr<Port>> CreatePort(DesktopPortOptions options) {
-  auto port = DesktopPort::Create(std::move(options));
+  return CreatePort(std::move(options), nullptr);
+}
+
+absl::StatusOr<std::unique_ptr<Port>> CreatePort(
+    DesktopPortOptions options,
+    std::unique_ptr<CaptionAppearanceSource> caption_appearance) {
+  auto port =
+      DesktopPort::Create(std::move(options), std::move(caption_appearance));
   if (!port.ok()) {
     return port.status();
   }

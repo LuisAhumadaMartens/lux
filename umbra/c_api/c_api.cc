@@ -31,6 +31,7 @@
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
 #include "umbra/player/settings_access.h"
+#include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
 #include "umbra/settings/setting_value.h"
 
@@ -48,6 +49,21 @@ constexpr std::array<ErrorCodeMap, 4> kErrorCodeMap{{
     {.player_code = umbra::player::MediaErrorCode::kSrcNotSupported,
      .c_code = 4},
 }};
+
+constexpr uint32_t kStatisticsBaseSize =
+    static_cast<uint32_t>(offsetof(lux_statistics, display_width));
+
+uint32_t CapReasonValue(umbra::player::RenditionCapReason reason) {
+  switch (reason) {
+    case umbra::player::RenditionCapReason::kDecode:
+      return LUX_RENDITION_CAP_REASON_DECODE;
+    case umbra::player::RenditionCapReason::kSetting:
+      return LUX_RENDITION_CAP_REASON_SETTING;
+    case umbra::player::RenditionCapReason::kDisplay:
+      break;
+  }
+  return LUX_RENDITION_CAP_REASON_DISPLAY;
+}
 
 uint32_t ToCErrorCode(umbra::player::MediaErrorCode code) {
   for (const ErrorCodeMap& entry : kErrorCodeMap) {
@@ -1197,13 +1213,13 @@ lux_status lux_player_get_statistics(lux_handle player,
   if (context == nullptr) {
     return LUX_STATUS_INVALID_HANDLE;
   }
-  if (statistics == nullptr || statistics->struct_size < sizeof(*statistics)) {
+  if (statistics == nullptr || statistics->struct_size < kStatisticsBaseSize) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
   if (const lux_status status = CheckOwner(context); status != 0) {
     return status;
   }
-  const auto snapshot = context->player->Statistics();
+  const auto snapshot = context->player->Statistics(true);
   lux_statistics result{};
   result.struct_size = sizeof(lux_statistics);
   const auto set_double = [&result](uint32_t index, const auto& value,
@@ -1247,7 +1263,33 @@ lux_status lux_player_get_statistics(lux_handle player,
               result.dropped_frames);
   set_double(LUX_STATISTIC_LIVE_LATENCY, snapshot.live_latency_ms.value,
              result.live_latency_ms);
-  *statistics = result;
+  if (snapshot.unstable_debug.has_value()) {
+    const auto& debug = *snapshot.unstable_debug;
+    const auto set_unsigned = [&result](uint32_t index, const auto& value,
+                                        uint32_t& target) {
+      if (value.has_value()) {
+        result.present_mask |= uint64_t{1} << index;
+        target = static_cast<uint32_t>(*value);
+      }
+    };
+    set_unsigned(LUX_STATISTIC_DISPLAY_WIDTH, debug.display_width.value,
+                 result.display_width);
+    set_unsigned(LUX_STATISTIC_DISPLAY_HEIGHT, debug.display_height.value,
+                 result.display_height);
+    set_unsigned(LUX_STATISTIC_OVERLOAD_HEIGHT, debug.overload_height.value,
+                 result.overload_height);
+    set_unsigned(LUX_STATISTIC_RENDITION_CAP_HEIGHT,
+                 debug.rendition_cap_height.value, result.rendition_cap_height);
+    if (debug.rendition_cap_reason.value.has_value()) {
+      result.present_mask |= uint64_t{1} << LUX_STATISTIC_RENDITION_CAP_REASON;
+      result.rendition_cap_reason =
+          CapReasonValue(*debug.rendition_cap_reason.value);
+    }
+  }
+  const uint32_t written = std::min<uint32_t>(
+      statistics->struct_size, static_cast<uint32_t>(sizeof(lux_statistics)));
+  result.struct_size = written;
+  std::memcpy(statistics, &result, written);
   return LUX_STATUS_OK;
 }
 

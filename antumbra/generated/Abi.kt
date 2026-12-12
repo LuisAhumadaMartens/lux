@@ -72,6 +72,17 @@ enum class LuxStatistic(val value: UInt) {
   RenditionSwitchCount(7u),
   DroppedFrames(8u),
   LiveLatency(9u),
+  DisplayWidth(10u),
+  DisplayHeight(11u),
+  OverloadHeight(12u),
+  RenditionCapHeight(13u),
+  RenditionCapReason(14u),
+}
+
+enum class LuxRenditionCapReason(val value: UInt) {
+  Display(0u),
+  Decode(1u),
+  Setting(2u),
 }
 
 enum class LuxUiLayout(val value: UInt) {

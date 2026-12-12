@@ -15,10 +15,9 @@ namespace {
 
 constexpr auto kDomain = kMACaptionAppearanceDomainUser;
 
-using ScalarGetter = CGFloat (*)(MACaptionAppearanceDomain, MACaptionAppearanceBehavior*);
 using ColorGetter = CGColorRef (*)(MACaptionAppearanceDomain, MACaptionAppearanceBehavior*);
 
-CaptionAppearanceValue<double> ReadScalar(ScalarGetter getter) {
+CaptionAppearanceValue<double> ReadScalar(const auto& getter) {
   MACaptionAppearanceBehavior behavior = kMACaptionAppearanceBehaviorUseContentIfAvailable;
   const double value = getter(kDomain, &behavior);
   return {.use_value = behavior == kMACaptionAppearanceBehaviorUseValue, .value = value};
@@ -70,7 +69,7 @@ CaptionAppearanceEdge ReadEdge(MACaptionAppearanceTextEdgeStyle edge) {
 
 class MacCaptionAppearanceSource final : public CaptionAppearanceSource {
  public:
-  explicit MacCaptionAppearanceSource(CaptionAppearanceMacApi api) : api_(api) {}
+  explicit MacCaptionAppearanceSource(CaptionAppearanceMacApi api) : api_(std::move(api)) {}
   MacCaptionAppearanceSource(const MacCaptionAppearanceSource&) = delete;
   MacCaptionAppearanceSource& operator=(const MacCaptionAppearanceSource&) = delete;
 
@@ -136,7 +135,7 @@ std::unique_ptr<CaptionAppearanceSource> CreateCaptionAppearanceSource() {
 
 std::unique_ptr<CaptionAppearanceSource> CreateCaptionAppearanceSource(
     CaptionAppearanceMacApi api) {
-  return std::make_unique<MacCaptionAppearanceSource>(api);
+  return std::make_unique<MacCaptionAppearanceSource>(std::move(api));
 }
 
 }

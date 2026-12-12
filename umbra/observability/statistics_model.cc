@@ -58,6 +58,17 @@ class StatisticsModel::Impl {
 
   void ApplyEvent([[maybe_unused]] const BandwidthEstimateMetric& event) {}
 
+  void ApplyEvent(const OutputConditionsUpdate& event) {
+    display_width_ = event.display_width;
+    display_height_ = event.display_height;
+    overload_height_ = event.overload_height;
+  }
+
+  void ApplyEvent(const RenditionCapUpdate& event) {
+    cap_height_ = event.cap_height;
+    cap_reason_ = event.reason;
+  }
+
   void ApplyEvent(const BitrateSample& event) {
     if (event.bits_played >= 0 && event.media_time_ms > 0) {
       bits_played_ += event.bits_played;
@@ -131,6 +142,18 @@ class StatisticsModel::Impl {
       result.unstable_debug->events_received.value = events_received_;
       result.unstable_debug->last_event_timestamp_ms.value =
           last_event_timestamp_ms_;
+      auto& debug = *result.unstable_debug;
+      if (display_width_ > 0 && display_height_ > 0) {
+        debug.display_width.value = display_width_;
+        debug.display_height.value = display_height_;
+      }
+      if (overload_height_ > 0) {
+        debug.overload_height.value = overload_height_;
+      }
+      if (cap_height_ > 0) {
+        debug.rendition_cap_height.value = cap_height_;
+        debug.rendition_cap_reason.value = cap_reason_;
+      }
     }
     return result;
   }
@@ -158,6 +181,10 @@ class StatisticsModel::Impl {
       live_latency_ms_ = 0;
       has_live_latency_ = false;
       last_event_timestamp_ms_ = 0;
+      display_width_ = 0;
+      display_height_ = 0;
+      overload_height_ = 0;
+      cap_height_ = 0;
     }
   }
 
@@ -185,6 +212,11 @@ class StatisticsModel::Impl {
   std::int64_t watched_ms_ = 0;
   std::int64_t live_latency_ms_ = 0;
   std::int64_t last_event_timestamp_ms_ = 0;
+  std::int32_t display_width_ = 0;
+  std::int32_t display_height_ = 0;
+  std::int32_t overload_height_ = 0;
+  std::int32_t cap_height_ = 0;
+  player::RenditionCapReason cap_reason_ = player::RenditionCapReason::kDisplay;
   double segment_bitrate_sum_ = 0;
   bool has_live_latency_ = false;
   bool session_failed_ = false;
