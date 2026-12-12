@@ -206,6 +206,11 @@ Bytes SampleEntry(const TrackSpec& track) {
     entry.Zeros(6).U16(1).Add(Box("vttC", Writer().Text("WEBVTT\n").Data()));
     return Box("wvtt", entry.Data());
   }
+  if (track.codec == TestCodec::kStpp) {
+    Writer entry;
+    entry.Zeros(6).U16(1).Text("http://www.w3.org/ns/ttml").Zeros(3);
+    return Box("stpp", entry.Data());
+  }
   return Box("mp4a", AacSampleEntryPayload());
 }
 
@@ -343,6 +348,8 @@ Bytes Hdlr(const TrackSpec& track) {
   std::string_view handler = "soun";
   if (track.codec == TestCodec::kAvc || track.codec == TestCodec::kHevc) {
     handler = "vide";
+  } else if (track.codec == TestCodec::kStpp) {
+    handler = "subt";
   } else if (track.codec == TestCodec::kUnknown ||
              track.codec == TestCodec::kWvtt) {
     handler = "text";
@@ -391,7 +398,12 @@ Bytes Trak(const TrackSpec& track, const std::vector<uint64_t>& offsets,
             FullBox("stsz", 0, 0, Writer().U32(0).U32(0).Data()),
             FullBox("stco", 0, 0, entries.Data())};
   }
-  const Bytes minf = Box("minf", Box("stbl", Concat(stbl)));
+  std::vector<Bytes> media_info;
+  if (track.codec == TestCodec::kStpp) {
+    media_info.push_back(FullBox("sthd", 0, 0, {}));
+  }
+  media_info.push_back(Box("stbl", Concat(stbl)));
+  const Bytes minf = Box("minf", Concat(media_info));
   const Bytes mdia = Box("mdia", Concat({Mdhd(track), Hdlr(track), minf}));
   std::vector<Bytes> parts{Tkhd(track)};
   if (!track.edits.empty()) {

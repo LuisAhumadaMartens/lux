@@ -1502,6 +1502,21 @@ text_golden_cases:
     source: mp4
     golden: caption_imsc_text_mp4.png
     style_keys: []
+  - id: text-golden-imsc-text-fmp4
+    format: imsc-text
+    source: fmp4
+    golden: caption_imsc_text_mp4.png
+    style_keys: []
+  - id: text-golden-imsc-text-mp4-second
+    format: imsc-text
+    source: mp4
+    golden: caption_imsc_text_mp4_second.png
+    style_keys: []
+  - id: text-golden-imsc-text-fmp4-second
+    format: imsc-text
+    source: fmp4
+    golden: caption_imsc_text_mp4_second.png
+    style_keys: []
   - id: text-golden-ass-subset
     format: ass
     source: sidecar

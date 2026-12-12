@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "umbra/player/text_track.h"
@@ -18,6 +19,8 @@ std::map<std::string, std::vector<TextCue>> DecodeScriptedCaptions(
     Container container, VideoCodec codec);
 std::map<std::string, std::vector<TextCue>> DecodeMp4WebVtt(
     Container container);
+std::map<std::string, std::vector<TextCue>> DecodeMp4Imsc(
+    Container container, std::string_view document);
 
 }
 

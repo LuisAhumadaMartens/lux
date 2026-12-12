@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -344,6 +345,29 @@ std::map<std::string, std::vector<TextCue>> DecodeCaptionTracks(
   }
   return captions;
 }
+
+std::map<std::string, std::vector<TextCue>> DecodeMp4TextTrack(
+    Container container, const demux::test::TrackSpec& text) {
+  const std::size_t frame_count = text.samples.size();
+  auto video = Mp4Track(VideoCodec::kH264, std::vector<Frame>(frame_count));
+  for (std::size_t index = 0; index < frame_count; ++index) {
+    video.samples[index].duration = text.samples[index].duration;
+  }
+  if (container == Container::kFragmentedMp4) {
+    demux::test::FragmentedSpec spec;
+    spec.tracks = {std::move(video), text};
+    spec.samples_per_fragment = 1;
+    spec.fragments = frame_count;
+    return DecodeCaptionTracks(demux::test::BuildFragmented(spec).bytes,
+                               "fake://example.test/captions.m4s",
+                               kMp4VideoTrack);
+  }
+  demux::test::ProgressiveSpec spec;
+  spec.tracks = {std::move(video), text};
+  return DecodeCaptionTracks(demux::test::BuildProgressive(spec).Flatten(),
+                             "fake://example.test/captions.mp4",
+                             kMp4VideoTrack);
+}
 }
 
 double CaptionFrameSeconds(Container container, size_t index) {
@@ -394,23 +418,27 @@ std::map<std::string, std::vector<TextCue>> DecodeMp4WebVtt(
     text.samples.push_back(demux::test::MakeSample(
         static_cast<uint32_t>(sample->size()), kMp4FrameMilliseconds, 0, true));
   }
-  const std::size_t frame_count = text.samples.size();
-  const auto video =
-      Mp4Track(VideoCodec::kH264, std::vector<Frame>(frame_count));
-  if (container == Container::kFragmentedMp4) {
-    demux::test::FragmentedSpec spec;
-    spec.tracks = {video, text};
-    spec.samples_per_fragment = 1;
-    spec.fragments = frame_count;
-    return DecodeCaptionTracks(demux::test::BuildFragmented(spec).bytes,
-                               "fake://example.test/captions.m4s",
-                               kMp4VideoTrack);
+  return DecodeMp4TextTrack(container, text);
+}
+
+std::map<std::string, std::vector<TextCue>> DecodeMp4Imsc(
+    Container container, std::string_view document) {
+  constexpr uint32_t kTextTrack = 2;
+  constexpr std::string_view kEmptyDocument =
+      R"(<tt xmlns="http://www.w3.org/ns/ttml"><body/></tt>)";
+  const Bytes empty(kEmptyDocument.begin(), kEmptyDocument.end());
+  const Bytes cues(document.begin(), document.end());
+  demux::test::TrackSpec text;
+  text.id = kTextTrack;
+  text.codec = demux::test::TestCodec::kStpp;
+  for (const auto& [sample, duration] :
+       {std::pair{&cues, 4 * kMp4FrameMilliseconds},
+        std::pair{&empty, kMp4FrameMilliseconds}}) {
+    text.data_override[text.samples.size()] = *sample;
+    text.samples.push_back(demux::test::MakeSample(
+        static_cast<uint32_t>(sample->size()), duration, 0, true));
   }
-  demux::test::ProgressiveSpec spec;
-  spec.tracks = {video, text};
-  return DecodeCaptionTracks(demux::test::BuildProgressive(spec).Flatten(),
-                             "fake://example.test/captions.mp4",
-                             kMp4VideoTrack);
+  return DecodeMp4TextTrack(container, text);
 }
 
 }
