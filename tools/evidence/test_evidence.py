@@ -166,7 +166,7 @@ class ReadExpectationTest(unittest.TestCase):
             (json.dumps({"schema": 1}), "requires no rule"),
             (json.dumps({"schema": 1, "require": []}), "not a list"),
             (json.dumps({"schema": 1, "require": "C0"}), "not a list"),
-            (json.dumps({"schema": 1, "require": ["C16"]}), "unknown rule"),
+            (json.dumps({"schema": 1, "require": ["C17"]}), "unknown rule"),
             (json.dumps({"schema": 1, "require": ["C1", "C1"]}), "twice"),
             (json.dumps({"schema": 1, "require": ["C0"], "extra": 1}),
              "unknown fields: extra"),
@@ -282,7 +282,7 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual([info.identifier for info, _ in results],
                          list(evidence.RULE_IDS))
         self.assertEqual(evidence.RULE_IDS,
-                         tuple(f"C{number}" for number in range(16)))
+                         tuple(f"C{number}" for number in range(17)))
 
     def test_a_rule_without_a_check_is_not_evaluated(self):
         statuses = self.statuses(self.results(expectation(), rules_integrity.CHECKS))
@@ -331,7 +331,7 @@ class EvaluateTest(unittest.TestCase):
         found = evidence.report(self.results(expected, checks), expected)
         self.assertEqual(found["schema"], 1)
         self.assertEqual(found["result"], evidence.FAILED)
-        self.assertEqual(len(found["rules"]), 16)
+        self.assertEqual(len(found["rules"]), len(evidence.RULE_IDS))
         self.assertEqual(found["rules"][1], {
             "id": "C1", "title": "every frame once and in order",
             "required": True, "status": "failed", "message": "frame 3 twice",
@@ -369,7 +369,7 @@ class CheckToolTest(unittest.TestCase):
             lines[1], "C1 passed (optional): every frame once and in order")
         self.assertTrue(lines[7].startswith("C7 not_evaluated (optional): "))
         self.assertEqual(lines[-1], "evidence: passed")
-        self.assertEqual(len(lines), 17)
+        self.assertEqual(len(lines), len(evidence.RULE_IDS) + 1)
 
     def test_a_log_with_a_loss_fails_and_writes_a_report(self):
         expected = self.write("expect.json", '{"schema":1,"require":["C0"]}')

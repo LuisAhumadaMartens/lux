@@ -250,6 +250,7 @@ not evaluated fails.
 | C13 | While presenting, the media clock advances at the rate of the last `clock` record against monotonic time, within a tolerance | `clock` | #99, #92 |
 | C14 | The stream number of each presented frame is the one that the `rendition` records of its ticket give for its media time (V3) | Stamps, `rendition` | #104 |
 | C15 | The first presented frame of a manually selected video rendition reaches the same ticket within the configured time | Stamps, `media_event`, `rendition` | #980 |
+| C16 | The first confirmed tone signature of a manually selected audio rendition reaches the sink on the same ticket within the configured time | SDL PCM capture, `audio_rendered`, `media_event`, `rendition` | #980 |
 
 C9 measures synchronisation at the last software hop. It does not replace the capture of real outputs that
 ADR-0021 requires for a claim about a route.
@@ -314,6 +315,17 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
   rendition through the deadline and final frame.
 
 ### How the audio and element rules read a log
+
+C16 uses the stereo tones encoded in the two-language DASH fixture to identify the language at the audio sink.
+The evidence harness runs SDL's disk driver for this scenario and saves `audio.f32le` with the log. The capture is
+48 kHz little-endian float stereo in blocks of 1,024 frames. The checker uses the first non-silent device block to
+align PCM with the first `audio_rendered` span. It checks both channels in 10 ms windows and fails if two consecutive
+PCM frames within the rendered audio are silent in both channels. The selected pair must
+appear in three consecutive windows after the selection trigger, with a matching rendition splice on the same
+track and ticket. The deadline uses the monotonic time of the last confirming span plus one device block.
+C7 checks audio continuity. C1, C2, and C11 check continuous video through to normal completion with no waits.
+To replay the audio identity check, pass `--audio-capture audio.f32le` to `tools/evidence/check.py` alongside the
+run's log and expectation.
 
 The audio rules live in `tools/evidence/rules_audio.py` and share the reader in `tools/evidence/audio_log.py`. The
 element and clock rules live in `tools/evidence/rules_element.py`.
@@ -417,6 +429,7 @@ because an expectation that is misread could let a run pass.
 | `video.key_frame_interval` | Frames between key frames, for a fast seek in C3 | None: C3 is not evaluated for fast seeks |
 | `video.streams` | An object keyed by stream number. `first_pts_us` is the presentation time of frame 0 (C5), `rendition` the index that `rendition` records use for this stream (C14) | Every stream starts at 0 and C14 is not evaluated |
 | `video_switch` | A single position-triggered manual video selection. `position_us` is the scenario trigger, `rendition` the selected index, and `max_latency_us` the maximum elapsed time on the monotonic clock (C15) | C15 is not evaluated |
+| `audio_switch` | A single position-triggered manual audio selection. `position_us`, `rendition` and `max_latency_us` have the same meanings as for video. `initial_hz` and `selected_hz` give the left and right tone frequencies before and after switching (C16) | C16 is not evaluated |
 | `audio.track` | The track that the audio rules read. Naming `audio` at all states that the run has audio | The only audio track in the log |
 | `allow.dropped_frames` | Frames that may be dropped (C1, C2) | 0 |
 | `allow.waiting_events` | `waiting` events that may occur (C11) | 0 |
