@@ -10039,7 +10039,8 @@ class ForcedSwitchHarness {
     ASSERT_EQ(Samples().size(), kSwitchFramesPerSegment);
     const std::string next_segment = "https://cdn.example/high/1.m4s";
     while (transport_->NextUrl() != next_segment) {
-      ASSERT_FALSE(transport_->ReleaseNext().empty());
+      ASSERT_TRUE(transport_->NextUrl().ends_with("init.mp4"));
+      transport_->ReleaseNext();
       environment_.RunUntilIdle();
     }
     transport_->ReleaseNext();

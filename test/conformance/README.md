@@ -319,7 +319,7 @@ network retries. Playback failures include the variant and its audio group in th
 ## Quality switches on published vectors
 
 The two `quality_switch` cases stream a bounded prefix of each vector in the scheduled Apple HLS and DASH jobs.
-Each case compares every presented timestamp with the decoded frame times from FFprobe. It checks the rendition
+Each case compares every presented timestamp with a golden timeline derived from FFprobe. It checks the rendition
 record in effect for that frame and rejects a missing, repeated, or dropped frame, a seek, or a wait after startup.
 
 | Vector | Segment boundaries tested | Golden video timeline |

@@ -1589,9 +1589,13 @@ bool PlaybackStateMachine::FinishQueuedVideoGroup(TrackState& track) {
     if (track.requested != 0) {
       return false;
     }
-    remaining -= count;
+    const std::size_t queued = source_->QueuedVideoContinuation();
+    if (queued >= remaining) {
+      return false;
+    }
+    remaining = queued;
   }
-  return source_->QueuedVideoContinuation() == 0;
+  return true;
 }
 
 PlaybackStateMachine::RestartOutcome PlaybackStateMachine::RestartTrack(
@@ -1607,20 +1611,21 @@ PlaybackStateMachine::RestartOutcome PlaybackStateMachine::RestartTrack(
     return RestartOutcome::kUnnecessary;
   }
   TrackState& track = *found;
-  const std::optional<SampleStore::TrackLevel> level =
-      store_.Level(track.track_id);
-  if (!level.has_value()) {
-    return RestartOutcome::kUnnecessary;
-  }
-  RefreshPosition();
-  const SwitchTrackState state{.type = type,
-                               .position = position_,
-                               .read_end = level->read_end,
-                               .buffered_end = level->buffered_end,
-                               .rate = DesiredPortRate(),
-                               .end_written = track.eos_written};
-  const std::optional<TrackRestart> plan =
-      PlanTrackRestart(state, CurrentSwitchPolicy());
+  const auto plan_restart = [&]() -> std::optional<TrackRestart> {
+    const auto level = store_.Level(track.track_id);
+    if (!level.has_value()) {
+      return std::nullopt;
+    }
+    RefreshPosition();
+    const SwitchTrackState state{.type = type,
+                                 .position = position_,
+                                 .read_end = level->read_end,
+                                 .buffered_end = level->buffered_end,
+                                 .rate = DesiredPortRate(),
+                                 .end_written = track.eos_written};
+    return PlanTrackRestart(state, CurrentSwitchPolicy());
+  };
+  auto plan = plan_restart();
   if (!plan.has_value()) {
     return RestartOutcome::kUnnecessary;
   }
@@ -1629,13 +1634,13 @@ PlaybackStateMachine::RestartOutcome PlaybackStateMachine::RestartTrack(
                                     plan->earliest)) {
     return RestartOutcome::kUnnecessary;
   }
-  if (type == penumbra::StreamType::kVideo) {
+  if (type == penumbra::StreamType::kVideo &&
+      source_->QueuedVideoContinuation() != 0) {
     if (!FinishQueuedVideoGroup(track)) {
       return RestartOutcome::kRefused;
     }
-    if (playback_ended_ ||
-        (track.eos_written &&
-         !CurrentSwitchPolicy().truncation_guard.has_value())) {
+    plan = plan_restart();
+    if (playback_ended_ || !plan.has_value()) {
       return RestartOutcome::kUnnecessary;
     }
   }
