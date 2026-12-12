@@ -126,5 +126,87 @@ TEST(StatisticsModelTest, UnstableDiagnosticsRequireExplicitOptIn) {
             player::MetricStability::kUnstable);
 }
 
+TEST(StatisticsModelTest, OutputLimitsAreAbsentUntilReportedAndWhenUnknown) {
+  StatisticsModel model;
+  model.OnMetricsEvent(At(PlaybackStart{100}, 1));
+  auto debug = *model.GetSnapshot(true).unstable_debug;
+  EXPECT_FALSE(debug.display_width.value.has_value());
+  EXPECT_FALSE(debug.display_height.value.has_value());
+  EXPECT_FALSE(debug.overload_height.value.has_value());
+  EXPECT_FALSE(debug.rendition_cap_height.value.has_value());
+  EXPECT_FALSE(debug.rendition_cap_reason.value.has_value());
+
+  model.OnMetricsEvent(At(
+      OutputConditionsUpdate{
+          .display_width = 1280, .display_height = 720, .overload_height = 0},
+      2));
+  model.OnMetricsEvent(
+      At(RenditionCapUpdate{.cap_height = 720,
+                            .reason = player::RenditionCapReason::kDisplay},
+         3));
+  debug = *model.GetSnapshot(true).unstable_debug;
+  EXPECT_EQ(debug.display_width.value, 1280);
+  EXPECT_EQ(debug.display_height.value, 720);
+  EXPECT_FALSE(debug.overload_height.value.has_value());
+  EXPECT_EQ(debug.rendition_cap_height.value, 720);
+  EXPECT_EQ(debug.rendition_cap_reason.value,
+            player::RenditionCapReason::kDisplay);
+  EXPECT_EQ(debug.display_width.stability, player::MetricStability::kUnstable);
+  EXPECT_EQ(debug.rendition_cap_height.stability,
+            player::MetricStability::kUnstable);
+  EXPECT_FALSE(model.GetSnapshot().unstable_debug.has_value());
+
+  model.OnMetricsEvent(At(
+      OutputConditionsUpdate{
+          .display_width = 1280, .display_height = 720, .overload_height = 540},
+      4));
+  model.OnMetricsEvent(
+      At(RenditionCapUpdate{.cap_height = 360,
+                            .reason = player::RenditionCapReason::kDecode},
+         5));
+  debug = *model.GetSnapshot(true).unstable_debug;
+  EXPECT_EQ(debug.overload_height.value, 540);
+  EXPECT_EQ(debug.rendition_cap_height.value, 360);
+  EXPECT_EQ(debug.rendition_cap_reason.value,
+            player::RenditionCapReason::kDecode);
+
+  model.OnMetricsEvent(At(
+      OutputConditionsUpdate{
+          .display_width = 0, .display_height = 0, .overload_height = 0},
+      6));
+  model.OnMetricsEvent(
+      At(RenditionCapUpdate{.cap_height = 0,
+                            .reason = player::RenditionCapReason::kDisplay},
+         7));
+  debug = *model.GetSnapshot(true).unstable_debug;
+  EXPECT_FALSE(debug.display_width.value.has_value());
+  EXPECT_FALSE(debug.overload_height.value.has_value());
+  EXPECT_FALSE(debug.rendition_cap_height.value.has_value());
+  EXPECT_FALSE(debug.rendition_cap_reason.value.has_value());
+}
+
+TEST(StatisticsModelTest, HalfKnownDisplayIsAbsent) {
+  StatisticsModel model;
+  model.OnMetricsEvent(At(
+      OutputConditionsUpdate{
+          .display_width = 1280, .display_height = 0, .overload_height = 0},
+      1));
+  const auto debug = *model.GetSnapshot(true).unstable_debug;
+  EXPECT_FALSE(debug.display_width.value.has_value());
+  EXPECT_FALSE(debug.display_height.value.has_value());
+}
+
+TEST(StatisticsModelTest, DisablingCollectionForgetsOutputLimits) {
+  StatisticsModel model;
+  model.OnMetricsEvent(
+      At(RenditionCapUpdate{.cap_height = 720,
+                            .reason = player::RenditionCapReason::kSetting},
+         1));
+  model.SetEnabled(false);
+  model.SetEnabled(true);
+  EXPECT_FALSE(
+      model.GetSnapshot(true).unstable_debug->rendition_cap_height.value);
+}
+
 }
 }

@@ -117,7 +117,13 @@ decode-late drops with `RecordBatch`. The reference player calls `RecordFrameDue
 never count. The window restarts on `Flush` and can be restarted by the owner on resume, rate change and rendition
 change. `UpdateDropThresholds` applies the live settings.
 
-In M1 the event is recorded and nothing acts on it. In M2 the port publishes it as
+`DropTriggerEvent::coded_height` is the coded height of the video configuration that the chain was decoding when the
+trigger fired. The reference player's observer keeps the smallest positive value in an atomic that `GetSnapshot`
+reads. Seek and Flush keep it, and a rate change restarts the window through `RestartDropWindow`. The player
+attributes each frame due to the decoder: a frame that the sink never had in time and that was already late when it
+left the decoder is decode-late, and every other late or refused frame is present-late and never counts.
+
+In M1 the event was recorded and nothing acted on it. In M2 the port publishes it as
 `OutputConditions::overload_height`, the smallest coded height that was being decoded when the trigger fired
 ([port contract](port-contract.md#output-conditions)), and Umbra caps the rendition height below that value through
 [adaptation limits](adaptation-limits.md). At the lowest rung Umbra calls `SwitchToNextCandidate()` and flushes

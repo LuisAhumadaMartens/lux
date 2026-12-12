@@ -23,6 +23,47 @@ TEST(ArgumentsTest, ParsesRepeatableSettingsAndOptions) {
   EXPECT_EQ(result.options.source, "movie.mkv");
 }
 
+TEST(ArgumentsTest, ParsesTheHeadlessDisplaySize) {
+  const ParseResult result =
+      ParseArguments({"--headless", "--display-size", "640x360", "movie.mkv"});
+  ASSERT_TRUE(result.error.empty());
+  ASSERT_TRUE(result.options.display_size.has_value());
+  EXPECT_EQ(result.options.display_size->width, 640);
+  EXPECT_EQ(result.options.display_size->height, 360);
+}
+
+TEST(ArgumentsTest, TheDisplaySizeIsUnsetByDefault) {
+  const ParseResult result = ParseArguments({"--headless", "movie.mkv"});
+  ASSERT_TRUE(result.error.empty());
+  EXPECT_FALSE(result.options.display_size.has_value());
+}
+
+TEST(ArgumentsTest, RejectsMalformedDisplaySizes) {
+  for (const char* value :
+       {"640", "640x", "x360", "0x360", "640x0", "-640x360", "640x-360",
+        "640X360", "640x360x2", "6.4x360", "640 x360", "", "99999999999x360"}) {
+    const ParseResult result =
+        ParseArguments({"--headless", "--display-size", value, "movie.mkv"});
+    EXPECT_EQ(result.error,
+              "--display-size requires <width>x<height> in pixels")
+        << value;
+  }
+}
+
+TEST(ArgumentsTest, TheDisplaySizeNeedsAValue) {
+  EXPECT_FALSE(ParseArguments({"--headless", "--display-size"}).error.empty());
+}
+
+TEST(ArgumentsTest, TheDisplaySizeNeedsAHeadlessRun) {
+  const ParseResult result =
+      ParseArguments({"--display-size", "640x360", "movie.mkv"});
+  EXPECT_EQ(result.error, "--display-size requires --headless");
+}
+
+TEST(ArgumentsTest, HelpListsTheDisplaySize) {
+  EXPECT_NE(HelpText().find("--display-size <WxH>"), std::string::npos);
+}
+
 TEST(ArgumentsTest, RejectsMissingSource) {
   const ParseResult result = ParseArguments({"--headless"});
   EXPECT_EQ(result.error, "a URL or path is required");

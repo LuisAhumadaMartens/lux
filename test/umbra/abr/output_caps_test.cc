@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -207,6 +208,92 @@ TEST(ApplyOutputCapsTest, ApplyingAgainReplacesTheEarlierCaps) {
   EXPECT_TRUE(policy.cap_to_viewport);
   EXPECT_EQ(policy.viewport_height_pixels, 0);
   EXPECT_EQ(policy.decode_drop_max_height, 0);
+}
+
+std::optional<HeightCap> CapOf(const Limits& limits,
+                               std::int32_t max_height = 0) {
+  FilterPolicy policy;
+  policy.max_height = max_height;
+  ApplyOutputCaps(limits.output, limits.cap_to_display, Ladder(), policy);
+  return LowestHeightCap(policy, Ladder());
+}
+
+TEST(LowestHeightCapTest, NoLimitMeansNoCap) {
+  EXPECT_FALSE(CapOf({}).has_value());
+  Limits limits;
+  limits.output = Display(7680, 4320);
+  EXPECT_FALSE(CapOf(limits).has_value());
+  EXPECT_FALSE(CapOf({}, 2160).has_value());
+  EXPECT_FALSE(CapOf({}, 4320).has_value());
+}
+
+TEST(LowestHeightCapTest, ASmallDisplayNamesTheSmallestSufficientHeight) {
+  Limits limits;
+  limits.output = Display(1280, 900);
+  const auto cap = CapOf(limits);
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 720);
+  EXPECT_EQ(cap->reason, FilterReason::kViewport);
+}
+
+TEST(LowestHeightCapTest, TurningTheDisplayCapOffRemovesIt) {
+  Limits limits;
+  limits.cap_to_display = false;
+  limits.output = Display(640, 360);
+  EXPECT_FALSE(CapOf(limits).has_value());
+}
+
+TEST(LowestHeightCapTest, AnOverloadLowersTheCapBelowTheDisplay) {
+  Limits limits;
+  limits.output = Display(1920, 1080);
+  auto cap = CapOf(limits);
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 1080);
+  EXPECT_EQ(cap->reason, FilterReason::kViewport);
+  limits.output.overload_height = 1080;
+  cap = CapOf(limits);
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 720);
+  EXPECT_EQ(cap->reason, FilterReason::kDecodeDropCap);
+}
+
+TEST(LowestHeightCapTest, TheSettingNamesTheTallestHeightWithinIt) {
+  const auto cap = CapOf({}, 900);
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 720);
+  EXPECT_EQ(cap->reason, FilterReason::kMaximumHeight);
+}
+
+TEST(LowestHeightCapTest, ASettingBelowTheLadderNamesTheLowestRendition) {
+  const auto cap = CapOf({}, 100);
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 360);
+  EXPECT_EQ(cap->reason, FilterReason::kMaximumHeight);
+}
+
+TEST(LowestHeightCapTest, TheLowestOfTheThreeWinsAndTiesGoToTheDisplay) {
+  Limits limits;
+  limits.output = Display(1280, 720);
+  auto cap = CapOf(limits, 1080);
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 720);
+  EXPECT_EQ(cap->reason, FilterReason::kViewport);
+  cap = CapOf(limits, 360);
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 360);
+  EXPECT_EQ(cap->reason, FilterReason::kMaximumHeight);
+  limits.output.overload_height = 720;
+  cap = CapOf(limits, 1080);
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 360);
+  EXPECT_EQ(cap->reason, FilterReason::kDecodeDropCap);
+}
+
+TEST(LowestHeightCapTest, AnAudioOnlyLadderHasNoCap) {
+  FilterPolicy policy;
+  policy.max_height = 720;
+  policy.decode_drop_max_height = 360;
+  EXPECT_FALSE(LowestHeightCap(policy, {}).has_value());
 }
 
 }

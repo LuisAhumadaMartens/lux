@@ -14,6 +14,7 @@
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/player.h"
 #include "umbra/abr/bandwidth_estimator.h"
+#include "umbra/abr/policy.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/tick_clock.h"
 #include "umbra/fetch/fetch_types.h"
@@ -37,6 +38,7 @@ struct AdaptiveSourceConfig {
   std::shared_ptr<fetch::IndexResolver> index_resolver;
   std::shared_ptr<fetch::TransferTimingSink> transfer_timing;
   std::shared_ptr<fetch::LoadPolicy> load_policy;
+  std::shared_ptr<const abr::AbrPolicy> abr_policy;
   std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator;
   BufferManager::Config buffer;
   fetch::FetchConfig fetch;
@@ -74,6 +76,7 @@ class AdaptiveSource final : public SampleSource {
   [[nodiscard]] bool RestartTrack(penumbra::SeekTicket ticket,
                                   uint32_t track_id,
                                   const TrackRestart& window) override;
+  [[nodiscard]] VideoReplacement VideoReplacementBelow(int32_t height) override;
   [[nodiscard]] std::string SelectedAudioTrackId() const override;
   [[nodiscard]] std::string SelectedVideoTrackId() const override;
   [[nodiscard]] std::optional<absl::Time> DateAt(

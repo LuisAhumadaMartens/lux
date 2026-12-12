@@ -8,6 +8,7 @@ const eventNames = [
   "play", "pause", "ratechange", "resize", "volumechange", "warning"
 ];
 
+const capReasonNames = ["display", "decode", "setting"];
 const pumpIntervalMs = 8;
 const faultCatalogueCode = 8003;
 const faultMediaErrorCode = 3;
@@ -598,9 +599,9 @@ export class LuxPlayer extends EventTarget {
 
   getStatistics() {
     this.ensureLive();
-    const pointer = allocate(this.module, 96);
+    const pointer = allocate(this.module, 120);
     try {
-      this.module.HEAPU32[pointer >>> 2] = 96;
+      this.module.HEAPU32[pointer >>> 2] = 120;
       check(this.module, this.module._lux_player_get_statistics(this.handle, pointer), "read statistics");
       const mask = this.module.HEAPU64[(pointer + 8) >>> 3];
       const doubleValue = (bit, offset) =>
@@ -611,6 +612,11 @@ export class LuxPlayer extends EventTarget {
         (mask & (1n << BigInt(bit))) === 0n
           ? null
           : this.module.HEAPU64[(pointer + offset) >>> 3];
+      const unsignedValue = (bit, offset) =>
+        (mask & (1n << BigInt(bit))) === 0n
+          ? null
+          : this.module.HEAPU32[(pointer + offset) >>> 2];
+      const capReason = unsignedValue(14, 112);
       return Object.freeze({
         averageInitialStartupTimeSeconds: doubleValue(0, 16),
         startupFailures: integerValue(1, 24),
@@ -621,7 +627,12 @@ export class LuxPlayer extends EventTarget {
         averageSegmentBitrateBps: doubleValue(6, 64),
         renditionSwitchCount: integerValue(7, 72),
         droppedFrames: integerValue(8, 80),
-        liveLatencyMs: doubleValue(9, 88)
+        liveLatencyMs: doubleValue(9, 88),
+        displayWidth: unsignedValue(10, 96),
+        displayHeight: unsignedValue(11, 100),
+        overloadHeight: unsignedValue(12, 104),
+        renditionCapHeight: unsignedValue(13, 108),
+        renditionCapReason: capReason === null ? null : (capReasonNames[capReason] ?? null)
       });
     } finally {
       this.module._free(pointer);

@@ -15,6 +15,7 @@ struct DropTriggerEvent {
   uint64_t frames_due = 0;
   int32_t max_percent = 0;
   TimeDelta window;
+  int32_t coded_height = 0;
 };
 
 class DropAttribution {
@@ -84,7 +85,8 @@ class DropAttribution {
       event = DropTriggerEvent{.decode_late = window_decode_late_,
                                .frames_due = window_due_,
                                .max_percent = max_percent_,
-                               .window = window_};
+                               .window = window_,
+                               .coded_height = 0};
       ++triggers_;
     }
     window_start_ = now;

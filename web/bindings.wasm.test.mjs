@@ -11,6 +11,7 @@ import { validateSection } from "./lux_ui_schema.mjs";
 const { default: createModule } = await import(pathToFileURL(process.argv[2]));
 const module = await createModule();
 assert.doesNotThrow(() => module._lux_web_codec_event(1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+assert.doesNotThrow(() => module._lux_web_canvas_event(1, 0, 0, 0));
 const baseline = LuxPlayer.instances.size;
 const wrappedExports = !/^\d+$/.test(module._lux_ui_dispatch.name);
 if (wrappedExports) {

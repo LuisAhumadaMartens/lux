@@ -122,6 +122,7 @@ class ReadExpectationTest(unittest.TestCase):
         self.assertTrue(found.ends)
         self.assertIsNone(found.video)
         self.assertIsNone(found.audio)
+        self.assertIsNone(found.clock_rate_millionths)
         self.assertEqual(found.allow, evidence.Allow())
         self.assertEqual(found.allow.dropped_frames, 0)
         self.assertEqual(found.allow.waiting_events, 0)
@@ -131,6 +132,11 @@ class ReadExpectationTest(unittest.TestCase):
         self.assertIsNone(found.allow.replaced_seeks)
         self.assertEqual(found.allow.clock_rate_ppm, 2000)
         self.assertFalse(found.needs_port())
+
+    def test_a_fixed_clock_rate_must_be_positive_integer_millionths(self):
+        for value in (0, -1, 0.5, True):
+            with self.subTest(value=value), self.assertRaises(evidence.EvidenceError):
+                expectation(clock_rate_millionths=value)
 
     def test_required_rules_are_listed_in_rule_order(self):
         self.assertEqual(expectation(require=["C9", "C1"]).require,
