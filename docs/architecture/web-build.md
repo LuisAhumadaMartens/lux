@@ -98,6 +98,17 @@ node tools/site/scripts/wasm-startup-report.mjs build build/wasm-startup-report
 LUX_WASM_STARTUP_REPORT_DIR=build/wasm-startup-report node --test tools/site/scripts/wasm-startup-report.test.mjs
 ```
 
+The pull request report also measures the checked-out base revision. It uses the same Chromium instance and
+playback fixture for both revisions. Each revision serves its own SDK and bindings.
+For each build and workload, the report measures the two revisions back to back and alternates which one
+runs first. The artefact records both commit hashes, all samples, and the median and range for each metric.
+Each change is the tested revision minus the base. To reproduce the comparison, pass a base checkout with
+both release variants built under its `build/` directory.
+
+```sh
+node tools/site/scripts/wasm-startup-report.mjs build build/wasm-startup-report ../base
+```
+
 The report also plays the checked-in VP9/Opus HLS fixture to completion through Lux and MSE. Each build has
 five samples per profile, with a fresh context for each sample. Every profile plays the same 160 × 90
 rendition and default English audio. The desktop, mobile and TV profiles vary the viewport and use

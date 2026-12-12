@@ -410,6 +410,33 @@ OSV does not provide a fixed commit; do not assume one.
 | [OSV-2022-679](https://osv.dev/vulnerability/OSV-2022-679) | Unknown | Heap-buffer-overflow in `udiv`; no fixed commit recorded. |
 | [OSV-2026-1220](https://osv.dev/vulnerability/OSV-2026-1220) | Unknown | Uninitialized value in `str_escape`; OSV records [fix commit](https://github.com/mruby/mruby/commit/cafbd6691d971b110dcaedf64b37833d7a4f34cf), but a fixed release was not verified. |
 
+## ALSA
+
+The [scheduled Linux scan](https://github.com/LuisAhumadaMartens/lux/actions/runs/48937110530/artifacts/16604013895)
+matched three advisories against `a7babcb8e6361719bf18fa96f11354d125447500`, the commit tagged `v1.2.16.1`.
+The desktop SDL dependency now uses [ALSA prerelease `1.2.17pre1`](../cmake/ports/alsa/portfile.cmake).
+The [upstream history from the tag to the pin](https://github.com/alsa-project/alsa-lib/compare/v1.2.16.1...36c34b261b80be2d97bc885fe8ad3894abd22337)
+includes all three fixes and both corrections for sparse PCM bindings.
+
+| Advisory | Upstream fix |
+|---|---|
+| [CVE-2026-90781](https://osv.dev/vulnerability/CVE-2026-90781) | [Correct the control element name length check](https://github.com/alsa-project/alsa-lib/commit/f84cd4ced7b36fddb8e4ee24404cf7c091d27020). |
+| [CVE-2026-96674](https://osv.dev/vulnerability/CVE-2026-96674) | [Correct the size checks in the topology control decoders](https://github.com/alsa-project/alsa-lib/commit/f8253a68baf9a5f57cdff1cd178920d13e5beb2b). |
+| [CVE-2026-96675](https://osv.dev/vulnerability/CVE-2026-96675) | [Validate PCM binding indices](https://github.com/alsa-project/alsa-lib/commit/81c4a89eb445f8e991ca80ab55b5649530c0aacd), then [restore sparse bindings](https://github.com/alsa-project/alsa-lib/commit/edffc5f7d5ac4a58896014ab430491ff2b080849) and [handle unmapped channels](https://github.com/alsa-project/alsa-lib/commit/36c34b261b80be2d97bc885fe8ad3894abd22337). |
+
+On 12 December 2026, querying [OSV by commit](https://google.github.io/osv.dev/post-v1-query/)
+returned all three advisories for the release tag's commit and zero advisories for
+`36c34b261b80be2d97bc885fe8ad3894abd22337`. OSV-Scanner 2.7.1 also reported zero
+findings for the source recovered from the installed Linux package's SPDX inventory.
+OSV records a fixed commit for CVE-2026-90781. Its ranges for CVE-2026-96674 and
+CVE-2026-96675 end at the last affected tag. The upstream commits above identify
+the fixes within the subsequent development history.
+
+The [Linux x64 build](https://github.com/LuisAhumadaMartens/lux/actions/runs/48992281225/job/150689570682)
+applied both overlay patches and built ALSA in debug and release configurations.
+Its [installed licence inventory](https://github.com/LuisAhumadaMartens/lux/actions/runs/48992281225/artifacts/16624393120)
+records `1.2.17pre1` as a dynamic desktop dependency under `LGPL-2.1-or-later`.
+
 ## Other dependency findings fixed by the resolved versions
 
 The Linux TSan inventory also reported [OSV-2025-447](https://osv.dev/vulnerability/OSV-2025-447)
@@ -428,7 +455,7 @@ affected ranges.
 
 | Dependency | Resolved version | Advisory | Fix evidence |
 |---|---|---|---|
-| ALSA | 1.2.16.1 | [CVE-2026-56109](https://osv.dev/vulnerability/CVE-2026-56109) | The [upstream fix](https://github.com/alsa-project/alsa-lib/commit/536dd6f8affdf5197c12a63a71c92a70b2833cc0) is an ancestor of the selected release. |
+| ALSA | 1.2.17pre1 | [CVE-2026-56109](https://osv.dev/vulnerability/CVE-2026-56109) | The [upstream fix](https://github.com/alsa-project/alsa-lib/commit/536dd6f8affdf5197c12a63a71c92a70b2833cc0) precedes `v1.2.16.1` and the [pinned revision](#alsa). |
 | FreeType | 2.15.0 | [CVE-2026-50811](https://osv.dev/vulnerability/CVE-2026-50811) | The [fix commit](https://github.com/freetype/freetype/commit/5a280ecde6f324de0d226261036e736e0cb49a71) is an ancestor of `VER-2-15-0` according to a GitHub compare. |
 | FreeType | 2.15.0 | [CVE-2026-95512](https://osv.dev/vulnerability/CVE-2026-95512) | The [fix commit](https://github.com/freetype/freetype/commit/f3ca71c9900fe860849b3163a6e2c1e765b291d9) is an ancestor of `VER-2-15-0` according to a GitHub compare. |
 | zlib | 1.4 | [CVE-2026-85091](https://osv.dev/vulnerability/CVE-2026-85091) | The [fix commit](https://github.com/madler/zlib/commit/df84af25dc1942490e1d1c899a07619152a46148) is an ancestor of `v1.4` according to a GitHub compare. |

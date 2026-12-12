@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -1148,6 +1149,33 @@ TEST_F(ComposeTest, SnapsTheFirstLineOfMultilineWebVttCues) {
   EXPECT_LE(boxes[1].Bottom(), 270.0F);
 }
 
+TEST_F(ComposeTest, ShowsAnOverflowingWebVttCueOnceARowOpens) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n"
+      "00:00.000 --> 00:01.000 line:-1\nA\n\n"
+      "00:00.100 --> 00:02.000 line:-1\nB\n\n"
+      "00:00.200 --> 00:02.000 line:-1\nC\n");
+  ASSERT_EQ(webvtt.cues.size(), 3U);
+  const Style style = StyleOf(design_tokens::Resolve({}));
+  const float step = style.font_caption + (2 * style.small);
+  const Size viewport{480, 2 * step};
+  const auto drawn_glyphs = [&](std::int64_t media_time_us) {
+    const auto draw = RunCaptions(webvtt.cues, media_time_us, viewport);
+    std::vector<std::uint32_t> glyphs;
+    for (const DrawCommand& command : draw.Commands()) {
+      if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+        glyphs.push_back(glyph->glyph);
+      }
+    }
+    return glyphs;
+  };
+  const auto glyph_of = [](std::string_view text) {
+    return Shaper().Shape(text, TextDirection::kLeftToRight).glyphs.at(0).glyph;
+  };
+  EXPECT_EQ(drawn_glyphs(500000), (std::vector{glyph_of("A"), glyph_of("B")}));
+  EXPECT_EQ(drawn_glyphs(1500000), (std::vector{glyph_of("B"), glyph_of("C")}));
+}
+
 TEST_F(ComposeTest, FitsALowPositiveWebVttLineOnItsGrid) {
   const auto webvtt = umbra::player::WebVttParser::Parse(
       "WEBVTT\n\n00:00.000 --> 00:02.000 line:100\nA\nB\n");
@@ -1595,17 +1623,15 @@ TEST_F(ComposeTest, CaptionsTallerThanTheViewportAreClampedToIt) {
   }
 }
 
-TEST_F(ComposeTest, MultipleCaptionsStayClampedInShortViewports) {
+TEST_F(ComposeTest, ClampsTheFirstSnappedCaptionInAShortViewport) {
   Compute(testing::Playing, Size{480, 270});
   const Style style = StyleOf(tokens_);
   const float viewport_height = (style.large + style.medium) / 2;
   const auto boxes = CaptionBoxes(RunCaptions(
       {CaptionCue("A"), CaptionCue("B")}, 500000, Size{480, viewport_height}));
-  ASSERT_EQ(boxes.size(), 2U);
-  for (const Rect& box : boxes) {
-    EXPECT_FLOAT_EQ(box.y, 0);
-    EXPECT_FLOAT_EQ(box.height, viewport_height);
-  }
+  ASSERT_EQ(boxes.size(), 1U);
+  EXPECT_FLOAT_EQ(boxes[0].y, 0);
+  EXPECT_FLOAT_EQ(boxes[0].height, viewport_height);
 }
 
 TEST_F(ComposeTest, ResolvedPreferencesRestyleAndHideCaptions) {
