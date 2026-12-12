@@ -176,10 +176,12 @@ void TimeStretcher::AppendCrossfade(std::vector<float>& out, int64_t candidate,
 
 void TimeStretcher::EmitStep(Cursor& cursor, int64_t frames) {
   const auto expected = static_cast<int64_t>(std::llround(ideal_));
+  const auto search = std::max<int64_t>(
+      1, std::llround(static_cast<double>(search_) * std::min(rate_, 1.0)));
   const int64_t highest =
-      std::min<int64_t>(expected + search_, Total() - window_);
-  const int64_t lowest = std::min<int64_t>(
-      std::max<int64_t>(expected - search_, origin_), highest);
+      std::min<int64_t>(expected + search, Total() - window_);
+  const int64_t lowest =
+      std::min<int64_t>(std::max<int64_t>(expected - search, origin_), highest);
   const int64_t candidate = BestCandidate(lowest, highest);
   if (!cursor.started) {
     Begin(cursor, label_position_);
