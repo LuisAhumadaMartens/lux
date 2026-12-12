@@ -62,6 +62,14 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(set().union(*(set(case["style_keys"]) for case in cases)),
                          manifest.TEXT_STYLE_KEYS)
 
+    def test_cea_goldens_cover_each_container(self):
+        cases = DOCUMENT["text_golden_cases"]
+        coverage = {(case["format"], case["source"]) for case in cases}
+        for format_name in ("cea-608", "cea-708"):
+            for source in ("ts", "mp4", "fmp4"):
+                with self.subTest(format_name=format_name, source=source):
+                    self.assertIn((format_name, source), coverage)
+
     def test_text_golden_cases_must_cover_every_style_key(self):
         def mutate(document):
             document["text_golden_cases"] = [

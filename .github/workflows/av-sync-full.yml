@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:
+    inputs:
+      playback_rates:
+        description: Check ten-minute MP4 playback at 0.5x and 2.0x
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +19,7 @@ concurrency:
 
 jobs:
   matrix:
-    name: ${{ matrix.runner }} ${{ matrix.container }}
+    name: ${{ matrix.runner }} ${{ matrix.container }}${{ inputs.playback_rates && format(' {0}x', matrix.rate) || '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
@@ -27,19 +32,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-26.04
-            container: mp4
-          - runner: ubuntu-26.04
-            container: ts
-          - runner: ubuntu-26.04
-            container: webm
-          - runner: macos-26
-            container: mp4
-          - runner: macos-26
-            container: ts
-          - runner: macos-26
-            container: webm
+        runner: [ubuntu-26.04, macos-26]
+        container: ${{ fromJSON(inputs.playback_rates && '["mp4"]' || '["mp4","ts","webm"]') }}
+        rate: ${{ fromJSON(inputs.playback_rates && '["0.5","2.0"]' || '["1.0"]') }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -77,6 +72,7 @@ jobs:
         id: capture_runner
         run: cmake --build --preset debug --target av_sync_capture_runner
       - name: Test analyser, generate full variants and capture playback
+        if: ${{ !inputs.playback_rates }}
         env:
           CONTAINER: ${{ matrix.container }}
         run: |
@@ -107,7 +103,7 @@ jobs:
             --json "$RUNNER_TEMP/av-sync/report/report.json" \
             --plot "$RUNNER_TEMP/av-sync/report/report.svg" --enforce --require-steady-state
       - name: Capture ten minutes of playback
-        if: ${{ !cancelled() && steps.capture_runner.outcome == 'success' }}
+        if: ${{ !inputs.playback_rates && !cancelled() && steps.capture_runner.outcome == 'success' }}
         env:
           CONTAINER: ${{ matrix.container }}
         run: |
@@ -127,13 +123,22 @@ jobs:
             --json "$RUNNER_TEMP/av-sync/report/long-report.json" \
             --plot "$RUNNER_TEMP/av-sync/report/long-report.svg" \
             --enforce --require-steady-state --expected-markers 600
+      - name: Capture ten minutes at the selected playback rate
+        if: ${{ inputs.playback_rates }}
+        env:
+          RATE: ${{ matrix.rate }}
+        run: |
+          python3 test/av_sync/capture_integration.py --long \
+            --output-dir "$RUNNER_TEMP/av-sync/rate" \
+            build/debug/test/av_sync_capture_runner "$GITHUB_WORKSPACE/tools/av_sync/av_sync.py" "$RATE"
       - name: Upload real playback analyser report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: av-sync-full-${{ matrix.runner }}-${{ matrix.container }}
+          name: av-sync-full-${{ matrix.runner }}-${{ matrix.container }}${{ inputs.playback_rates && format('-{0}x', matrix.rate) || '' }}
           path: |
             ${{ runner.temp }}/av-sync/report
             ${{ runner.temp }}/av-sync/capture.json
             ${{ runner.temp }}/av-sync/long-capture.json
+            ${{ runner.temp }}/av-sync/rate
           if-no-files-found: error

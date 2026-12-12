@@ -99,7 +99,7 @@ const PART_NAMES = Object.freeze({
   skip_ad: "skip-ad-button",
 });
 
-const ARROW_DIRECTIONS = Object.freeze({ ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3 });
+const ARROW_DIRECTIONS = new Map([["ArrowUp", 0], ["ArrowDown", 1], ["ArrowLeft", 2], ["ArrowRight", 3]]);
 const SCRUB_THRESHOLD_PX = 3;
 const ACTIVITY_INTERVAL_MS = 100;
 const SEEK_PAGE_STEPS = 6;
@@ -395,6 +395,14 @@ input[type="range"]::-moz-range-track {
 .volume {
   width: calc(var(--lux-target-minimum) * 2);
 }
+.root[data-layout="mobile"] .bar,
+.root[data-layout="mobile"] .leading,
+.root[data-layout="mobile"] .trailing {
+  flex-wrap: wrap;
+}
+.root[data-layout="mobile"] input.volume {
+  width: calc(var(--lux-target-minimum) * 2);
+}
 .menu {
   position: absolute;
   right: var(--lux-spacing-medium);
@@ -407,6 +415,14 @@ input[type="range"]::-moz-range-track {
   border-radius: var(--lux-radius-medium);
   background: var(--lux-color-surface-overlay);
   box-shadow: var(--lux-elevation-panel);
+}
+.root[data-layout="mobile"] .menu {
+  bottom: var(--lux-spacing-small);
+  max-height: calc(100% - var(--lux-spacing-small) * 2);
+  max-width: calc(100% - var(--lux-spacing-medium) * 2);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .menu ul {
   margin: 0;
@@ -1515,6 +1531,7 @@ export class LuxPlayerElement extends HTMLElement {
     const rebuilt = key !== this.#menuKey;
     if (rebuilt) {
       this.#menuKey = key;
+      container.scrollTop = 0;
       container.querySelector(".menu-back")?.remove();
       if (level.trail.length > 0) {
         const back = element("button", { part: "button menu-back", class: "menu-back", type: "button", "aria-label": title, text: `‹ ${title}` });
@@ -1539,7 +1556,13 @@ export class LuxPlayerElement extends HTMLElement {
     const moved = !this.#menuWasOpen || this.#menuHighlight !== level.highlighted || rebuilt;
     this.#menuWasOpen = true;
     if (moved || !this.#menuContainsFocus()) {
-      items[level.highlighted]?.focus({ preventScroll: true });
+      const highlighted = items[level.highlighted];
+      highlighted?.focus({ preventScroll: true });
+      if (highlighted !== undefined && this.#layout === "mobile") {
+        const panel = container.getBoundingClientRect();
+        const item = highlighted.getBoundingClientRect();
+        container.scrollTop += Math.min(0, item.top - panel.top) + Math.max(0, item.bottom - panel.bottom);
+      }
     }
     this.#menuHighlight = level.highlighted;
   }
@@ -1747,7 +1770,19 @@ export class LuxPlayerElement extends HTMLElement {
       return;
     }
     const tv = this.#layout === "tv";
-    const direction = ARROW_DIRECTIONS[key];
+    const direction = ARROW_DIRECTIONS.get(key);
+    if (this.#sections.menu?.open && this.#parts.menu.contains(target)) {
+      if (direction !== undefined) {
+        this.#send("MENU_NAVIGATE", { argument: direction });
+        event.preventDefault();
+        return;
+      }
+      if (key === "Escape") {
+        this.#send("MENU_BACK");
+        event.preventDefault();
+        return;
+      }
+    }
     let handled = false;
     if (this.#shortcutsEnabled()) {
       handled = this.#sendKey(key === "C" ? "c" : event);
