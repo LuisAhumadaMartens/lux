@@ -194,7 +194,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END;PLAIN_MANIFEST;WINDOWED" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END;PLAIN_MANIFEST;WINDOWED" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;VIDEO_SWITCH_MAX_US;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED;REQUIRE_HTTP_GET")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -239,6 +239,10 @@ function(lux_add_evidence_test)
       message(FATAL_ERROR
         "lux_add_evidence_test(${_test}): STREAM_SEQUENCE needs a playback run")
     endif()
+    if(DEFINED _evidence_VIDEO_SWITCH_MAX_US)
+      message(FATAL_ERROR
+        "lux_add_evidence_test(${_test}): VIDEO_SWITCH_MAX_US needs a playback run")
+    endif()
     if(_evidence_WINDOWED)
       message(FATAL_ERROR "lux_add_evidence_test(${_test}): WINDOWED needs playback")
     endif()
@@ -272,6 +276,9 @@ function(lux_add_evidence_test)
     if(DEFINED _evidence_STREAM_SEQUENCE)
       list(APPEND _command --stream-sequence "${_evidence_STREAM_SEQUENCE}"
         --frames-per-segment "${_evidence_FRAMES_PER_SEGMENT}")
+    endif()
+    if(DEFINED _evidence_VIDEO_SWITCH_MAX_US)
+      list(APPEND _command --video-switch-max-us "${_evidence_VIDEO_SWITCH_MAX_US}")
     endif()
     if(_evidence_SCENARIO)
       if(IS_ABSOLUTE "${_evidence_SCENARIO}")
@@ -387,6 +394,15 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
       SCENARIO scenarios/accurate-seek-mid-frame-ladder.json CHECK_SEEKS all
       REQUIRE C0 C3 C8)
   endforeach()
+  set(_manual_switch_settings
+    abr.enabled=false buffer.forward_goal_ms=8000 buffer.start_threshold_ms=250)
+  set(_manual_switch_rules C0 C1 C2 C5 C7 C10 C11 C14)
+  lux_add_evidence_test(NAME manual_quality_switch CLIP stamped-ladder-separate-hls-fmp4
+    SCENARIO scenarios/manual-quality-switch.json VIDEO_SWITCH_MAX_US 4000000
+    SET ${_manual_switch_settings} REQUIRE ${_manual_switch_rules} C15)
+  lux_add_evidence_test(NAME manual_quality_switch_near_end CLIP stamped-ladder-separate-hls-fmp4
+    SCENARIO scenarios/manual-quality-switch-near-end.json
+    SET ${_manual_switch_settings} REQUIRE ${_manual_switch_rules})
   foreach(_id IN ITEMS stamped-ladder-dash
       stamped-ladder-separate-hls-ts stamped-ladder-separate-hls-fmp4)
     lux_add_evidence_test(NAME switch_every_segment CLIP "${_id}"

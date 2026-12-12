@@ -434,6 +434,56 @@ def rendition_of_each_frame(log, expectation):
     return evidence.passed()
 
 
+def manual_video_switch_latency(log, expectation):
+    switch = expectation.video_switch
+    if switch is None:
+        return evidence.not_evaluated("the expectation names no manual video switch")
+    frames, outcome = _selected(log, expectation, needs_video=True)
+    if outcome is not None:
+        return outcome
+    stream_numbers = {number for number, stream in expectation.video.streams.items()
+                      if stream.rendition == switch.rendition}
+    if not stream_numbers:
+        return evidence.not_evaluated("no stream names the selected rendition")
+    trigger = next((record for record in log.of_kind("media_event")
+                    if record.get("event") == "timeupdate"
+                    and record.get("current_time_us", -1) >= switch.position_us), None)
+    if trigger is None:
+        return evidence.failed(f"no timeupdate reached {switch.position_us} us")
+    presented = [frame for frame in frames
+                 if frame.presented is not None and not frame.was_dropped]
+    previous = next((frame for frame in reversed(presented)
+                     if frame.presented.time < trigger.time), None)
+    if previous is None or previous.stamp is None:
+        return evidence.failed("no stamped presentation before the switch", (trigger.line,))
+    if any(frame.stream in stream_numbers for frame in presented
+           if frame.presented.time < trigger.time):
+        return evidence.failed("the selected rendition was already presented before the switch",
+                               (trigger.line,))
+    first = next((frame for frame in presented
+                  if frame.presented.time >= trigger.time
+                  and frame.stamp is not None and frame.stream in stream_numbers
+                  and frame.ticket == previous.ticket), None)
+    if first is None:
+        return evidence.failed("the selected rendition was never presented on the same ticket",
+                               (trigger.line,))
+    track = first.presented.get("track")
+    renditions = [record for record in log.of_kind("rendition")
+                  if record.get("track") == track]
+    recorded = _rendition_for(renditions, first) if first.pts_us is not None else None
+    lines = (trigger.line, first.presented.line)
+    if recorded is None or recorded.get("index") != switch.rendition:
+        return evidence.failed("no matching rendition record for the first switched frame", lines)
+    if recorded.time < trigger.time:
+        return evidence.failed("the selected rendition was delivered before the switch",
+                               (*lines, recorded.line))
+    elapsed_ns = first.presented.time - trigger.time
+    message = f"first switched frame after {elapsed_ns / 1000:.3f} us"
+    if elapsed_ns > switch.max_latency_us * 1000:
+        return evidence.failed(f"{message}, limit {switch.max_latency_us} us", lines)
+    return evidence.passed(message)
+
+
 CHECKS = {
     "C1": every_frame_once,
     "C2": frame_count,
@@ -442,4 +492,5 @@ CHECKS = {
     "C5": stamp_agrees_with_time,
     "C6": frames_taken_on_time,
     "C14": rendition_of_each_frame,
+    "C15": manual_video_switch_latency,
 }
