@@ -79,6 +79,10 @@ function nanoseconds(milliseconds) {
   return Math.max(0, Math.round(milliseconds * nanosecondsPerMillisecond));
 }
 
+function isDocumentTime(milliseconds) {
+  return Number.isFinite(milliseconds) && milliseconds >= 0;
+}
+
 export const staleFrame = Object.freeze({ stale: true });
 
 function captureVideoFrame(video) {
@@ -114,7 +118,8 @@ export function createCanvasStampReader(options = {}) {
       ) {
         return staleFrame;
       }
-      context.drawImage(captured ?? video, 0, 0, width >> 1, height >> 1, 0, 0, size, size);
+      const image = options.drawVideoElement ? video : captured ?? video;
+      context.drawImage(image, 0, 0, width >> 1, height >> 1, 0, 0, size, size);
     } finally {
       captured?.close();
     }
@@ -153,7 +158,7 @@ export function createEvidenceRecorder(video, options = {}) {
   }
 
   function ticketOf(presentedAt) {
-    if (typeof presentedAt !== "number") {
+    if (!isDocumentTime(presentedAt)) {
       return ticket;
     }
     for (let index = ticketStarts.length - 1; index >= 0; index -= 1) {
@@ -198,7 +203,7 @@ export function createEvidenceRecorder(video, options = {}) {
     }
     const stamp = word === null || word === undefined ? null : unpackFrameStamp(word);
     write({
-      t: nanoseconds(metadata.expectedDisplayTime ?? frameNow),
+      t: nanoseconds(isDocumentTime(metadata.expectedDisplayTime) ? metadata.expectedDisplayTime : frameNow),
       kind: "video_presented",
       ticket: ticketOf(metadata.presentationTime),
       pts_us: microseconds(metadata.mediaTime),

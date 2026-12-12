@@ -13,9 +13,16 @@
 	<ServiceDescription id="0">
 	</ServiceDescription>
 	<Period id="0" start="PT0.0S">
-		<AdaptationSet id="0" contentType="video" startWithSAP="1" segmentAlignment="true" bitstreamSwitching="true" frameRate="25/1" maxWidth="160" maxHeight="96" par="5:3">
-			<Representation id="0" mimeType="video/mp4" codecs="vp09.00.10.08" bandwidth="9217" width="160" height="96" sar="1:1">
-				<SegmentTemplate timescale="12800" initialization="init.mp4" media="video_$Number$.m4s" startNumber="1">
+		<AdaptationSet id="0" contentType="video" startWithSAP="1" segmentAlignment="true" bitstreamSwitching="true" frameRate="25/1" maxWidth="320" maxHeight="192" par="5:3">
+			<Representation id="0" mimeType="video/mp4" codecs="avc1.64000b" bandwidth="80000" width="160" height="96" sar="1:1">
+				<SegmentTemplate timescale="12800" initialization="init_$RepresentationID$.mp4" media="video_$RepresentationID$_$Number$.m4s" startNumber="1">
+					<SegmentTimeline>
+						<S t="0" d="25600" r="5" />
+					</SegmentTimeline>
+				</SegmentTemplate>
+			</Representation>
+			<Representation id="1" mimeType="video/mp4" codecs="avc1.64000c" bandwidth="160000" width="320" height="192" sar="1:1">
+				<SegmentTemplate timescale="12800" initialization="init_$RepresentationID$.mp4" media="video_$RepresentationID$_$Number$.m4s" startNumber="1">
 					<SegmentTimeline>
 						<S t="0" d="25600" r="5" />
 					</SegmentTimeline>

@@ -1,205 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-const playwrightModule = process.env.LUX_PLAYWRIGHT_PATH
-  ? await import(pathToFileURL(resolve(process.env.LUX_PLAYWRIGHT_PATH)))
-  : await import("playwright");
-const { chromium, webkit } = playwrightModule;
+import { browserTypes, chromium, createFixtureServer, fixtures, repositoryRoot, skip, skipWebBrowser }
+  from "./mse-browser-fixture.mjs";
 
-const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
-const bindingsDirectory = resolve(
-  repositoryRoot,
-  process.env.LUX_WASM_BINDINGS_DIR ?? "build/wasm-release/web",
-);
-
-const fixtures = {
-  "/clip.webm": {
-    label: "VP9 and Opus in WebM",
-    file: "test/umbra/demux/fixtures/webm_vp9_opus.webm",
-    type: "video/webm",
-    duration: 2.008,
-    width: 160,
-    height: 90,
-  },
-  "/unsupported.webm": {
-    file: "test/umbra/demux/fixtures/webm_vp8_vorbis.webm",
-    type: "video/webm",
-    duration: 0,
-    width: 0,
-    height: 0,
-    label: "VP8 and Vorbis in WebM",
-    unplayable: true,
-  },
-  "/clip.mp4": {
-    label: "AV1 in progressive MP4",
-    file: "test/fixtures/decode/av1_main.mp4",
-    type: "video/mp4",
-    duration: 2,
-    width: 160,
-    height: 96,
-  },
-  "/stamped.mp4": {
-    label: "stamped AV1 in progressive MP4",
-    file: "test/fixtures/web/stamped/stamped_av1.mp4",
-    type: "video/mp4",
-    duration: 2,
-    width: 192,
-    height: 128,
-  },
-  "/opaque.mp4": {
-    label: "AV1 in progressive MP4 from a server that hides its range headers",
-    file: "test/fixtures/decode/av1_main.mp4",
-    type: "video/mp4",
-    duration: 2,
-    width: 160,
-    height: 96,
-    opaque: true,
-  },
-};
-
-const sources = [
-  "audio_output",
-  "canvas_presenter",
-  "evidence",
-  "frame_stamp",
-  "lux",
-  "media_output",
-  "media_source_driver",
-  "source_buffer_queue",
-  "webcodecs_decoder",
-];
-
-async function readText(path) {
-  return readFile(resolve(repositoryRoot, path));
-}
-
-function trailingFreeBox(size) {
-  const box = Buffer.alloc(size);
-  box.writeUInt32BE(size, 0);
-  box.write("free", 4, "latin1");
-  return box;
-}
-
-async function respondSlowly(response, headers, body) {
-  response.writeHead(200, { ...headers, "content-length": body.length });
-  for (let offset = 0; offset < body.length && !response.destroyed; offset += 16384) {
-    response.write(body.subarray(offset, offset + 16384));
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 3));
-  }
-  response.end();
-}
-
-async function createFixtureServer() {
-  const files = new Map();
-  for (const name of sources) {
-    files.set(`/${name}.mjs`, { body: await readText(`web/${name}.mjs`), type: "text/javascript" });
-  }
-  files.set("/generated/settings.mjs", {
-    body: await readText("web/generated/settings.mjs"),
-    type: "text/javascript",
-  });
-  files.set("/lux_web_bindings.mjs", {
-    body: await readFile(resolve(bindingsDirectory, "lux_web_bindings.mjs")),
-    type: "text/javascript",
-  });
-  files.set("/lux_web_bindings.wasm", {
-    body: await readFile(resolve(bindingsDirectory, "lux_web_bindings.wasm")),
-    type: "application/wasm",
-  });
-  for (const [path, fixture] of Object.entries(fixtures)) {
-    const body = await readText(fixture.file);
-    files.set(path, {
-      body: fixture.opaque === true ? Buffer.concat([body, trailingFreeBox(262144)]) : body,
-      type: fixture.type,
-      ranges: true,
-      opaque: fixture.opaque === true,
-    });
-  }
-  const holeDirectory = "test/fixtures/web/hls_hole";
-  for (const name of await readdir(resolve(repositoryRoot, holeDirectory))) {
-    if (name.endsWith(".sh")) {
-      continue;
-    }
-    files.set(`/hole/${name}`, {
-      body: await readText(`${holeDirectory}/${name}`),
-      type: name.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp4",
-    });
-  }
-  const seekDirectory = "test/fixtures/web/dash_seek";
-  for (const name of await readdir(resolve(repositoryRoot, seekDirectory))) {
-    if (name.endsWith(".sh")) {
-      continue;
-    }
-    files.set(`/seek/${name}`, {
-      body: await readText(`${seekDirectory}/${name}`),
-      type: name.endsWith(".mpd") ? "application/dash+xml" : "video/mp4",
-    });
-  }
-  files.set("/captions.vtt", {
-    body: Buffer.from("WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nHello from a sideloaded file\n"),
-    type: "text/vtt",
-  });
-  files.set("/captions.srt", {
-    body: Buffer.from("1\n00:00:00,000 --> 00:00:30,000\nGuten Tag\n"),
-    type: "application/x-subrip",
-  });
-  files.set("/broken.vtt", { body: Buffer.from("this is not a subtitle file"), type: "text/vtt" });
-  files.set("/", { body: Buffer.from("<!doctype html><title>mse</title>"), type: "text/html" });
-  const requests = [];
-  const server = createServer((request, response) => {
-    const entry = files.get(request.url?.split("?")[0] ?? "");
-    if (!entry) {
-      response.writeHead(404).end();
-      return;
-    }
-    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
-    requests.push({ url: request.url, range: request.headers.range ?? null });
-    const headers = {
-      "content-type": entry.type,
-      "access-control-allow-origin": "*",
-    };
-    if (!entry.opaque) {
-      headers["access-control-expose-headers"] = "content-range, accept-ranges, content-length";
-    }
-    if (entry.ranges && range) {
-      const first = Number(range[1]);
-      const last = Math.min(range[2] === "" ? entry.body.length - 1 : Number(range[2]), entry.body.length - 1);
-      if (first >= entry.body.length) {
-        response.writeHead(416, { ...headers, "content-range": `bytes */${entry.body.length}` }).end();
-        return;
-      }
-      response.writeHead(206, {
-        ...headers,
-        "accept-ranges": "bytes",
-        "content-range": `bytes ${first}-${last}/${entry.body.length}`,
-      }).end(entry.body.subarray(first, last + 1));
-      return;
-    }
-    if (entry.ranges) {
-      headers["accept-ranges"] = "bytes";
-    }
-    if (entry.opaque) {
-      respondSlowly(response, headers, entry.body);
-      return;
-    }
-    response.writeHead(200, headers).end(entry.body);
-  });
-  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
-  return { server, requests, origin: `http://127.0.0.1:${server.address().port}` };
-}
-
-const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1";
-
-for (const browserType of [chromium, webkit]) {
+for (const browserType of browserTypes) {
   const browserName = browserType.name();
-  const skipSeek = skip || (browserName === "webkit" && process.env.LUX_TEST_WASM_WEBKIT !== "1");
-  test(`${browserName} completes accurate forward, backward and paused DASH seeks`, { skip: skipSeek }, async () => {
+  const skipSeek = skipWebBrowser(browserType);
+  test(`${browserName} presents stamped DASH frames after forward, backward, paused, burst and near-end seeks`, {
+    skip: skipSeek, timeout: 30000,
+  }, async () => {
     await seekThroughDash(browserType);
   });
 }
@@ -219,6 +33,7 @@ for (const [path, fixture] of Object.entries(fixtures)) {
 
 async function seekThroughDash(browserType) {
   const { server, origin } = await createFixtureServer();
+  const directory = await mkdtemp(join(tmpdir(), "lux-seek-evidence-"));
   let browser;
   try {
     browser = await browserType.launch({ headless: true });
@@ -226,7 +41,8 @@ async function seekThroughDash(browserType) {
     const failures = [];
     page.on("pageerror", (error) => failures.push(error.message));
     await page.goto(`${origin}/`);
-    await page.evaluate(async () => {
+    await page.evaluate(async ({ drawVideoElement }) => {
+      const { createCanvasStampReader, createEvidenceRecorder } = await import("/evidence.mjs");
       const { LuxPlayer } = await import("/lux.mjs");
       const { default: createModule } = await import("/lux_web_bindings.mjs");
       const video = document.createElement("video");
@@ -234,18 +50,28 @@ async function seekThroughDash(browserType) {
       video.playsInline = true;
       const player = LuxPlayer.create(await createModule(), { video });
       player.setSetting("buffer.forward_goal_ms", 2000);
-      player.src = new URL("/seek/manifest.mpd", location.href).href;
+      player.setSetting("abr.max_height", 96);
+      const recorder = createEvidenceRecorder(video, { readStamp: createCanvasStampReader({ drawVideoElement }) });
+      player.src = new URL("/seek-stamped/manifest.mpd", location.href).href;
       const button = document.createElement("button");
       button.textContent = "Play";
       button.addEventListener("click", () => {
         globalThis.fixture.play = player.play();
       });
       document.body.append(video, button);
-      globalThis.fixture = { player, video };
-    });
+      const seekEvents = [];
+      const errors = [];
+      player.addEventListener("error", () => errors.push(player.error?.message));
+      video.addEventListener("error", () => errors.push(video.error?.message));
+      for (const name of ["seeking", "seeked"]) {
+        player.addEventListener(name, () => seekEvents.push(name));
+      }
+      const ended = new Promise((resolve) => player.addEventListener("ended", resolve, { once: true }));
+      globalThis.fixture = { player, video, recorder, seekEvents, ended, errors };
+    }, { drawVideoElement: browserType.name() === "webkit" });
     await page.getByRole("button", { name: "Play" }).click();
     const result = await page.evaluate(async () => {
-      const { player, video, play } = globalThis.fixture;
+      const { player, video, play, recorder, seekEvents, ended, errors } = globalThis.fixture;
       const frame = 1 / 25;
       const until = (predicate, label) => new Promise((resolve, reject) => {
         const deadline = performance.now() + 10000;
@@ -261,34 +87,60 @@ async function seekThroughDash(browserType) {
         };
         poll();
       });
-      const seek = async (target) => {
+      const lines = [];
+      let readLines = 0;
+      let lastTicket = 1;
+      const presentations = new Map();
+      const collect = () => {
+        lines.push(...recorder.lines());
+        while (readLines < lines.length) {
+          const record = JSON.parse(lines[readLines++]);
+          if (record.kind === "seek") lastTicket = record.ticket;
+          if (record.kind === "video_presented" && !presentations.has(record.ticket)) {
+            presentations.set(record.ticket, record);
+          }
+        }
+      };
+      const seek = async (...targets) => {
+        collect();
+        const previousTicket = lastTicket;
+        const target = targets.at(-1);
         const before = player.currentTime;
         const buffered = Array.from({ length: video.buffered.length }, (_, index) =>
           [video.buffered.start(index), video.buffered.end(index)]);
-        let seeking;
-        let seeked;
+        const seeking = [];
+        const seeked = [];
         let stale;
         const observe = () => {
-          if (seeking !== undefined && seeked === undefined) {
+          if (seeking.length > 0 && seeked.length === 0) {
             const time = player.currentTime;
             if (Math.abs(time - target) > frame) stale ??= time;
           }
         };
         const onSeeking = () => {
-          seeking = player.currentTime;
+          seeking.push(player.currentTime);
           observe();
         };
         const onSeeked = () => {
           observe();
-          seeked = { time: player.currentTime, elementTime: video.currentTime, paused: player.paused };
+          seeked.push({
+            time: player.currentTime, elementTime: video.currentTime,
+            paused: player.paused, elementPaused: video.paused,
+          });
         };
         player.addEventListener("seeking", onSeeking);
         player.addEventListener("seeked", onSeeked);
         const observer = setInterval(observe, 4);
         try {
-          player.currentTime = target;
-          await until(() => seeked !== undefined, `seeked at ${target}`);
-          return { before, buffered, target, seeking, seeked, stale };
+          for (const time of targets) player.currentTime = time;
+          await until(() => {
+            collect();
+            return seeked.length > 0 && presentations.has(previousTicket + 1);
+          }, `seeked and presented at ${target}`);
+          return {
+            before, buffered, target, seeking, seeked, stale,
+            first: presentations.get(previousTicket + 1),
+          };
         } finally {
           clearInterval(observer);
           player.removeEventListener("seeking", onSeeking);
@@ -302,40 +154,83 @@ async function seekThroughDash(browserType) {
         })]);
         clearTimeout(startup);
         await until(() => video.currentTime > 0.25, "playback");
-        const forward = await seek(8.37);
+        const forward = await seek(8.361);
         await until(() => video.currentTime > forward.target + 0.12, "playback after forward seek");
-        const backward = await seek(2.31);
+        const backward = await seek(2.321);
         await until(() => video.currentTime > backward.target + 0.12, "playback after backward seek");
         player.pause();
         await until(() => video.paused, "pause");
-        const paused = await seek(5.61);
-        return { duration: video.duration, frame, forward, backward, paused };
+        const paused = await seek(5.601);
+        const burst = await seek(4.13, 7.49, 6.25, 2.97, 8.801);
+        await player.play();
+        const end = await seek(10.001);
+        await until(() => player.ended && video.ended, "end after seeking");
+        await ended;
+        collect();
+        const evidence = [...lines];
+        const completedSeekEvents = [...seekEvents];
+        await player.play();
+        await until(() => !player.ended && video.currentTime > 0.12, "playback after end");
+        return { duration: video.duration, frame, forward, backward, paused, burst, end,
+          evidence, completedSeekEvents, errors, restartedAt: video.currentTime };
       } finally {
         clearTimeout(startup);
+        recorder.stop();
         player.dispose();
       }
     });
     assert.deepEqual(failures, []);
+    assert.deepEqual(result.errors, []);
     assert.equal(result.duration, 12);
     assert.ok(result.forward.target > result.forward.before);
-    assert.ok(result.forward.buffered.length > 0);
-    assert.ok(result.forward.buffered.every(([start, end]) =>
-      result.forward.target < start || result.forward.target >= end));
     assert.ok(result.backward.target < result.backward.before);
-    for (const seek of [result.forward, result.backward, result.paused]) {
+    for (const seek of [result.forward, result.backward]) {
       const diagnostic = JSON.stringify(seek);
-      assert.equal(seek.stale, undefined, diagnostic);
-      assert.ok(Math.abs(seek.seeking - seek.target) <= result.frame, diagnostic);
-      assert.ok(Math.abs(seek.seeked.time - seek.target) <= result.frame, diagnostic);
-      assert.ok(Math.abs(seek.seeked.elementTime - seek.target) <= result.frame, diagnostic);
+      assert.ok(seek.buffered.length > 0, diagnostic);
+      assert.ok(seek.buffered.every(([start, end]) => seek.target < start || seek.target >= end), diagnostic);
     }
-    assert.equal(result.forward.seeked.paused, false);
-    assert.equal(result.backward.seeked.paused, false);
-    assert.equal(result.paused.seeked.paused, true);
+    for (const [name, seek] of Object.entries({
+      forward: result.forward, backward: result.backward, paused: result.paused,
+      burst: result.burst, end: result.end,
+    })) {
+      const diagnostic = `${name}: ${JSON.stringify(seek)}`;
+      assert.equal(seek.stale, undefined, diagnostic);
+      assert.equal(seek.seeking.length, 1, diagnostic);
+      assert.equal(seek.seeked.length, 1, diagnostic);
+      assert.ok(Math.abs(seek.seeking[0] - seek.target) <= result.frame, diagnostic);
+      assert.ok(Math.abs(seek.seeked[0].time - seek.target) <= result.frame, diagnostic);
+      assert.ok(Math.abs(seek.seeked[0].elementTime - seek.target) <= result.frame, diagnostic);
+      const paused = name === "paused" || name === "burst";
+      assert.equal(seek.seeked[0].paused, paused, diagnostic);
+      assert.equal(seek.seeked[0].elementPaused, paused, diagnostic);
+      assert.equal(seek.first.stream, 1, diagnostic);
+      assert.equal(seek.first.frame, Math.floor(seek.target * 25), diagnostic);
+    }
+    assert.deepEqual(result.completedSeekEvents, Array.from({ length: 5 }, () => ["seeking", "seeked"]).flat());
+    assert.ok(result.restartedAt < 0.5, `restart at ${result.restartedAt}`);
+    const log = join(directory, "seek.jsonl");
+    const expectation = join(directory, "seek.expect.json");
+    await writeFile(log, `${result.evidence.join("\n")}\n`);
+    await writeFile(expectation, JSON.stringify({
+      schema: 1,
+      require: ["C3"],
+      video: {
+        frame_rate: [25, 1],
+        frames: 300,
+        key_frame_interval: 50,
+        streams: { 1: { first_pts_us: 0, rendition: 0 }, 2: { first_pts_us: 0, rendition: 1 } },
+      },
+    }));
+    const checked = spawnSync("python3", [
+      join(repositoryRoot, "tools/evidence/check.py"), "--log", log, "--expect", expectation,
+    ], { encoding: "utf8" });
+    assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`);
+    assert.match(checked.stdout, /C3 passed/);
   } finally {
     if (browser !== undefined) {
       await browser.close();
     }
+    await rm(directory, { recursive: true, force: true });
     server.closeAllConnections();
     await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
   }

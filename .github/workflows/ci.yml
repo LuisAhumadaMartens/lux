@@ -353,11 +353,14 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
-      - name: Test MSE playback in headless Chromium
+      - name: Test MSE playback and DASH seeks in Chromium and WebKit
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_BINDINGS: "1"
-        run: node scripts/mse-playback.browser.test.mjs
+          LUX_TEST_WASM_WEBKIT: "1"
+        run: >-
+          node --test --test-concurrency=1 scripts/mse-playback.browser.test.mjs
+          scripts/mse-seek-switch.browser.test.mjs scripts/mse-seek-fault.browser.test.mjs
       - name: Test the UI binding in headless Chromium
         working-directory: src/tools/site
         env:

@@ -226,6 +226,21 @@ test("each seek starts a ticket and frames carry the ticket current when they we
   recorder.stop();
 });
 
+test("uses the callback clock and current seek ticket for negative frame metadata times", () => {
+  const video = new FakeVideo();
+  const recorder = createEvidenceRecorder(video, { now: () => 12, readStamp: () => stampWord(1, 25) });
+  video.currentTime = 1;
+  video.emit("seeking");
+  video.present({
+    mediaTime: 1, expectedDisplayTime: -500, presentationTime: -501, presentedFrames: 26,
+  }, 14);
+  const frame = JSON.parse(recorder.lines().at(-1));
+  assert.equal(frame.t, 14000000);
+  assert.equal(frame.ticket, 2);
+  assert.equal(frame.frame, 25);
+  recorder.stop();
+});
+
 test("a frame composited before a seek keeps the ticket it was composited under", () => {
   const video = new FakeVideo();
   const recorder = createEvidenceRecorder(video, {
@@ -409,4 +424,12 @@ test("the default reader refuses a frame that is not the one the callback descri
   assert.equal(draws[1][0], video);
   assert.equal(withoutCapture(video), word);
   assert.equal(draws[2][0], video);
+  const drawVideo = createCanvasStampReader({
+    createCanvas, captureFrame: capture(1000000), drawVideoElement: true,
+  });
+  assert.equal(drawVideo(video, { mediaTime: 1 }), word);
+  assert.equal(drawVideo(video, { mediaTime: 1.04 }), staleFrame);
+  assert.equal(draws.length, 4);
+  assert.equal(draws[3][0], video);
+  assert.deepEqual(closed, [1000000, 1040000, 1000000, 1000000]);
 });
