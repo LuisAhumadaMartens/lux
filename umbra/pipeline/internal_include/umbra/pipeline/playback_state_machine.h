@@ -190,6 +190,7 @@ class PlaybackStateMachine {
   friend class SourceReceiver;
 
   enum class TimerKind : uint8_t { kTimeUpdate, kProgress, kStalled };
+  enum class RestartOutcome : uint8_t { kRestarted, kUnnecessary, kRefused };
 
   void Fire(MediaEventType type,
             std::optional<base::ErrorDetail> detail = std::nullopt);
@@ -235,13 +236,20 @@ class PlaybackStateMachine {
 
   absl::Status CreatePort();
   absl::Status IssueSeek(penumbra::MediaTime position,
-                         SeekMode mode = SeekMode::kAccurate);
+                         SeekMode mode = SeekMode::kAccurate,
+                         std::optional<SeekPoint> resolved = std::nullopt);
+  bool BeginSeekResolution(penumbra::MediaTime target, SeekMode mode,
+                           std::optional<SeekPoint>& resolved);
+  void CompleteSeekResolution(penumbra::MediaTime target, SeekPoint point);
   void RebuildPort();
   void StopPort();
   void TearDownPipeline();
   void ResetTracks();
   void RestartTracks();
   void RestartForSelection(penumbra::StreamType type);
+  void RestartForOverload();
+  [[nodiscard]] RestartOutcome RestartTrack(penumbra::StreamType type,
+                                            int32_t replaced_height);
   [[nodiscard]] SwitchPolicy CurrentSwitchPolicy() const;
   [[nodiscard]] bool AcceptsSamples(const TrackState& track) const;
   [[nodiscard]] bool AppendReplacement(
@@ -314,6 +322,8 @@ class PlaybackStateMachine {
   PortState port_state_ = PortState::kNone;
   bool paused_ = true;
   bool seeking_ = false;
+  bool resolving_seek_ = false;
+  uint64_t seek_resolution_ = 0;
   bool playback_ended_ = false;
   bool opened_ = false;
   bool prerolled_ = false;
