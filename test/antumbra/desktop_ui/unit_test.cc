@@ -1066,6 +1066,49 @@ TEST_F(ComposeTest, PlacesSnappedWebVttLinesFromTheTopAndBottom) {
   EXPECT_FLOAT_EQ(boxes[1].Bottom(), boxes[2].y);
 }
 
+TEST_F(ComposeTest, WrapsWideWebVttCuesWithoutMovingTheirAnchors) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n"
+      "00:00.000 --> 00:02.000 line:0 position:80%,line-left size:90%\n"
+      "Wide words wrap before the edge\n\n"
+      "00:00.100 --> 00:02.000 line:4 position:10%,center size:90%\n"
+      "Wide words wrap before the edge\n\n"
+      "00:00.200 --> 00:02.000 line:8 position:20%,line-right size:90%\n"
+      "Wide words wrap before the edge\n");
+  ASSERT_EQ(webvtt.cues.size(), 3U);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 3U);
+
+  constexpr float kTolerance = 1.0F;
+  constexpr float kWidth = 480.0F;
+  constexpr float kMaximumWidth = kWidth * 0.2F;
+  const Style style = StyleOf(tokens_);
+  const float step = style.font_caption + (2 * style.small);
+  EXPECT_NEAR(boxes[0].x, kWidth * 0.8F, kTolerance);
+  EXPECT_NEAR(boxes[1].Centre().x, kWidth * 0.1F, kTolerance);
+  EXPECT_NEAR(boxes[2].Right(), kWidth * 0.2F, kTolerance);
+  for (const Rect& box : boxes) {
+    EXPECT_LE(box.width, kMaximumWidth + kTolerance);
+    EXPECT_GT(box.height, step);
+  }
+}
+
+TEST_F(ComposeTest, KeepsA608CaptionInTheLastColumnVisible) {
+  auto cue = PercentLineCue("W", 0);
+  cue.position = 96.875;
+  cue.position_alignment = "line-left";
+  cue.alignment = "start";
+  const DrawList list = Captions({cue}, 500000);
+  const auto boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 1U);
+
+  constexpr float kViewportWidth = 480.0F;
+  const Style style = StyleOf(tokens_);
+  EXPECT_FLOAT_EQ(boxes[0].Right(), kViewportWidth);
+  EXPECT_NEAR(boxes[0].width,
+              (Advance("W") * style.font_caption) + (2 * style.small), 1.0F);
+}
+
 TEST_F(ComposeTest, MovesOverlappingWebVttBoxesInTheirSnapDirection) {
   const auto webvtt = umbra::player::WebVttParser::Parse(
       "WEBVTT\n\n"
