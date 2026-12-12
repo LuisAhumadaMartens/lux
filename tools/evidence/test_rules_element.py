@@ -364,6 +364,48 @@ class CurrentTimeTest(unittest.TestCase):
                  event(7, "timeupdate", 3_250_000)]
         self.assertEqual(self.check(lines).status, evidence.PASSED)
 
+    def test_an_event_fired_at_the_target_while_a_fast_seek_waited_passes(self):
+        lines = [event(2, "timeupdate", 5000),
+                 event(3, "seeking", 3_139_053),
+                 seek(4, 2, 3_139_053, "fast", 3_000_000),
+                 event(5, "progress", 3_139_053),
+                 event(6, "timeupdate", 3_000_000),
+                 event(7, "seeked", 3_000_000)]
+        self.assertEqual(self.check(lines).status, evidence.PASSED)
+
+    def test_progress_at_a_coalesced_seek_target_may_precede_the_snap(self):
+        for resolved in (3_000_000, 2_999_999):
+            with self.subTest(resolved=resolved):
+                lines = [event(2, "seeking", 1_139_053),
+                         seek(3, 2, 1_139_053, "fast", 1_000_000),
+                         seek(4, 3, 3_139_053, "fast", 3_000_000),
+                         event(5, "progress", 3_139_053),
+                         event(6, "timeupdate", resolved)]
+                expected = evidence.PASSED if resolved == 3_000_000 else evidence.FAILED
+                self.assertEqual(self.check(lines).status, expected)
+
+    def test_an_event_at_the_target_after_the_resolved_position_fails(self):
+        lines = [event(3, "seeking", 3_139_053),
+                 seek(4, 2, 3_139_053, "fast", 3_000_000),
+                 event(5, "timeupdate", 3_000_000),
+                 event(6, "progress", 3_139_053),
+                 event(7, "timeupdate", 3_000_000)]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
+    def test_a_decrease_after_seeked_at_the_target_fails(self):
+        lines = [event(3, "seeking", 3_139_053),
+                 seek(4, 2, 3_139_053, "fast", 3_000_000),
+                 event(5, "seeked", 3_139_053),
+                 event(6, "timeupdate", 3_000_000)]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
+    def test_a_target_event_does_not_excuse_a_resolution_before_the_key_frame(self):
+        lines = [event(3, "seeking", 3_139_053),
+                 seek(4, 2, 3_139_053, "fast", 3_000_000),
+                 event(5, "progress", 3_139_053),
+                 event(6, "timeupdate", 2_900_000)]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
     def test_a_fast_seek_does_not_excuse_a_later_decrease(self):
         lines = [seek(3, 2, 3_139_053, "fast", 3_000_000),
                  event(4, "seeking", 3_139_053),

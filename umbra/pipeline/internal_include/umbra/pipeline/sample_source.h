@@ -3,10 +3,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/time/time.h"
@@ -37,6 +39,8 @@ struct TrackRestart {
   penumbra::MediaTime earliest;
   penumbra::MediaTime latest;
 };
+
+enum class VideoReplacement : uint8_t { kAvailable, kUnavailable, kUndecided };
 
 struct AdaptationLimits {
   bool automatic = true;
@@ -134,6 +138,15 @@ class SampleSource {
   [[nodiscard]] virtual SeekPoint ResolveSeek(penumbra::MediaTime position,
                                               SeekMode mode,
                                               FastSeekSnap snap) const = 0;
+  [[nodiscard]] virtual bool ScansForAccessPoints() const { return false; }
+  [[nodiscard]] virtual bool ResolveSeekByScanning(
+      penumbra::MediaTime position, FastSeekSnap snap,
+      std::function<void(SeekPoint)> resolved) {
+    static_cast<void>(position);
+    static_cast<void>(snap);
+    const std::function<void(SeekPoint)> discarded = std::move(resolved);
+    return false;
+  }
   virtual void Seek(penumbra::SeekTicket ticket,
                     penumbra::MediaTime decode_position) = 0;
   [[nodiscard]] virtual bool SelectAudioTrack(std::string_view id) {
@@ -152,6 +165,10 @@ class SampleSource {
     static_cast<void>(track_id);
     static_cast<void>(window);
     return false;
+  }
+  [[nodiscard]] virtual VideoReplacement VideoReplacementBelow(int32_t height) {
+    static_cast<void>(height);
+    return VideoReplacement::kUnavailable;
   }
   [[nodiscard]] virtual std::string SelectedAudioTrackId() const { return {}; }
   [[nodiscard]] virtual std::string SelectedVideoTrackId() const { return {}; }

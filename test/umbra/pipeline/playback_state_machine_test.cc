@@ -1353,6 +1353,259 @@ TEST_F(MachineTest, FastSeekCanUseNearestKeyframe) {
   EXPECT_EQ(current_time, MediaTime::FromMilliseconds(2000));
 }
 
+TEST_F(MachineTest, FastSeekWaitsForASourceThatScansForTheKeyFrame) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  Pull();
+  const size_t port_seeks = Fake()->Seeks().size();
+  FastSeek(1600);
+  EXPECT_EQ(source_->scans,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(1600)}));
+  EXPECT_EQ(Fake()->Seeks().size(), port_seeks);
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(machine_->GetState(), S::kSeeking);
+  EXPECT_EQ(Pull(), (Names{"seeking"}));
+  const auto samples = Fake()->Samples().size();
+  Grant(kVideoTrack);
+  PortState(PlayerState::kReady);
+  PortState(PlayerState::kEndOfStream);
+  EXPECT_EQ(Fake()->Samples().size(), samples);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveMetadata);
+  EXPECT_EQ(machine_->GetState(), S::kSeeking);
+  EXPECT_EQ(Pull(), Names{});
+
+  Do([this] {
+    source_->scan_resolved(
+        {.presentation_time = MediaTime::FromMilliseconds(900),
+         .decode_time = MediaTime::FromMilliseconds(900)});
+  });
+  ASSERT_EQ(Fake()->Seeks().size(), port_seeks + 1);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(900));
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(900)}));
+  EXPECT_EQ(source_->seek_ticket, Fake()->Ticket());
+  MediaTime current_time;
+  Do([this, &current_time] { current_time = machine_->CurrentTime(); });
+  EXPECT_EQ(current_time, MediaTime::FromMilliseconds(900));
+  Feed(2);
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(Pull(),
+            (Names{"timeupdate", "seeked", "canplay", "canplaythrough"}));
+}
+
+TEST_F(MachineTest, AScannedResolutionIsRecordedAsTheFastSeekResolution) {
+  const auto recorder = std::make_shared<CollectingRecorder>();
+  config_.evidence = recorder;
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  FastSeek(2600);
+  EXPECT_TRUE(recorder->Records().empty());
+  Do([this] {
+    source_->scan_resolved(
+        {.presentation_time = MediaTime::FromMilliseconds(2000),
+         .decode_time = MediaTime::FromMilliseconds(2000)});
+  });
+  ASSERT_EQ(recorder->Records().size(), 1U);
+  const penumbra::EvidenceRecord fast = recorder->Records()[0];
+  EXPECT_EQ(fast.detail,
+            static_cast<uint8_t>(penumbra::EvidenceSeekMode::kFast));
+  EXPECT_EQ(fast.ticket, Fake()->Ticket());
+  EXPECT_EQ(fast.media_time_us, 2'600'000);
+  EXPECT_EQ(fast.value, 2'000'000);
+}
+
+TEST_F(MachineTest, ASeekThatReplacesAPendingResolutionIgnoresItsAnswer) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  FastSeek(1600);
+  const auto stale = source_->scan_resolved;
+  ASSERT_TRUE(stale);
+  Seek(3000);
+  ASSERT_EQ(source_->seeks.size(), 1U);
+  const size_t port_seeks = Fake()->Seeks().size();
+  Do([&stale] {
+    stale({.presentation_time = MediaTime::FromMilliseconds(1000),
+           .decode_time = MediaTime::FromMilliseconds(1000)});
+  });
+  EXPECT_EQ(Fake()->Seeks().size(), port_seeks);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(3000));
+  EXPECT_EQ(source_->seeks.size(), 1U);
+}
+
+TEST_F(MachineTest, ReplacingAScanWithABufferedSeekRestartsTheSource) {
+  ToBuffered();
+  source_->scans_for_access_points = true;
+  FastSeek(2000);
+  const auto stale = source_->scan_resolved;
+  ASSERT_TRUE(stale);
+  Seek(300);
+  ASSERT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(300)}));
+  const auto ticket = Fake()->Ticket();
+  EXPECT_EQ(source_->seek_ticket, ticket);
+  Do([&stale] {
+    stale({.presentation_time = MediaTime::Zero(),
+           .decode_time = MediaTime::Zero()});
+  });
+  EXPECT_EQ(Fake()->Ticket(), ticket);
+  DeliverQueued();
+  Grant(kVideoTrack, 2);
+  EXPECT_EQ(WrittenMs(kVideoTrack, 0), (std::vector<int64_t>{300, 400}));
+}
+
+TEST_F(MachineTest, AnInlineScanCanLandInsideTheRetainedWindow) {
+  ToBuffered();
+  source_->scans_for_access_points = true;
+  source_->inline_scan_result =
+      SeekPoint{.presentation_time = MediaTime::FromMilliseconds(500),
+                .decode_time = MediaTime::FromMilliseconds(500)};
+  FastSeek(1100);
+  ASSERT_EQ(source_->scans.size(), 1U);
+  ASSERT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(500)}));
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(500));
+  DeliverAndReady();
+  EXPECT_NE(machine_->GetState(), S::kSeeking);
+  Grant(kVideoTrack, 2);
+  EXPECT_EQ(WrittenMs(kVideoTrack, 0), (std::vector<int64_t>{500, 600}));
+}
+
+TEST_F(MachineTest, LoadingAnotherSourceDiscardsAnUnfinishedScan) {
+  ToBuffered();
+  source_->scans_for_access_points = true;
+  FastSeek(2000);
+  const auto stale = source_->scan_resolved;
+  ASSERT_TRUE(stale);
+  Load();
+  Open();
+  const auto ticket = Fake()->Ticket();
+  Do([&stale] {
+    stale({.presentation_time = MediaTime::Zero(),
+           .decode_time = MediaTime::Zero()});
+  });
+  EXPECT_EQ(Fake()->Ticket(), ticket);
+  Preroll();
+  EXPECT_EQ(machine_->GetState(), S::kReady);
+}
+
+TEST_F(MachineTest, AFastSeekReplacingAFastSeekUsesOnlyTheLatestAnswer) {
+  Create();
+  Load(5000);
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  FastSeek(1600);
+  const auto first = source_->scan_resolved;
+  FastSeek(4200);
+  ASSERT_EQ(source_->scans.size(), 2U);
+  const size_t port_seeks = Fake()->Seeks().size();
+  Do([&first] {
+    first({.presentation_time = MediaTime::FromMilliseconds(1000),
+           .decode_time = MediaTime::FromMilliseconds(1000)});
+  });
+  EXPECT_EQ(Fake()->Seeks().size(), port_seeks);
+  Do([this] {
+    source_->scan_resolved(
+        {.presentation_time = MediaTime::FromMilliseconds(4000),
+         .decode_time = MediaTime::FromMilliseconds(4000)});
+  });
+  ASSERT_EQ(Fake()->Seeks().size(), port_seeks + 1);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(4000));
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(4000)}));
+}
+
+TEST_F(MachineTest, AnAccurateSeekNeverAsksTheSourceToScan) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  Seek(1600);
+  EXPECT_TRUE(source_->scans.empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(1600));
+}
+
+TEST_F(MachineTest, AFastSeekInsideTheStoreUsesItsKeyFramesInsteadOfScanning) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 300;
+  source_->mark_access_points = true;
+  source_->scans_for_access_points = true;
+  source_->Hold();
+  Open();
+  for (int i = 0; i < 3; ++i) {
+    DeliverQueued();
+  }
+  Feed(3);
+  PortState(PlayerState::kReady);
+  FastSeek(450);
+  EXPECT_TRUE(source_->scans.empty());
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(300));
+  Grant(kVideoTrack, 2);
+  EXPECT_EQ(WrittenMs(kVideoTrack, 0), (std::vector<int64_t>{300, 400}));
+}
+
+TEST_F(MachineTest, ANearestFastSeekInsideTheStoreUsesTheCloserKeyFrame) {
+  config_.fast_seek_snap = FastSeekSnap::kNearest;
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 300;
+  source_->mark_access_points = true;
+  source_->scans_for_access_points = true;
+  source_->Hold();
+  Open();
+  for (int i = 0; i < 3; ++i) {
+    DeliverQueued();
+  }
+  Feed(3);
+  PortState(PlayerState::kReady);
+  FastSeek(200);
+  EXPECT_TRUE(source_->scans.empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(300));
+}
+
+TEST_F(MachineTest, AFastSeekOutsideTheStoreScansEvenWhenSomethingIsBuffered) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 300;
+  source_->mark_access_points = true;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  FastSeek(2500);
+  EXPECT_EQ(source_->scans,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(2500)}));
+}
+
+TEST_F(MachineTest, AFastSeekFallsBackWhenTheSourceDeclinesToScan) {
+  Create();
+  Load();
+  source_->scans_for_access_points = true;
+  source_->decline_scan = true;
+  source_->keyframe_interval_ms = 1000;
+  Open();
+  Preroll();
+  FastSeek(1600);
+  EXPECT_TRUE(source_->scans.empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(1000));
+}
+
 TEST_F(MachineTest, SeekWhilePlayingWaitsThenPlaysAgain) {
   ToPlaying();
   source_->Hold();
@@ -4274,6 +4527,233 @@ TEST_F(TrackSwitchTest, ASelectionAfterPlaybackEndedStartsNoRestart) {
   Feed(1);
   ASSERT_EQ(machine_->GetState(), S::kEnded);
   ASSERT_TRUE(SelectAudio("a-es"));
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+class OverloadRestartTest : public TrackSwitchTest {
+ protected:
+  void ShapeLadder(int32_t buffered_height) {
+    std::get<penumbra::VideoInfo>(source_->description.streams[0].info.format)
+        .coded_height = buffered_height;
+    source_->description.video_tracks = {
+        {.id = "v-low",
+         .kind = player::VideoTrackKind::kMain,
+         .label = "low",
+         .language = "",
+         .selected = true,
+         .height = 360,
+         .bitrate_bps = 500000,
+         .codec = "avc1"},
+        {.id = "v-high",
+         .kind = player::VideoTrackKind::kAlternative,
+         .label = "high",
+         .language = "",
+         .selected = false,
+         .height = 1080,
+         .bitrate_bps = 4000000,
+         .codec = "avc1"}};
+    source_->restartable = true;
+    source_->video_replacement = VideoReplacement::kAvailable;
+    source_->mark_access_points = true;
+    source_->keyframe_interval_ms = 500;
+  }
+
+  void DescribeLadder(int32_t buffered_height) {
+    config_.buffer.forward_goal_ms = 3000;
+    Describe(6000);
+    ShapeLadder(buffered_height);
+  }
+
+  void ToPlayingLadder(int32_t buffered_height) {
+    DescribeLadder(buffered_height);
+    Open();
+    Preroll();
+    StartPlayback();
+    PortState(PlayerState::kPresenting);
+    Pull();
+  }
+
+  static std::shared_ptr<const penumbra::StreamInfo> VideoHeight(
+      int32_t height) {
+    penumbra::StreamInfo info = VideoStream().info;
+    std::get<penumbra::VideoInfo>(info.format).coded_height = height;
+    return std::make_shared<const penumbra::StreamInfo>(info);
+  }
+
+  static int32_t HeightOf(const penumbra::EncodedSample& sample) {
+    return sample.config_change == nullptr
+               ? 0
+               : std::get<penumbra::VideoInfo>(sample.config_change->format)
+                     .coded_height;
+  }
+
+  void Tick(const penumbra::OutputConditions& conditions) {
+    Fake()->SetOutputConditions(conditions);
+    env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  }
+
+  void ReportOverload(int32_t height) {
+    Tick({.display_width = 0, .display_height = 0, .overload_height = height});
+  }
+};
+
+TEST_F(OverloadRestartTest, ALoweredOverloadReplacesTheBufferedVideoOnce) {
+  ToPlayingLadder(1080);
+  const size_t before = Fake()->Samples().size();
+  const std::vector<int64_t> old_audio = WrittenMs(kAudioTrack, 0);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(1080);
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_EQ(source_->restarts[0].track_id, kVideoTrack);
+  EXPECT_EQ(source_->restarts[0].ticket, source_->seek_ticket);
+  EXPECT_EQ(source_->restarts[0].window.earliest,
+            MediaTime::FromMilliseconds(1600));
+  EXPECT_EQ(source_->restarts[0].start, MediaTime::FromMilliseconds(2000));
+  Grant(kVideoTrack, 30);
+  const std::vector<penumbra::EncodedSample> written =
+      Written(kVideoTrack, before);
+  size_t announced = 0;
+  for (const penumbra::EncodedSample& sample : written) {
+    if (sample.config_change != nullptr) {
+      ++announced;
+      EXPECT_EQ(sample.pts.value, 2000);
+      EXPECT_EQ(HeightOf(sample), 360);
+    }
+  }
+  EXPECT_EQ(announced, 1U);
+  EXPECT_EQ(WrittenMs(kAudioTrack, 0), old_audio);
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(port_.PlayersCreated(), 1);
+  EXPECT_TRUE(NoSwitchEvents(Pull()));
+}
+
+TEST_F(OverloadRestartTest, TheSameOverloadAgainRestartsNothing) {
+  ToPlayingLadder(1080);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(1080);
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  ReportOverload(1080);
+  ReportOverload(2160);
+  ReportOverload(0);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, ADisplayChangeRestartsNothing) {
+  ToPlayingLadder(1080);
+  Tick({.display_width = 1280, .display_height = 720, .overload_height = 0});
+  Tick({.display_width = 320, .display_height = 180, .overload_height = 0});
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(OverloadRestartTest, VideoBelowTheOverloadIsLeftToPlayOut) {
+  ToPlayingLadder(360);
+  ReportOverload(720);
+  EXPECT_TRUE(source_->restarts.empty());
+  ReportOverload(361);
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(OverloadRestartTest, TheSourceIsAskedForAReplacementBelowTheOverload) {
+  ToPlayingLadder(1080);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(720);
+  ASSERT_EQ(source_->replacement_queries.size(), 1U);
+  EXPECT_EQ(source_->replacement_queries[0], 720);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, AnUnavailableReplacementIsNotRetried) {
+  ToPlayingLadder(1080);
+  source_->video_replacement = VideoReplacement::kUnavailable;
+  ReportOverload(360);
+  EXPECT_TRUE(source_->restarts.empty());
+  EXPECT_EQ(source_->replacement_queries.size(), 1U);
+  source_->video_replacement = VideoReplacement::kAvailable;
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_TRUE(source_->restarts.empty());
+  EXPECT_EQ(source_->replacement_queries.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, AnUndecidedReplacementIsAskedAgainAtTheNextTick) {
+  ToPlayingLadder(1080);
+  source_->video_replacement = VideoReplacement::kUndecided;
+  ReportOverload(1080);
+  EXPECT_TRUE(source_->restarts.empty());
+  source_->video_replacement = VideoReplacement::kAvailable;
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(source_->restarts.size(), 1U);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, AManualVideoChoiceKeepsTheBufferedVideo) {
+  ToPlayingLadder(1080);
+  ASSERT_TRUE(SelectVideo("v-low"));
+  ReportOverload(1080);
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(OverloadRestartTest, ClearingTheManualChoiceHandsTheOverloadBack) {
+  ToPlayingLadder(1080);
+  ASSERT_TRUE(SelectVideo("v-low"));
+  bool cleared = false;
+  Do([&] { cleared = machine_->ClearVideoTrackSelection(); });
+  ASSERT_TRUE(cleared);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(1080);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, AManualChoiceTheSourceDropsHandsTheOverloadBack) {
+  ToPlayingLadder(1080);
+  ASSERT_TRUE(SelectVideo("v-low"));
+  ReportOverload(1080);
+  EXPECT_TRUE(source_->restarts.empty());
+  source_->video_selection_manual = false;
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(720);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, ARefusingSourceIsAskedAgainAtTheNextTick) {
+  ToPlayingLadder(1080);
+  source_->restartable = false;
+  ReportOverload(1080);
+  EXPECT_TRUE(source_->restarts.empty());
+  source_->restartable = true;
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, ALowerOverloadAfterTheSpliceFindsNothingToReplace) {
+  ToPlayingLadder(1080);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(1080);
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  Grant(kVideoTrack, 30);
+  ReportOverload(720);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, ANewLoadForgetsAnOverloadThatWasNotActedOn) {
+  ToPlayingLadder(1080);
+  source_->restartable = false;
+  ReportOverload(1080);
+  ASSERT_TRUE(source_->restarts.empty());
+  Load(6000);
+  ShapeLadder(1080);
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Pull();
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
   EXPECT_TRUE(source_->restarts.empty());
 }
 

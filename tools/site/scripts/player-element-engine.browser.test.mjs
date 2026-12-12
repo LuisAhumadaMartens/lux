@@ -518,6 +518,9 @@ test("a quality choice while playing reaches the picture within three seconds of
     const result = await settled(page, 1);
     assert.equal(result.choices.length, 1, JSON.stringify(result));
     assert.deepEqual(result.widths.map(({ width }) => width), [160, 320], JSON.stringify(result.widths));
+    const statistics = await fixture(page, "({ switches: Number(player.getStatistics().renditionSwitchCount), bitrate: Number(player.getStatistics().averagePlaybackBitrateKbps) })");
+    assert.ok(statistics.switches >= 1, JSON.stringify(statistics));
+    assert.ok(statistics.bitrate > 0, JSON.stringify(statistics));
     const [choiceTime] = result.choices;
     const switchTime = result.widths[1].at;
     const elapsed = switchTime - choiceTime;

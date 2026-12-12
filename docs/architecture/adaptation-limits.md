@@ -110,9 +110,15 @@ At each automatic decision a source that selects renditions:
    (CMSD, a manual selection), then calls `ApplyOutputCaps` with `output`, `cap_to_display` and the shapes of its candidates;
 4. runs the policy.
 
-A limit changes the next segment the source requests. Media already buffered plays out, with one planned
-exception: once the track restart of ADR-0053 is in the state machine, a lowered overload cap replaces the forward
-buffer of the video track, because the buffered media is the media that fails.
+A limit changes the next segment the source requests. Media already buffered plays out, with one exception: a lowered
+overload cap replaces the forward buffer of the video track, because the buffered media is the media that fails. The
+state machine restarts the video track as it does for a manual choice ([overload
+replacement](playback-state-machine.md#overload-replacement)) when the source answers `VideoReplacementBelow` with
+`kAvailable`. `AdaptiveSource::RestartTrack` runs the automatic decision again, checks that the restart window is
+available for the chosen rendition, and then selects the rendition and restarts the stream under one fetcher scheduling
+hold, so no request is planned at the old position and a refused restart leaves the rendition unchanged. A manual video
+choice, switched-off adaptation and an active switching set whose lowest rendition is not below the overload keep the
+buffer. Renditions of other switching sets, and renditions that an HLS audio group excludes, are not replacements.
 
 The first segment of a presentation is chosen before a port player exists and is not capped by the display.
 
@@ -131,8 +137,7 @@ source and the player now use them:
   and `abr.cap_to_viewport` from its settings store at the time of the call, so changing either while a stream plays
   applies at the next decision.
 
-The web port reports both facts (#1011, [MSE player](web-mse-player.md#output-conditions)). The remaining work is one issue each, listed in #997: the desktop port, the per-rendition capability answers, the
-statistics, the evidence tests, and the forward-buffer replacement for an overload.
+The web port reports both facts (#1011, [MSE player](web-mse-player.md#output-conditions)). The forward-buffer replacement for an overload is in place (#1016). The remaining work is one issue each, listed in #997: the desktop port, the statistics, and the evidence tests.
 
 ## Statistics
 

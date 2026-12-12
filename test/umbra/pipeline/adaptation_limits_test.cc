@@ -23,6 +23,7 @@
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/fetch/backoff.h"
+#include "umbra/manifest/presentation.h"
 #include "umbra/pipeline/adaptive_source.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/statistics.h"
@@ -33,13 +34,14 @@
 namespace umbra::pipeline::test {
 namespace {
 
+constexpr int kRampSteps = 4;
+
 class LimitsSink final : public SampleSink {
  public:
   [[nodiscard]] std::optional<penumbra::MediaTime> PlaybackPosition(
       penumbra::SeekTicket ticket) const override {
-    return ticket == kTicket
-               ? std::make_optional(penumbra::MediaTime::FromSeconds(-7))
-               : std::nullopt;
+    return ticket == kTicket ? std::make_optional(penumbra::MediaTime::Zero())
+                             : std::nullopt;
   }
 
   [[nodiscard]] std::optional<AdaptationLimits> AdaptationLimitsFor(
@@ -132,26 +134,30 @@ class LadderCapabilities final : public penumbra::CapabilityProvider {
 
 struct HarnessOptions {
   std::optional<settings::Snapshot> snapshot;
-  std::int64_t forward_goal_ms = 30'000;
+  std::int64_t forward_goal_ms = 60'000;
   std::shared_ptr<const penumbra::CapabilityProvider> capabilities;
   std::map<std::string, std::string> codecs;
+  std::shared_ptr<const manifest::Presentation> presentation;
 };
 
 class LadderHarness {
  public:
   explicit LadderHarness(std::optional<settings::Snapshot> snapshot = {},
-                         std::int64_t forward_goal_ms = 30'000)
+                         std::int64_t forward_goal_ms = 60'000)
       : LadderHarness(HarnessOptions{.snapshot = std::move(snapshot),
                                      .forward_goal_ms = forward_goal_ms,
                                      .capabilities = nullptr,
-                                     .codecs = {}}) {}
+                                     .codecs = {},
+                                     .presentation = nullptr}) {}
 
   explicit LadderHarness(HarnessOptions options)
       : transport_(
-            std::make_shared<LadderTransport>(ReadLadderSegmentFixture())),
+            std::make_shared<LadderTransport>(ReadLadderSegmentFixture(), 2)),
         sink_(std::make_shared<LimitsSink>()) {
     AdaptiveSourceConfig config;
-    config.presentation = MakeLadderPresentation(false, options.codecs);
+    config.presentation = options.presentation != nullptr
+                              ? options.presentation
+                              : MakeLadderPresentation(false, options.codecs);
     config.manifest_url = "https://cdn.example/manifest.mpd";
     config.transport = transport_;
     runner_ =
@@ -194,7 +200,7 @@ class LadderHarness {
   }
 
   void Steps(int count) {
-    for (int step = 0; step < count; ++step) {
+    for (int step = 0; step < count + kRampSteps; ++step) {
       Step();
     }
   }
@@ -207,8 +213,38 @@ class LadderHarness {
     environment_.RunUntilIdle();
   }
 
+  bool Restart(int64_t earliest_seconds, int64_t latest_seconds) {
+    bool restarted = false;
+    runner_->PostTask([&] {
+      restarted = source_->RestartTrack(
+          LimitsSink::kTicket, 1,
+          {.earliest = penumbra::MediaTime::FromSeconds(earliest_seconds),
+           .latest = penumbra::MediaTime::FromSeconds(latest_seconds)});
+    });
+    environment_.RunUntilIdle();
+    return restarted;
+  }
+
+  VideoReplacement ReplacementBelow(std::int32_t height) {
+    VideoReplacement replacement = VideoReplacement::kUnavailable;
+    runner_->PostTask(
+        [&] { replacement = source_->VideoReplacementBelow(height); });
+    environment_.RunUntilIdle();
+    return replacement;
+  }
+
+  bool Select(const std::string& id) {
+    bool selected = false;
+    runner_->PostTask([&] { selected = source_->SelectVideoTrack(id); });
+    environment_.RunUntilIdle();
+    return selected;
+  }
+
   LimitsSink& Sink() { return *sink_; }
   AdaptiveSource& Source() { return *source_; }
+  [[nodiscard]] const std::vector<std::string>& Urls() const {
+    return transport_->Urls();
+  }
   [[nodiscard]] std::vector<std::string> Renditions() const {
     return LadderRenditions(transport_->Urls());
   }
@@ -250,12 +286,12 @@ bool Requested(const std::vector<std::string>& renditions,
   return std::ranges::find(renditions, id) != renditions.end();
 }
 
-constexpr std::size_t kBeforeTheFirstDecision = 2;
+constexpr std::size_t kBeforeTheFirstDecision = 2 + kRampSteps;
 
 void ExpectSettledOn(const LadderHarness& harness, const std::string& id) {
   const std::vector<std::string> renditions = harness.Renditions();
   ASSERT_GT(renditions.size(), kBeforeTheFirstDecision + 2);
-  for (const std::string& rendition : After(renditions, 3)) {
+  for (const std::string& rendition : After(renditions, 3 + kRampSteps)) {
     EXPECT_EQ(rendition, id);
   }
 }
@@ -411,7 +447,7 @@ TEST(AdaptationLimitsTest, WithTheDisplayCapOffTheDisplayIsIgnored) {
 }
 
 TEST(AdaptationLimitsTest, ALimitThatChangesAppliesToTheNextRequest) {
-  LadderHarness harness(std::nullopt, 60'000);
+  LadderHarness harness(std::nullopt, 120'000);
   harness.Start();
   harness.Steps(3);
   ASSERT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
@@ -428,6 +464,149 @@ TEST(AdaptationLimitsTest, ALimitThatChangesAppliesToTheNextRequest) {
   harness.Steps(4);
   EXPECT_EQ(harness.Renditions().back(), "p2160");
   EXPECT_GT(harness.Renditions().size(), lowered);
+}
+
+TEST(AdaptationLimitsTest, ARestartDecidesAgainUnderTheCurrentLimits) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  ASSERT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+  harness.Sink().limits = Limits(0, 0, 1080);
+  const std::size_t before = harness.Urls().size();
+  ASSERT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p720");
+  harness.Steps(2);
+  const std::vector<std::string> later = After(harness.Urls(), before);
+  ASSERT_FALSE(later.empty());
+  EXPECT_EQ(later.front(), "https://cdn.example/p720/1.m4s");
+  for (const std::string& url : later) {
+    EXPECT_TRUE(url.starts_with("https://cdn.example/p720/")) << url;
+  }
+}
+
+TEST(AdaptationLimitsTest, ARestartRequestsNothingAtTheOldFrontier) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  harness.Sink().limits = Limits(0, 0, 1080);
+  const std::size_t before = harness.Urls().size();
+  ASSERT_TRUE(harness.Restart(20, 28));
+  const std::vector<std::string> later = After(harness.Urls(), before);
+  ASSERT_FALSE(later.empty());
+  EXPECT_EQ(later.front(), "https://cdn.example/p720/5.m4s");
+}
+
+TEST(AdaptationLimitsTest, ARefusedRestartLeavesTheRenditionAlone) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  ASSERT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+  harness.Sink().limits = Limits(0, 0, 1080);
+  const std::size_t before = harness.Urls().size();
+  EXPECT_FALSE(harness.Restart(-1, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+  EXPECT_EQ(harness.Urls().size(), before);
+  EXPECT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p720");
+}
+
+TEST(AdaptationLimitsTest, AReplacementBelowTheOverloadIsAvailable) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  harness.Sink().limits = Limits(0, 0, 1080);
+  EXPECT_EQ(harness.ReplacementBelow(1080), VideoReplacement::kAvailable);
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+}
+
+TEST(AdaptationLimitsTest, AnOverloadAtTheLowestRenditionHasNoReplacement) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  harness.Sink().limits = Limits(0, 0, 360);
+  EXPECT_EQ(harness.ReplacementBelow(360), VideoReplacement::kUnavailable);
+}
+
+TEST(AdaptationLimitsTest, AManualChoiceHasNoReplacement) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  ASSERT_TRUE(harness.Select("p1080"));
+  harness.Sink().limits = Limits(0, 0, 1080);
+  EXPECT_EQ(harness.ReplacementBelow(1080), VideoReplacement::kUnavailable);
+}
+
+TEST(AdaptationLimitsTest, AutomaticSelectionOffHasNoReplacement) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  harness.Sink().limits = Limits(0, 0, 1080, true, false);
+  EXPECT_EQ(harness.ReplacementBelow(1080), VideoReplacement::kUnavailable);
+}
+
+TEST(AdaptationLimitsTest, ALowerRenditionInAnotherSetIsNotAReplacement) {
+  manifest::Presentation presentation = *MakeLadderPresentation();
+  const manifest::Period& source_period = *presentation.periods.front();
+  manifest::Period period;
+  period.id = source_period.id;
+  period.start = source_period.start;
+  period.duration = source_period.duration;
+  const auto& tracks = source_period.switching_sets.front()->tracks;
+  manifest::SwitchingSet high;
+  high.id = manifest::SwitchingSetId("high");
+  high.type = penumbra::StreamType::kVideo;
+  high.tracks.push_back(tracks[2]);
+  manifest::SwitchingSet low;
+  low.id = manifest::SwitchingSetId("low");
+  low.type = penumbra::StreamType::kVideo;
+  low.tracks.push_back(tracks[0]);
+  period.switching_sets.push_back(manifest::Freeze(std::move(high)));
+  period.switching_sets.push_back(manifest::Freeze(std::move(low)));
+  presentation.periods.clear();
+  presentation.periods.push_back(manifest::Freeze(std::move(period)));
+  LadderHarness harness(HarnessOptions{
+      .snapshot = std::nullopt,
+      .forward_goal_ms = 60'000,
+      .capabilities = nullptr,
+      .codecs = {},
+      .presentation = std::make_shared<const manifest::Presentation>(
+          std::move(presentation))});
+  harness.Start();
+  harness.Steps(2);
+  ASSERT_EQ(harness.Source().SelectedVideoTrackId(), "p1080");
+  harness.Sink().limits = Limits(0, 0, 1080);
+  EXPECT_EQ(harness.ReplacementBelow(1080), VideoReplacement::kUnavailable);
+  const std::size_t before = harness.Urls().size();
+  EXPECT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p1080");
+  EXPECT_GT(harness.Urls().size(), before);
+}
+
+TEST(AdaptationLimitsTest, ARestartWithUnchangedLimitsKeepsTheRendition) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  ASSERT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+}
+
+TEST(AdaptationLimitsTest, ARestartKeepsAManualVideoChoice) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  ASSERT_TRUE(harness.Select("p1080"));
+  harness.Sink().limits = Limits(0, 0, 360);
+  ASSERT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p1080");
+}
+
+TEST(AdaptationLimitsTest, ARestartWithAutomaticSelectionOffKeepsTheRendition) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  harness.Sink().limits = Limits(0, 0, 1080, true, false);
+  ASSERT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
 }
 
 settings::Snapshot SnapshotWith(std::int64_t max_height,
@@ -471,9 +650,10 @@ HarnessOptions WithCapabilities(
     const std::shared_ptr<LadderCapabilities>& capabilities,
     std::map<std::string, std::string> codecs = {}) {
   return {.snapshot = std::nullopt,
-          .forward_goal_ms = 30'000,
+          .forward_goal_ms = 60'000,
           .capabilities = capabilities,
-          .codecs = std::move(codecs)};
+          .codecs = std::move(codecs),
+          .presentation = nullptr};
 }
 
 TEST(AdaptationLimitsTest,
