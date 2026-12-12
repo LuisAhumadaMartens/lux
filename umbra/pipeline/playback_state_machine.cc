@@ -31,6 +31,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/status.h"
+#include "umbra/demux/demuxer.h"
 #include "umbra/observability/evidence_format.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/media_events.h"
@@ -553,6 +554,7 @@ void PlaybackStateMachine::OnTimer(TimerKind kind, uint64_t epoch) {
       timeupdate_armed_ = false;
       if (PotentiallyPlaying() && !seeking_) {
         RefreshPosition();
+        RestartForOverload();
         if (!events_.HasPending(MediaEventType::kTimeUpdate)) {
           Fire(MediaEventType::kTimeUpdate);
         }
@@ -952,8 +954,9 @@ void PlaybackStateMachine::RunSeek(penumbra::MediaTime target, SeekMode mode) {
   if (!was_seeking) {
     Fire(MediaEventType::kSeeking);
   }
-  if (player_ != nullptr) {
-    const absl::Status status = IssueSeek(target, mode);
+  std::optional<SeekPoint> resolved;
+  if (player_ != nullptr && !BeginSeekResolution(target, mode, resolved)) {
+    const absl::Status status = IssueSeek(target, mode, resolved);
     if (!status.ok()) {
       HandlePortFailure({.status = status,
                          .category = penumbra::PortErrorCategory::kPlatform,
@@ -1152,7 +1155,7 @@ ReadyState PlaybackStateMachine::ComputeReadyState() const {
   if (!opened_) {
     return ReadyState::kHaveNothing;
   }
-  if (port_state_ == PortState::kNone) {
+  if (resolving_seek_ || port_state_ == PortState::kNone) {
     return ReadyState::kHaveMetadata;
   }
   if (port_state_ == PortState::kStarved) {
@@ -1373,8 +1376,64 @@ absl::Status PlaybackStateMachine::CreatePort() {
   return status;
 }
 
-absl::Status PlaybackStateMachine::IssueSeek(penumbra::MediaTime position,
-                                             SeekMode mode) {
+bool PlaybackStateMachine::BeginSeekResolution(
+    penumbra::MediaTime target, SeekMode mode,
+    std::optional<SeekPoint>& resolved) {
+  if (mode != SeekMode::kFast || source_ == nullptr ||
+      !source_->ScansForAccessPoints()) {
+    return false;
+  }
+  const bool nearest = config_.fast_seek_snap == FastSeekSnap::kNearest;
+  if (const auto buffered = store_.VideoAccessPointsAround(target);
+      buffered.has_value() && buffered->before.has_value() &&
+      (!nearest || buffered->before == target || buffered->after.has_value())) {
+    const auto chosen = demux::ChooseAccessPoint(
+        target, buffered->before, buffered->after, nearest,
+        duration_ - penumbra::MediaTime::Zero());
+    if (chosen.has_value()) {
+      resolved =
+          SeekPoint{.presentation_time = *chosen, .decode_time = *chosen};
+      return false;
+    }
+  }
+  const bool previous_scan = std::exchange(resolving_seek_, true);
+  const uint64_t token = ++seek_resolution_;
+  const bool started = source_->ResolveSeekByScanning(
+      target, config_.fast_seek_snap,
+      [anchor = anchor_, token, target](SeekPoint point) {
+        PlaybackStateMachine* machine = anchor->machine;
+        if (machine != nullptr && machine->resolving_seek_ &&
+            machine->seek_resolution_ == token) {
+          machine->CompleteSeekResolution(target, point);
+        }
+      });
+  if (!started) {
+    resolving_seek_ = previous_scan;
+  }
+  return started;
+}
+
+void PlaybackStateMachine::CompleteSeekResolution(penumbra::MediaTime target,
+                                                  SeekPoint point) {
+  if (shut_down_ || player_ == nullptr || error_.has_value()) {
+    return;
+  }
+  const absl::Status status = IssueSeek(target, SeekMode::kFast, point);
+  if (!status.ok()) {
+    HandlePortFailure({.status = status,
+                       .category = penumbra::PortErrorCategory::kPlatform,
+                       .recovery = penumbra::RecoveryHint::kRecreate});
+    return;
+  }
+  Reevaluate();
+}
+
+absl::Status PlaybackStateMachine::IssueSeek(
+    penumbra::MediaTime position, SeekMode mode,
+    std::optional<SeekPoint> resolved) {
+  if (std::exchange(resolving_seek_, false)) {
+    store_.Clear();
+  }
   const penumbra::SeekTicket next = ticket_ + 1;
   absl::Status status = dispatcher_->AdvanceTicket(next);
   if (!status.ok()) {
@@ -1382,7 +1441,9 @@ absl::Status PlaybackStateMachine::IssueSeek(penumbra::MediaTime position,
   }
   ticket_ = next;
   SeekPoint point{.presentation_time = position, .decode_time = position};
-  if (source_ != nullptr) {
+  if (resolved.has_value()) {
+    point = *resolved;
+  } else if (source_ != nullptr) {
     point = source_->ResolveSeek(position, mode, config_.fast_seek_snap);
   }
   if (!point.presentation_time.is_finite() || !point.decode_time.is_finite() ||
@@ -1463,19 +1524,26 @@ bool PlaybackStateMachine::AcceptsSamples(const TrackState& track) const {
 }
 
 void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
-  if (shut_down_ || !opened_ || error_.has_value() || player_ == nullptr ||
-      playback_ended_) {
-    return;
+  static_cast<void>(RestartTrack(type, 0));
+}
+
+PlaybackStateMachine::RestartOutcome PlaybackStateMachine::RestartTrack(
+    penumbra::StreamType type, int32_t replaced_height) {
+  if (shut_down_ || error_.has_value() || playback_ended_) {
+    return RestartOutcome::kUnnecessary;
+  }
+  if (!opened_ || player_ == nullptr || source_ == nullptr) {
+    return RestartOutcome::kRefused;
   }
   const auto found = std::ranges::find(tracks_, type, &TrackState::type);
   if (found == tracks_.end()) {
-    return;
+    return RestartOutcome::kUnnecessary;
   }
   TrackState& track = *found;
   const std::optional<SampleStore::TrackLevel> level =
       store_.Level(track.track_id);
   if (!level.has_value()) {
-    return;
+    return RestartOutcome::kUnnecessary;
   }
   RefreshPosition();
   const SwitchTrackState state{.type = type,
@@ -1486,11 +1554,20 @@ void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
                                .end_written = track.eos_written};
   const std::optional<TrackRestart> plan =
       PlanTrackRestart(state, CurrentSwitchPolicy());
+  if (!plan.has_value()) {
+    return RestartOutcome::kUnnecessary;
+  }
+  if (replaced_height > 0 &&
+      !store_.HasVideoHeightAtLeast(track.track_id, replaced_height,
+                                    plan->earliest)) {
+    return RestartOutcome::kUnnecessary;
+  }
   const uint64_t generation = source_generation_;
-  if (!plan.has_value() ||
-      !source_->RestartTrack(source_ticket_, track.track_id, *plan) ||
-      source_generation_ != generation) {
-    return;
+  if (!source_->RestartTrack(source_ticket_, track.track_id, *plan)) {
+    return RestartOutcome::kRefused;
+  }
+  if (source_generation_ != generation) {
+    return RestartOutcome::kUnnecessary;
   }
   static_cast<void>(store_.BeginReplacement(track.track_id));
   track.requested = 0;
@@ -1501,6 +1578,25 @@ void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
     }
   }
   FillTracks();
+  return RestartOutcome::kRestarted;
+}
+
+void PlaybackStateMachine::RestartForOverload() {
+  if (!output_conditions_.OverloadLowered()) {
+    return;
+  }
+  const int32_t overload_height = output_conditions_.Current().overload_height;
+  const VideoReplacement replacement =
+      source_ == nullptr ? VideoReplacement::kUnavailable
+                         : source_->VideoReplacementBelow(overload_height);
+  if (replacement == VideoReplacement::kUndecided) {
+    return;
+  }
+  if (replacement == VideoReplacement::kUnavailable ||
+      RestartTrack(penumbra::StreamType::kVideo, overload_height) !=
+          RestartOutcome::kRefused) {
+    output_conditions_.AcknowledgeOverload();
+  }
 }
 
 void PlaybackStateMachine::RefetchAtPosition() {
@@ -1558,6 +1654,7 @@ void PlaybackStateMachine::StopPort() {
 }
 
 void PlaybackStateMachine::TearDownPipeline() {
+  resolving_seek_ = false;
   buffer_starved_ = false;
   ++source_generation_;
   ++port_generation_;
@@ -1718,7 +1815,8 @@ void PlaybackStateMachine::OnSourceSamples(
     penumbra::SeekTicket ticket, uint32_t track_id,
     std::vector<penumbra::EncodedSample> samples) {
   assert(sequence_.CalledOnValidSequence());
-  if (ticket != source_ticket_ || player_ == nullptr || samples.empty()) {
+  if (resolving_seek_ || ticket != source_ticket_ || player_ == nullptr ||
+      samples.empty()) {
     return;
   }
   TrackState* track = FindTrack(track_id);
@@ -1833,7 +1931,7 @@ bool PlaybackStateMachine::AllSourceTracksEnded() const {
 void PlaybackStateMachine::OnSourceEndOfStream(penumbra::SeekTicket ticket,
                                                uint32_t track_id) {
   assert(sequence_.CalledOnValidSequence());
-  if (ticket != source_ticket_ || player_ == nullptr) {
+  if (resolving_seek_ || ticket != source_ticket_ || player_ == nullptr) {
     return;
   }
   TrackState* track = FindTrack(track_id);
@@ -1889,7 +1987,8 @@ void PlaybackStateMachine::OnPortEvent(penumbra::PlayerEvent event) {
 
 void PlaybackStateMachine::OnNeedsData(const penumbra::NeedsData& request) {
   TrackState* track = FindTrack(request.track_id);
-  if (track == nullptr || track->eos_written || source_ == nullptr) {
+  if (resolving_seek_ || track == nullptr || track->eos_written ||
+      source_ == nullptr) {
     return;
   }
   track->grant = request.max_samples;
@@ -1934,7 +2033,7 @@ void PlaybackStateMachine::FillTracks() {
   do {
     fill_again_ = false;
     if (shut_down_ || !opened_ || deferred_open_ || error_.has_value() ||
-        source_ == nullptr || player_ == nullptr) {
+        source_ == nullptr || player_ == nullptr || resolving_seek_) {
       break;
     }
     RefreshPosition();
@@ -1977,7 +2076,7 @@ void PlaybackStateMachine::OnMemoryPressure(penumbra::MemoryPressure pressure) {
 }
 
 void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
-  if (change.track_id.has_value()) {
+  if (resolving_seek_ || change.track_id.has_value()) {
     return;
   }
   switch (change.state) {

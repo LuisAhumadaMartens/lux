@@ -17,17 +17,21 @@ SPEC.loader.exec_module(integration)
 
 
 class CaptureIntegrationTest(unittest.TestCase):
-    def invoke(self, rate=None, analyser_result=0, phases=None, pair_count=None):
+    def invoke(self, rate=None, analyser_result=0, phases=None, container=None,
+               first_frame=None):
         commands = []
 
         def run(command, cwd=integration.ROOT):
             commands.append(command)
             if len(commands) == 2:
                 self.assertEqual(cwd, pathlib.Path(command[-2]).parent)
+                if first_frame is not None:
+                    pathlib.Path(command[-1]).write_text(json.dumps({
+                        "frames": [first_frame],
+                    }), encoding="utf-8")
             if len(commands) == 3 and rate is not None and analyser_result == 0:
                 report = pathlib.Path(command[command.index("--json") + 1])
                 report.write_text(json.dumps({
-                    "event_count": integration.clip_seconds(rate) if pair_count is None else pair_count,
                     "metadata": {"playback_rate": float(rate)},
                     "phases": phases if phases is not None else {
                         "startup": {}, "steady_state": {},
@@ -35,7 +39,10 @@ class CaptureIntegrationTest(unittest.TestCase):
                 }), encoding="utf-8")
             return analyser_result if len(commands) == 3 else 0
 
-        arguments = ["capture_integration.py", "runner", "analyser"]
+        arguments = ["capture_integration.py"]
+        if container is not None:
+            arguments += ["--container", container]
+        arguments += ["runner", "analyser"]
         if rate is not None:
             arguments.append(rate)
         with (mock.patch.object(sys, "argv", arguments),
@@ -55,7 +62,7 @@ class CaptureIntegrationTest(unittest.TestCase):
         self.assertNotIn("--require-steady-state", commands[2])
 
     def test_explicit_rates_require_complete_enforced_capture(self):
-        for rate, duration in (("0.5", "8"), ("1.5", "18"), ("2.0", "24")):
+        for rate, duration in (("0.5", "12"), ("1.5", "18"), ("2.0", "24")):
             with self.subTest(rate=rate):
                 result, commands = self.invoke(rate)
                 self.assertEqual(result, 0)
@@ -68,11 +75,27 @@ class CaptureIntegrationTest(unittest.TestCase):
                 self.assertEqual(self.invoke(rate, analyser_result=1)[0], 1)
                 self.assertEqual(self.invoke(rate, phases={"startup": {}})[0], 1)
 
-    def test_rejects_a_missing_flash_and_its_matching_beep(self):
-        self.assertEqual(self.invoke("0.5", pair_count=7)[0], 1)
+    def test_mpeg_ts_requires_the_opening_flash_and_every_marker(self):
+        opening = {"media_time_ms": 21.333, "luma": 1.0}
+        result, commands = self.invoke(container="ts", first_frame=opening)
+        self.assertEqual(result, 0)
+        self.assertEqual(commands[0][commands[0].index("--container") + 1], "ts")
+        self.assertTrue(commands[0][2].endswith(".ts"))
+        self.assertEqual(commands[2][commands[2].index("--expected-markers") + 1], "8")
+        for lost in ({"media_time_ms": 61.333, "luma": 0.5},
+                     {"media_time_ms": 1021.333, "luma": 1.0}):
+            with self.subTest(first_frame=lost):
+                result, commands = self.invoke(container="ts", first_frame=lost)
+                self.assertEqual(result, 1)
+                self.assertEqual(len(commands), 2)
 
-    def test_rejects_spurious_marker_pairs(self):
-        self.assertEqual(self.invoke("2.0", pair_count=25)[0], 1)
+    def test_container_defaults_to_mp4_and_rejects_unknown_values(self):
+        _, commands = self.invoke()
+        self.assertEqual(commands[0][commands[0].index("--container") + 1], "mp4")
+        self.assertNotIn("--expected-markers", commands[2])
+        for container in ("webm", "mkv"):
+            with self.subTest(container=container):
+                self.assertEqual(self.invoke(container=container)[0], 2)
 
 
 if __name__ == "__main__":

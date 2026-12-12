@@ -37,6 +37,17 @@ def capture(offset_ms, drift_ppm=0.0, count=120):
 
 
 class AvSyncTest(unittest.TestCase):
+    def test_ts_clip_uses_zero_mux_delay(self):
+        with mock.patch.object(generate_clip.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0)) as run:
+            result = generate_clip.main([
+                "capture.ts", "--container", "ts", "--fps", "25", "--sample-rate", "48000",
+            ])
+            self.assertEqual(result, 0)
+            invocation = run.call_args.args[0]
+            self.assertEqual(invocation[invocation.index("-muxdelay") + 1], "0")
+            self.assertEqual(invocation[invocation.index("-muxpreload") + 1], "0")
+
     def test_native_vorbis_encoder_is_opt_in(self):
         for encoder, expected_codec, expected_strict in (
                 (None, "libvorbis", False), ("libvorbis", "libvorbis", False),
@@ -272,6 +283,24 @@ class AvSyncTest(unittest.TestCase):
             self.assertFalse(report["steady_state_missing"])
             self.assertTrue(report["hard_failure"])
 
+    def test_expected_markers_reject_a_truncated_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / "capture.json"
+            output = root / "report.json"
+            command = [
+                sys.executable, str(TOOL), "analyse", str(source),
+                "--json", str(output), "--expected-markers", "600",
+            ]
+            for count, expected_status in ((600, 0), (599, 1), (601, 1)):
+                with self.subTest(count=count):
+                    source.write_text(json.dumps(capture(0, count=count)), encoding="utf-8")
+                    result = subprocess.run(command, capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, expected_status, result.stderr)
+                    report = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertEqual(report["expected_markers"], 600)
+                    self.assertEqual(report["marker_count_mismatch"], count != 600)
+
     def test_media_time_can_reset_after_a_seek(self):
         document = capture(0, count=2)
         document["events"][1]["media_time_ms"] = 0
@@ -322,42 +351,15 @@ class AvSyncTest(unittest.TestCase):
         self.assertEqual(len(events), 2)
         self.assertEqual([event["video_present_ms"] for event in events], [100, 200])
         self.assertEqual([event["audio_audible_ms"] for event in events], [100, 200])
-
-    def test_explicit_frames_locate_short_windows_and_weight_the_final_window(self):
-        samples = [
-            {"sample_position": 48, "frames": 48, "level": 0.35},
-            {"sample_position": 96, "frames": 48, "level": 0.0},
-            {"sample_position": 144, "frames": 1, "level": 0.35},
-        ]
-        levels = av_sync.level_windows(samples, 48000, 0, 20)
-        self.assertEqual(list(av_sync.beep_onsets(levels, 0.1, 48000)), [21])
-
-    def test_legacy_windows_still_count_a_single_above_threshold_bin(self):
-        samples = [{"sample_position": 0, "level": 0.1},
-                   {"sample_position": 1, "level": 0}]
-        levels = av_sync.level_windows(samples, 48000, 0, 0)
-        self.assertEqual(list(av_sync.beep_onsets(levels, 0.1, 48000)), [0])
-
-    def test_invalid_window_frame_counts_fail(self):
-        for frames in (None, False, 0, -1, 1.2):
-            with self.subTest(frames=frames), self.assertRaises(av_sync.CaptureError):
-                list(av_sync.level_windows(
-                    [{"sample_position": 0, "frames": frames, "level": 0.1}],
-                    48000, 0, 0))
-
-    def test_fine_windows_locate_the_beep_and_reject_weak_tail_crossings(self):
-        levels = [0.0] * 7 + [0.15] * 15 + [0.0] * 8 + [0.16, 0.16, 0.0]
-        windows = [(index, level, 48) for index, level in enumerate(levels)]
-        self.assertEqual(list(av_sync.beep_onsets(windows, 0.1, 48000)), [7])
-
-    def test_separate_beeps_remain_distinct_after_a_short_quiet_interval(self):
-        levels = [0.0] * 3 + [0.35] * 10 + [0.0] + [0.35] * 10
-        windows = [(index, level, 48) for index, level in enumerate(levels)]
-        self.assertEqual(list(av_sync.beep_onsets(windows, 0.1, 48000)), [3, 14])
-
-    def test_pulse_energy_is_weighted_by_each_windows_sample_count(self):
-        windows = [(0, 0.2, 100), (2.27, 0.0, 50), (3.4, 0.2, 120)]
-        self.assertEqual(list(av_sync.beep_onsets(windows, 0.1, 44100)), [3.4])
+        windows = document["audio"]["windows"]
+        for window in windows:
+            window["capture_ms"] = window["sample_position"] / 48
+        windows[4]["capture_ms"] = 237
+        _, events, _ = self.read(document)
+        self.assertEqual([event["audio_audible_ms"] for event in events], [100, 237])
+        windows[4]["capture_ms"] = 149
+        with self.assertRaisesRegex(av_sync.CaptureError, "increasing capture times"):
+            self.read(document)
 
     def test_startup_phase_uses_elapsed_wall_time_at_each_rate(self):
         for rate in (0.5, 2.0):

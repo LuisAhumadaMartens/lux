@@ -44,7 +44,7 @@ same wall-clock domain as the frame timestamps:
     "first_sample_position": 0,
     "first_sample_capture_ms": 0.0,
     "windows": [
-      {"sample_position": 48000, "level": 0.42}
+      {"sample_position": 48000, "capture_ms": 1000.0, "level": 0.42}
     ]
   }
 }
@@ -52,23 +52,18 @@ same wall-clock domain as the frame timestamps:
 
 Frame luminance and audio levels are in the range zero to one. Frames use the
 `--flash-threshold` setting (default `0.8`); audio window levels use
-`--beep-threshold` (default `0.1`). The desktop sink reads ten milliseconds
-of PCM per callback and divides the samples into windows of about one
-millisecond, one cycle of the test tone. Each window carries its starting
-sample position, frame count and RMS level. Older captures omit the frame
-count. Each loud window in those captures qualifies as a marker edge.
-For windows with frame counts, the analyser sums the squared RMS levels of
-consecutive windows above the beep threshold, weighted by the number of samples
-in each window. It counts a pulse when its energy reaches that of ten
-milliseconds at the threshold, and dates the onset to its first loud window.
-This retains the energy sensitivity of a ten-millisecond measurement while
-distinguishing short, weak crossings at the tail of a stretched tone from a
-second beep. One quiet window separates two qualifying pulses. The analyser
-pairs rising flashes and beeps by order and rejects a capture when their counts
-differ. A detected frame may include the phase field. Otherwise, when
-`metadata.startup_capture_ms` contains the first presented frame's capture-clock
-timestamp, frames presented less than five wall-clock seconds after it are startup.
-Later frames are steady state. Without it, the phase defaults to steady state. An explicit frame phase takes precedence.
+`--beep-threshold` (default `0.1`). The audio capture reports a 1 kHz
+band-limited RMS level per window rather than serialising every PCM sample. The
+analyser finds rising threshold edges and pairs flashes and beeps by order. It
+rejects a capture when their counts differ. Audio windows can carry measured
+`capture_ms` timestamps on the same monotonic clock as the video. Supply a
+timestamp for every window or omit them all. Older captures derive audio times
+from the first sample timestamp and the sample rate. A detected frame may include the
+phase field. Otherwise, when `metadata.startup_capture_ms` contains the first
+presented frame's capture-clock timestamp, frames presented less than five
+wall-clock seconds after it are startup; later frames are steady state. Without
+it, the phase defaults to
+steady state. An explicit frame phase takes precedence.
 
 A producer that has already detected onsets can instead supply paired events,
 as below. This form is used for injected-offset tests and lets a later port
@@ -126,8 +121,10 @@ steady-state markers. Legacy `--enforce` alone can pass such a capture and
 therefore cannot establish the steady-state target. Add
 `--require-steady-state` to reject it, including on Bluetooth routes; this flag
 rejects missing steady state even without `--enforce`. Use both flags to require
-steady-state evidence and enforce the tolerance bounds. The SVG plot draws the
-target and hard-bound lines.
+steady-state evidence and enforce the tolerance bounds. Add
+`--expected-markers <count>` to require that many flash and beep pairs over the
+capture. The report includes the time span between the first and last pairs.
+The SVG plot draws the target and hard-bound lines.
 
 Generate a ten-minute clip by default. The supported combinations are MP4 with
 H.264/AAC, MPEG-TS with H.264/AAC, and WebM with VP9/Vorbis. The flash and beep
@@ -149,27 +146,31 @@ frame luminance and a paced audio capture sink for sample windows. The analyser
 runs with `--enforce`, and CI uploads its JSON and SVG report. The weekly/manual
 workflow runs the same real playback capture for each Linux and macOS runner and
 each MP4, MPEG-TS and WebM container, alongside the full clip-generation matrix.
-The weekly capture adds `--require-steady-state`, so a startup-only capture
-fails rather than passing without evidence. It does not measure ten-minute
-playback.
+The weekly capture adds `--require-steady-state`. A separate step plays the
+600-second, 25 fps, 48 kHz variant through the same runner with `--timeout 900`.
+It requires all 600 flash and beep pairs and enforces the same bounds across
+the whole capture. The workflow uploads the long capture with the reports.
+These measurements cover the offscreen GPU and paced audio sink. The hardware
+acceptance criterion requires a calibrated built-in or wired output.
+[ADR-0024](../../docs/adr/0024-media-clock-and-av-sync.md#sync-tolerance-and-measurement)
 
 The CTest `av_sync_capture_integration` exercises the capture runner at 1.0x.
 The same integration script accepts a final rate argument. CTest registers it
 at 0.5x, 1.5x and 2.0x as `av_sync_capture_integration_rate_0.5`,
-`av_sync_capture_integration_rate_1.5` and `av_sync_capture_integration_rate_2.0`.
-The 0.5x run plays eight seconds of media in sixteen seconds. The 1.5x and
-2.0x runs play eighteen and twenty-four seconds of media respectively in
-twelve seconds. Each generated second starts with a flash and a 100 ms beep.
-A longer beep survives the stretcher's window selection at 2.0x, where it
-can skip the generator's default 10 ms beep.
-
-The runner accepts `--rate <rate>` (default 1.0) before the clip and capture
-paths and records the rate and the capture-clock time of the first presented
-frame in metadata. Each explicit-rate check requires the requested rate, a
-detected pair for each generated second, both startup and steady-state
-observations, and the ADR-0024 bounds. The default CTest retains the eight-second
-capture and `--enforce` behaviour. The checks skip with a diagnostic when
-FFmpeg or an SDL GPU backend is unavailable.
+`av_sync_capture_integration_rate_1.5` and `av_sync_capture_integration_rate_2.0`. A rated run generates a clip whose
+length is twelve seconds multiplied by the larger of one and the rate, so that
+about twelve wall-clock seconds of playback remain, and a 100 ms beep. The
+default beep lasts 10 ms (`generate_clip.py --beep-ms`). The time-stretcher
+works on whole decoder buffers and can drop or repeat a 10 ms transient, so at
+2.0x a beep of that length can vanish and the analyser rejects the capture for
+having fewer beeps than flashes. A 100 ms beep survives. The runner accepts
+`--rate <rate>` (default 1.0) and `--timeout <seconds>` (an integer from 1 to 7200, default 30, the wall-clock
+limit for the clip to reach its end) before the clip and capture paths and records the
+rate and the capture-clock time of the first presented frame in metadata. The
+explicit-rate integration checks require startup and steady-state markers and
+enforce the measured tolerances. The default CTest retains the legacy
+eight-second capture and `--enforce` behaviour. The checks skip with a
+diagnostic when FFmpeg or an SDL GPU backend is unavailable.
 The CI workflows pass `--require-gpu` so GPU availability is a hard requirement
 there; their existing capture runs use the default rate.
 
@@ -182,6 +183,21 @@ TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py \
   "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 2.0
 ```
 
+The `--container ts` variant of the same script plays an MPEG-TS clip whose
+first video frame starts 21.333 ms after the audio. The opening frame is due
+only once the clock passes that start, and the frame after it becomes due 40 ms
+later, so the presenter has a 40 ms window to take the opening flash. The audio
+sink reads its first windows in a burst while it fills the ring, so the
+player's clock runs ahead of the capture clock by tens of milliseconds at that
+moment. A presenter that followed the player's clock found the second frame
+already due, dropped the opening flash and left 599 flashes against 600 beeps.
+The presenter waits for the first audio window and times the opening frame
+from that window's capture time. After presenting the opening frame, it follows
+the player's clock when available. The runner also publishes
+the player's media time after every task it runs, because startup decoding
+posts tasks back to back. The variant fails when the first captured frame is
+not the opening flash or when the analyser does not find every marker.
+
 The reference player holds decoding until its audio ring and frame queue have
 room, reports `kReady` when output is presentable and reports end of playback
 only after the sinks have taken the last frame and audio. Umbra creates the
@@ -192,10 +208,18 @@ during preroll stretch at the requested rate. Before that fix the first second
 of a 0.5x capture played unstretched and the clock and audio then disagreed by
 up to 90 ms for the rest of the run.
 
-The offscreen presenter checks for due frames at 1 ms intervals while idle.
-It draws each new frame once and timestamps the presentation before readback.
-It takes frames at the player's media time, which the runner
+At 0.5x, 1.0x, 1.5x and 2.0x the strict check passes with steady-state offsets
+inside the ADR-0024 bounds. At 0.5x the flashes and beeps keep the correct 2 s
+spacing, because the desktop audio converter stretches the decoded audio as one
+stream across buffers.
+
+The capture presenter takes frames at the player's media time, which the runner
 publishes from the main loop with `AvSyncCapture::SetPlayerMediaTime`. A port
 without a published time falls back to a fixed-rate monotonic clock that starts
-at the first frame. The short captures measure startup and steady-state
-alignment. ADR-0024 specifies a ten-minute clip for the desktop acceptance run.
+at the first frame. The short captures prove startup and steady-state alignment of twelve-second
+clips at 0.5x, 1.0x, 1.5x and 2.0x. The conformance evidence tests
+`half_speed` and `double_speed` play a whole clip at each rate and check the
+presented frames, audio continuity and the clock rate; the
+[conformance README](../conformance/README.md#ten-minute-playback-at-half-and-double-speed)
+describes their ten-minute variants. A capture across buffering, pause, seek or
+rate changes does not exist yet.

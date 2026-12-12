@@ -21,6 +21,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/shared_bytes.h"
+#include "umbra/abr/bandwidth_estimator.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
@@ -34,6 +35,7 @@ namespace umbra::pipeline::test {
 namespace {
 
 constexpr std::int64_t kLinkBitsPerSecond = 20'000'000;
+constexpr std::int64_t kStartupEstimateBitsPerSecond = 100'000'000;
 constexpr std::int64_t kFirstMeasuredStep = 5;
 constexpr std::size_t kSingleFragmentBytes = 14558;
 
@@ -170,6 +172,11 @@ std::vector<penumbra::HttpRequest> RequestsOf(const LinkRun& run) {
   config.fetch.max_media_requests_per_stream =
       run.max_media_requests_per_stream;
   config.fetch.link_min_sample_bytes = run.min_sample_bytes;
+  config.bandwidth_estimator = abr::CreateBandwidthEstimator(
+      {.default_bandwidth_bps = kStartupEstimateBitsPerSecond,
+       .fast_half_life_ms = 2000,
+       .slow_half_life_ms = 5000,
+       .min_sample_bytes = run.min_sample_bytes});
   config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   auto created = AdaptiveSource::Create(std::move(config));
   EXPECT_TRUE(created.ok()) << created.status();

@@ -105,6 +105,9 @@ class SeekMap {
     static_cast<void>(nearest);
     return std::nullopt;
   }
+  [[nodiscard]] virtual bool LocatesAccessPointsByScanning() const {
+    return false;
+  }
 };
 
 [[nodiscard]] inline std::optional<penumbra::MediaTime> ClampToTimeline(

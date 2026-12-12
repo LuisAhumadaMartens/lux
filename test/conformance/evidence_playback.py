@@ -16,6 +16,7 @@ DEFAULT_TIMEOUT_SECONDS = 120
 EXIT_PASSED = 0
 EXIT_FAILED = 1
 EXIT_HARNESS = 2
+MANIFEST_ALIAS = "manifest"
 SOFTWARE_DECODING = "decode.prefer_hardware=never"
 FAULTS = ("drop-frame", "duplicate-frame", "audio-gap")
 FAULT_AFTER_FRAMES = 20
@@ -101,21 +102,26 @@ def apply_fault(fault, log_text):
 
 
 class RangeHandler(http.server.BaseHTTPRequestHandler):
-    def __init__(self, *args, root, **kwargs):
+    def __init__(self, *args, root, manifest, **kwargs):
+        self.manifest = manifest
         self.root = root
         super().__init__(*args, **kwargs)
 
     def log_message(self, format, *arguments):
         return
 
-    def _file(self):
+    def _resource(self):
         relative = urllib.parse.unquote(self.path.split("?", 1)[0]).lstrip("/")
+        content_type = "application/octet-stream"
+        if relative == MANIFEST_ALIAS and self.manifest is not None:
+            relative = self.manifest
+            content_type = "text/plain"
         path = (self.root / relative).resolve()
-        return path if path.is_relative_to(self.root) and path.is_file() else None
+        return path, content_type
 
     def _send(self, with_body):
-        path = self._file()
-        if path is None:
+        path, content_type = self._resource()
+        if not path.is_relative_to(self.root) or not path.is_file():
             self.send_error(404)
             return
         size = path.stat().st_size
@@ -138,7 +144,7 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type", content_type)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
@@ -161,8 +167,8 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
 
 
 class LoopbackServer:
-    def __init__(self, root):
-        handler = functools.partial(RangeHandler, root=root.resolve())
+    def __init__(self, root, manifest=None):
+        handler = functools.partial(RangeHandler, root=root.resolve(), manifest=manifest)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever)
 
@@ -280,7 +286,8 @@ def run_checker(directory, expectation, failure, expected_seeks=(), mode=None):
 def play_once(options, directory, expectation, media, server, expected_seeks):
     log = directory / LOG_NAME
     output = directory / PLAYER_OUTPUT_NAME
-    source = server.url(media.name) if server is not None else media.as_uri()
+    name = MANIFEST_ALIAS if options.transport == "http-plain" else media.name
+    source = server.url(name) if server is not None else media.as_uri()
     command = player_command(
         options.lux_cli, log, options.scenario, options.set, source)
     failure = run_player(command, output, options.timeout)
@@ -298,7 +305,10 @@ def keep_attempt(directory, number):
 
 
 def play_with_attempts(options, directory, expectation, media, expected_seeks):
-    server = LoopbackServer(media.parent) if options.transport == "http" else None
+    server = None
+    if options.transport != "file":
+        manifest = media.name if options.transport == "http-plain" else None
+        server = LoopbackServer(media.parent, manifest)
     if server is not None:
         server.__enter__()
     try:
@@ -413,7 +423,7 @@ def parse(arguments):
     parser.add_argument("--check-seeks", choices=("all", "last"))
     parser.add_argument("--set", action="append", default=[])
     parser.add_argument("--scenario", type=pathlib.Path)
-    parser.add_argument("--transport", choices=("file", "http"), default="file")
+    parser.add_argument("--transport", choices=("file", "http", "http-plain"), default="file")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--attempts", type=int, default=1)
     parser.add_argument("--from-run", type=pathlib.Path)
