@@ -78,3 +78,26 @@ tuning provides reviewed thresholds.
 Real-manifest segment-size modelling remains a follow-up. The existing
 conformance asset fetcher does not provide rights-cleared stream fixtures for
 this purpose.
+
+## Steady-link scenarios
+
+`test/umbra/abr/steady_link_test.cc` guards the behaviour that the web demo
+exposed: on a steady fast link, playback reaches the best rendition that the
+caps allow and never drops. It feeds the production estimator and policy
+through `LinkMeter`, with one media request at a time, 4 s segments, the default
+30 s forward goal and the default `abr.*` settings. The ladders are those of the
+Big Buck Bunny and Tears of Steel demo presets. The scenarios are a 50 Mbit/s
+link, a link of twice the top rung and a 720 pixel high element.
+
+Each scenario checks that the first rendition is the startup choice, that no
+segment is fetched at a lower rendition than the one before, that the top
+allowed rung starts within `abr.switch_buffer_ms` plus two segments of media
+time, and that playback does not stall. One scenario measures every sample as a
+quarter of the link, as the earlier four-request fetcher did, and shows that
+the climb bound is then missed.
+
+The browser counterpart is in `tools/site/scripts/demo.browser.test.mjs`. With
+`LUX_TEST_WASM_BINDINGS=1` it plays both DASH presets for 60 s in a 1280 by 720
+element, samples `videoHeight` every second, and requires that the height never
+falls after 15 s and reaches 720 within 30 s, or 750 on the Tears of Steel
+ladder, whose rungs are 100, 200, 350 and 750 pixels high.
