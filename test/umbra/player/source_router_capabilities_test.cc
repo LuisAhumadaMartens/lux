@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -11,6 +13,8 @@
 
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "fake_network.h"
+#include "fake_port.h"
 #include "fake_stream_provider.h"
 #include "gtest/gtest.h"
 #include "ladder_fixture.h"
@@ -18,14 +22,17 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
-#include "umbra/abr/bandwidth_estimator.h"
+#include "penumbra/interface/stream_provider.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/base/url_redactor.h"
 #include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/player.h"
+#include "umbra/player/player_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
@@ -139,7 +146,6 @@ class SourceRouterCapabilitiesTest : public ::testing::Test {
 
   void Play(
       std::shared_ptr<const penumbra::CapabilityProvider> capabilities,
-      std::shared_ptr<abr::BandwidthEstimator> estimator = nullptr,
       const std::optional<settings::Snapshot>& load_settings = std::nullopt) {
     transport_ = std::make_shared<pipeline::test::LadderTransport>(
         pipeline::test::ReadLadderSegmentFixture());
@@ -151,9 +157,8 @@ class SourceRouterCapabilitiesTest : public ::testing::Test {
     ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
     auto resolver =
         std::make_shared<source::SourceResolver>(registry, redactor_);
-    auto create =
-        CreateSourceResolver(resolver, runner_, transport_, redactor_, {},
-                             std::move(capabilities), std::move(estimator));
+    auto create = CreateSourceResolver(resolver, runner_, transport_, redactor_,
+                                       {}, std::move(capabilities));
     routed_ = create("fake://example.test/manifest.mpd", nullptr,
                      TextTrackRoutingOptions{}, {}, false, {},
                      manifest::kDefaultDashMpdMaxBytes, load_settings);
@@ -239,26 +244,107 @@ TEST_F(SourceRouterCapabilitiesTest, TheSettingMovesTheFirstRenditionOfALoad) {
                        settings::kAbrDefaultBandwidthBps,
                        std::int64_t{4'000'000})
                   .ok());
-  Play(nullptr, nullptr, store.TakeSnapshot());
+  Play(nullptr, store.TakeSnapshot());
   ASSERT_FALSE(Renditions().empty());
   EXPECT_EQ(Renditions().front(), "p720");
 }
 
-TEST_F(SourceRouterCapabilitiesTest,
-       ASecondLoadStartsFromWhatTheFirstMeasured) {
-  const std::shared_ptr<abr::BandwidthEstimator> estimator =
-      abr::CreateBandwidthEstimator();
-  Play(nullptr, estimator);
-  ASSERT_FALSE(Renditions().empty());
-  EXPECT_EQ(Renditions().front(), "p360");
-  const abr::BandwidthEstimate measured = estimator->GetEstimate();
-  ASSERT_TRUE(measured.has_samples);
-  Play(nullptr, estimator);
-  ASSERT_FALSE(Renditions().empty());
-  EXPECT_NE(Renditions().front(), "p360");
-  Play(nullptr);
-  ASSERT_FALSE(Renditions().empty());
-  EXPECT_EQ(Renditions().front(), "p360");
+class AdaptiveStartupPlayerTest : public ::testing::Test {
+ protected:
+  void TearDown() override {
+    RunOnControl([this] {
+      fresh_player_.reset();
+      player_.reset();
+    });
+  }
+
+  void RunOnControl(std::function<void()> task) {
+    ASSERT_TRUE(runner_->PostTask(std::move(task)));
+    environment_.RunUntilIdle();
+  }
+
+  void Create(std::unique_ptr<Player>& player,
+              penumbra::test::FakePort*& port) {
+    auto fake = std::make_unique<penumbra::test::FakePort>(nullptr);
+    const std::vector<uint8_t> manifest(kManifest.begin(), kManifest.end());
+    penumbra::test::ByteStreamScript manifest_script;
+    manifest_script.info.content_type = "application/dash+xml";
+    manifest_script.info.size = manifest.size();
+    manifest_script.chunks.push_back(
+        {.data = penumbra::SharedBytes::Copy(manifest),
+         .arrival_time = absl::ZeroDuration()});
+    fake->ByteStreams().SetScript(std::move(manifest_script));
+
+    const auto segment = pipeline::test::ReadLadderSegmentFixture();
+    ASSERT_FALSE(segment.empty());
+    penumbra::test::HttpScript segment_script;
+    segment_script.request_start = absl::ZeroDuration();
+    segment_script.response_start = absl::Milliseconds(1);
+    segment_script.completion = absl::Milliseconds(2);
+    segment_script.chunks.push_back(
+        {.data = penumbra::SharedBytes::Copy(segment),
+         .arrival_time = segment_script.completion});
+    ASSERT_TRUE(fake->Http().SetScript(std::move(segment_script)).ok());
+    fake->Http().SetSerialTimeline(true);
+
+    PlayerOptions options;
+    options.post_task = [runner = runner_](std::function<void()> task,
+                                           std::chrono::microseconds delay) {
+      static_cast<void>(runner->PostDelayedTask(
+          std::move(task), absl::Microseconds(delay.count())));
+    };
+    options.runs_on_sequence = [runner = runner_] {
+      return runner->RunsTasksInCurrentSequence();
+    };
+    auto* const fake_port = fake.get();
+    RunOnControl([&] {
+      player =
+          PlayerAccess::CreateWithPort(std::move(options), std::move(fake));
+    });
+    ASSERT_NE(player, nullptr);
+    port = fake_port;
+  }
+
+  void ExpectFirstSegment(penumbra::test::FakePort& port,
+                          std::function<void()> load,
+                          std::string_view expected_url) {
+    const auto previous_requests = port.Http().Requests().size();
+    RunOnControl(std::move(load));
+    while (port.ByteStreams().Pump() != 0) {
+      environment_.RunUntilIdle();
+    }
+    const auto requests = port.Http().Requests();
+    ASSERT_GT(requests.size(), previous_requests);
+    EXPECT_EQ(requests[previous_requests].url, expected_url);
+  }
+
+  base::TestTaskEnvironment environment_;
+  std::shared_ptr<base::SequencedTaskRunner> runner_ =
+      environment_.CreateSequencedTaskRunner(base::TaskPriority::kControl);
+  std::unique_ptr<Player> player_;
+  std::unique_ptr<Player> fresh_player_;
+};
+
+TEST_F(AdaptiveStartupPlayerTest, ReloadKeepsOnlyItsOwnLinkEstimate) {
+  penumbra::test::FakePort* port = nullptr;
+  Create(player_, port);
+  ASSERT_NE(port, nullptr);
+  ASSERT_NO_FATAL_FAILURE(ExpectFirstSegment(
+      *port, [this] { player_->set_src("fake://example.test/manifest.mpd"); },
+      "https://cdn.example/p360/0.m4s"));
+  ASSERT_GT(port->Http().Pump(), 0U);
+  environment_.RunUntilIdle();
+
+  ASSERT_NO_FATAL_FAILURE(ExpectFirstSegment(
+      *port, [this] { player_->Load(); }, "https://cdn.example/p1080/0.m4s"));
+
+  penumbra::test::FakePort* fresh_port = nullptr;
+  Create(fresh_player_, fresh_port);
+  ASSERT_NE(fresh_port, nullptr);
+  ExpectFirstSegment(
+      *fresh_port,
+      [this] { fresh_player_->set_src("fake://example.test/manifest.mpd"); },
+      "https://cdn.example/p360/0.m4s");
 }
 
 }
