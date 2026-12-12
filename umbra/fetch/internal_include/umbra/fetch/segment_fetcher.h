@@ -97,6 +97,8 @@ class SegmentFetcher {
   [[nodiscard]] Hold HoldScheduling();
 
   [[nodiscard]] LoaderState State(StreamKind kind) const;
+  [[nodiscard]] std::optional<penumbra::TimeDelta> NextSegmentDuration(
+      StreamKind kind) const;
   [[nodiscard]] size_t InFlightRequests() const;
   [[nodiscard]] size_t InitCacheSize() const;
 

@@ -206,12 +206,24 @@ Seeks requested from demux callbacks are deferred until the current callback
 unwinds; a newer seek supersedes a pending one, and sample requests for the
 pending ticket are retained. The default fetch window does not move before the
 initial or seek decode position when a sample request arrives before samples.
-The window ends one forward goal after the end of the last sample delivered to the pipeline, not after the last
-sample demuxed. Each grant moves the end of the window only by what the pipeline has taken, and the pipeline asks
-only while its store holds less than a forward goal ahead of the playhead, so the loader and the store together
-stay within about two forward goals of the playhead. A window that followed the demuxed end would advance by a goal
-at every grant, and a fast network would then download the whole presentation, which exhausted the 512 MiB of a
-WebAssembly module on a 10-minute stream.
+The window ends one forward goal after the playhead. The playhead is the sink's `PlaybackPosition` for the current
+ticket, else the last position it reported in this generation, else the seek or start position. The source refreshes
+the window whenever it is asked for samples, after each delivery and after each automatic decision. While a stream
+waits for the window to open, with a grant outstanding and nothing queued, the source polls the playhead every 250 ms
+so that the window follows playback even when no other event arrives. The poll keeps running while the loader is
+busy with the last in-window request, so a grant that outlasts that request still sees the window open afterwards. A window that followed the demuxed end would
+advance by a goal at every grant, and a fast network would then download the whole presentation, which exhausted
+the 512 MiB of a WebAssembly module on a 10-minute stream. A window that followed the delivered end would run a
+forward goal ahead of what the port has consumed and delay every automatic decision by that much.
+The buffer level given to the ABR policy is the contiguous video media the source holds from the playhead: the end of
+the buffered range that contains the playhead, minus the playhead, or 0 when the playhead lies in a hole or outside
+every range. Gaps of up to 100 ms between samples do not split a range. Media beyond a DASH period gap or a dropped
+section in a rendition switch therefore does not count. A track restart discards samples still in the source queue.
+The source retains the ranges it has already delivered up to the earliest replacement time. Holes in those ranges
+remain holes. The level is −1 while the playhead is unknown, and the
+decision is still made. The segment duration in the snapshot is the duration of the next video segment that the
+fetcher will request, taken from its effective index, so a SegmentBase index resolved from the media file and an
+explicit index with holes both give the duration of the segment that comes next; it is 4000 ms when none is known.
 Presentation updates superseded by a synchronous seek are retried against the
 selected tracks after that seek. Pending updates are coalesced to the newest
 snapshot rather than being treated as fatal refresh failures. Each queued
@@ -235,9 +247,13 @@ in-period update, so the initialisation data is delivered again. Outgoing
 samples at or after the period end are dropped when a later period follows, and
 the overlap trim of the next period is measured against the clipped end, so a
 segment that overhangs the boundary neither skips nor duplicates media. The
-default fetch window moves to the boundary, so a period that starts far beyond
-the window keeps loading while a sample request is outstanding. A load policy
-supplied by the caller is not touched.
+default fetch window measures playable time across a period boundary. Once
+the window reaches beyond the outgoing stream's last segment, it skips the
+gap to the incoming period and spends the remaining forward goal there.
+For example, with the playhead at 4 s, a 2 s goal and a gap from 4 s to 8 s,
+the stream can fetch segments starting before 10 s. Audio and video account
+for their own gaps. A seek clears both streams' gap history. A caller-supplied
+load policy sets its own window.
 
 Sample timestamps use the selected track's timeline mapping. The active period,
 which scopes automatic rendition selection, follows the video stream. Recovery

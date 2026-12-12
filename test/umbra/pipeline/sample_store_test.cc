@@ -315,6 +315,98 @@ TEST_F(SampleStoreTest, RewindFailsAsAWholeWhenOneTrackCannotRestart) {
   EXPECT_FALSE(store_.HasUnread(kAudio));
 }
 
+TEST_F(SampleStoreTest,
+       VideoAccessPointsAroundAPositionAreTheKeyFramesOnEitherSide) {
+  AppendSeconds(4);
+  const auto inside =
+      store_.VideoAccessPointsAround(MediaTime::FromMilliseconds(1600));
+  ASSERT_TRUE(inside.has_value());
+  EXPECT_EQ(inside->before, MediaTime::FromMilliseconds(1000));
+  EXPECT_EQ(inside->after, MediaTime::FromMilliseconds(2000));
+  const auto on_key =
+      store_.VideoAccessPointsAround(MediaTime::FromMilliseconds(2000));
+  ASSERT_TRUE(on_key.has_value());
+  EXPECT_EQ(on_key->before, MediaTime::FromMilliseconds(2000));
+  EXPECT_EQ(on_key->after, MediaTime::FromMilliseconds(3000));
+}
+
+TEST_F(SampleStoreTest, RetainedAccessPointsRoundUpToTheFirstPresentableTime) {
+  auto fractional = Sample(kVideo, 0, 40, 10, true);
+  fractional.pts = {.value = 1, .time_base = penumbra::Rational::Of(1, 90000)};
+  ASSERT_TRUE(
+      store_.Append(kVideo, {Sample(kVideo, 0, 10, 10, true), fractional})
+          .ok());
+  ASSERT_TRUE(store_.Append(kAudio, {Sample(kAudio, 0, 40, 10, true)}).ok());
+  const auto points =
+      store_.VideoAccessPointsAround(MediaTime::FromMicroseconds(11));
+  ASSERT_TRUE(points.has_value());
+  EXPECT_EQ(points->before, MediaTime::Zero());
+  EXPECT_EQ(points->after, MediaTime::FromMicroseconds(12));
+  ASSERT_TRUE(store_.Rewind(MediaTime::FromMicroseconds(11)));
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 1)), (std::vector<std::int64_t>{0}));
+  ASSERT_TRUE(store_.Rewind(MediaTime::FromMicroseconds(12)));
+  const auto samples = store_.Read(kVideo, 1);
+  ASSERT_EQ(samples.size(), 1U);
+  EXPECT_EQ(samples.front().pts.value, fractional.pts.value);
+}
+
+TEST_F(SampleStoreTest, RetainedAccessPointsUsePresentationOrder) {
+  ASSERT_TRUE(store_
+                  .Append(kVideo, {Sample(kVideo, 0, 100, 10, true),
+                                   Sample(kVideo, 200, 100, 10, true),
+                                   Sample(kVideo, 100, 100, 10, true)})
+                  .ok());
+  ASSERT_TRUE(store_.Append(kAudio, {Sample(kAudio, 0, 300, 10, true)}).ok());
+  const auto points =
+      store_.VideoAccessPointsAround(MediaTime::FromMilliseconds(150));
+  ASSERT_TRUE(points.has_value());
+  EXPECT_EQ(points->before, MediaTime::FromMilliseconds(100));
+  EXPECT_EQ(points->after, MediaTime::FromMilliseconds(200));
+  ASSERT_TRUE(store_.Rewind(*points->after));
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 1)), (std::vector<std::int64_t>{200}));
+}
+
+TEST_F(SampleStoreTest, AGapInRetainedVideoDoesNotResolveAFastSeek) {
+  ASSERT_TRUE(store_
+                  .Append(kVideo, {Sample(kVideo, 0, 100, 10, true),
+                                   Sample(kVideo, 300, 100, 10, true)})
+                  .ok());
+  ASSERT_TRUE(store_.Append(kAudio, {Sample(kAudio, 0, 400, 10, true)}).ok());
+  EXPECT_FALSE(store_.VideoAccessPointsAround(MediaTime::FromMilliseconds(200))
+                   .has_value());
+}
+
+TEST_F(SampleStoreTest, VideoAccessPointsHaveNoKeyFrameAfterTheLastOne) {
+  AppendSeconds(4);
+  const auto last =
+      store_.VideoAccessPointsAround(MediaTime::FromMilliseconds(3600));
+  ASSERT_TRUE(last.has_value());
+  EXPECT_EQ(last->before, MediaTime::FromMilliseconds(3000));
+  EXPECT_FALSE(last->after.has_value());
+}
+
+TEST_F(SampleStoreTest, VideoAccessPointsNeedBufferedDataAtThePosition) {
+  AppendSeconds(4);
+  EXPECT_FALSE(store_.VideoAccessPointsAround(MediaTime::FromMilliseconds(9000))
+                   .has_value());
+  EXPECT_FALSE(
+      store_.VideoAccessPointsAround(MediaTime::Unknown()).has_value());
+  static_cast<void>(store_.Read(kVideo, 12));
+  static_cast<void>(store_.Read(kAudio, 6));
+  static_cast<void>(store_.EvictBefore(MediaTime::FromMilliseconds(2400)));
+  EXPECT_FALSE(store_.VideoAccessPointsAround(MediaTime::FromMilliseconds(1500))
+                   .has_value());
+}
+
+TEST_F(SampleStoreTest, AStoreWithoutVideoHasNoVideoAccessPoints) {
+  SampleStore audio_only;
+  audio_only.SetTracks({Stream(kAudio, penumbra::StreamType::kAudio)});
+  ASSERT_TRUE(
+      audio_only.Append(kAudio, {Sample(kAudio, 0, 500, 10, true)}).ok());
+  EXPECT_FALSE(
+      audio_only.VideoAccessPointsAround(MediaTime::Zero()).has_value());
+}
+
 TEST_F(SampleStoreTest, RewindReachesTheEndOfAnEndedTrack) {
   AppendSeconds(1);
   ASSERT_TRUE(store_.MarkEnded(kVideo).ok());

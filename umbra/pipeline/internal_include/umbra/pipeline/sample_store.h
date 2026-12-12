@@ -42,6 +42,11 @@ class SampleStore {
     penumbra::MediaTime end;
   };
 
+  struct AccessPoints {
+    std::optional<penumbra::MediaTime> before;
+    std::optional<penumbra::MediaTime> after;
+  };
+
   void SetTracks(const std::vector<penumbra::StreamConfig>& streams);
   void Clear();
 
@@ -71,6 +76,8 @@ class SampleStore {
   [[nodiscard]] std::uint64_t EvictBefore(penumbra::MediaTime cutoff);
   [[nodiscard]] bool Covers(penumbra::MediaTime position) const;
   [[nodiscard]] bool Rewind(penumbra::MediaTime position);
+  [[nodiscard]] std::optional<AccessPoints> VideoAccessPointsAround(
+      penumbra::MediaTime position) const;
 
  private:
   struct Entry {
