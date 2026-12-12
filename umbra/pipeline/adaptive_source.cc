@@ -452,25 +452,57 @@ class FixedLoadPolicy final : public fetch::LoadPolicy {
 
   [[nodiscard]] fetch::LoadWindow WindowFor(
       fetch::StreamKind kind) const override {
-    return windows_.at(static_cast<size_t>(kind));
+    auto until = position_ +
+                 penumbra::TimeDelta::FromMilliseconds(config_.forward_goal_ms);
+    for (const auto& gap : gaps_.at(static_cast<size_t>(kind))) {
+      if (until <= gap.start) {
+        break;
+      }
+      until = until + (gap.end - std::max(position_, gap.start));
+    }
+    return {.demand_until = until,
+            .prefetch_until = until,
+            .byte_budget = kind == fetch::StreamKind::kAudio
+                               ? config_.audio_max_bytes
+                               : config_.video_max_bytes};
   }
 
-  void Set(penumbra::MediaTime position) {
-    const penumbra::TimeDelta goal =
-        penumbra::TimeDelta::FromMilliseconds(config_.forward_goal_ms);
-    windows_.at(static_cast<size_t>(fetch::StreamKind::kVideo)) = {
-        .demand_until = position + goal,
-        .prefetch_until = position + goal,
-        .byte_budget = config_.video_max_bytes};
-    windows_.at(static_cast<size_t>(fetch::StreamKind::kAudio)) = {
-        .demand_until = position + goal,
-        .prefetch_until = position + goal,
-        .byte_budget = config_.audio_max_bytes};
+  void SetPosition(penumbra::MediaTime position) {
+    position_ = position;
+    for (auto& gaps : gaps_) {
+      while (!gaps.empty() && gaps.front().end <= position) {
+        gaps.pop_front();
+      }
+    }
+  }
+
+  void Reset(penumbra::MediaTime position) {
+    gaps_ = {};
+    position_ = position;
+  }
+
+  void CrossPeriodBoundary(fetch::StreamKind kind,
+                           penumbra::MediaTime previous_end,
+                           penumbra::MediaTime next_start) {
+    if (previous_end.is_finite() && previous_end < next_start &&
+        position_ < next_start) {
+      auto& gaps = gaps_.at(static_cast<size_t>(kind));
+      if (!gaps.empty() && previous_end <= gaps.back().end) {
+        gaps.back().end = std::max(gaps.back().end, next_start);
+      } else {
+        gaps.push_back({.start = previous_end, .end = next_start});
+      }
+    }
   }
 
  private:
+  struct Gap {
+    penumbra::MediaTime start;
+    penumbra::MediaTime end;
+  };
   BufferManager::Config config_;
-  std::array<fetch::LoadWindow, fetch::kStreamKindCount> windows_;
+  penumbra::MediaTime position_ = penumbra::MediaTime::Zero();
+  std::array<std::deque<Gap>, fetch::kStreamKindCount> gaps_;
 };
 
 std::string EncodeQueryValue(std::string_view value) {
@@ -839,6 +871,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                                    public fetch::TransferTimingSink,
                                    public std::enable_shared_from_this<Impl> {
  private:
+  struct BufferedRange {
+    penumbra::MediaTime start;
+    penumbra::MediaTime end;
+  };
   struct Queue;
   struct PendingSeek {
     penumbra::SeekTicket ticket;
@@ -1327,7 +1363,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         return status;
       }
     }
-    fixed_policy_->Set(fetch_position);
+    fixed_policy_->Reset(fetch_position);
     if (config_.fetch.cmcd.has_value()) {
       config_.fetch.cmcd->playback_state =
           [weak = weak_from_this()](fetch::StreamKind kind) {
@@ -1786,7 +1822,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (closed_ || ticket != ticket_) {
       return;
     }
-    RefreshFetchWindow();
+    ObservePlayhead();
     fetcher_->OnBufferChanged();
     SchedulePlayheadPoll();
   }
@@ -1820,7 +1856,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (closed_ || fetcher_ == nullptr || pending_seek_.has_value()) {
       return;
     }
-    RefreshFetchWindow();
+    ObservePlayhead();
     fetcher_->OnBufferChanged();
     SchedulePlayheadPoll();
   }
@@ -1830,13 +1866,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       const auto reported = sink_->PlaybackPosition(*ticket_);
       if (reported.has_value() && reported->is_finite()) {
         reported_position_ = *reported;
+        fixed_policy_->SetPosition(*reported);
       }
     }
     return reported_position_;
-  }
-
-  void RefreshFetchWindow() {
-    fixed_policy_->Set(ObservePlayhead().value_or(active_position_));
   }
 
   static std::optional<std::int64_t> CmsdCapBps(
@@ -2142,7 +2175,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     snapshot.bandwidth_estimate_bps =
         bandwidth_estimator_->GetEstimate().bandwidth_bps;
     const std::optional<penumbra::MediaTime> position = ObservePlayhead();
-    fixed_policy_->Set(position.value_or(active_position_));
     snapshot.buffer_ms = VideoBufferMilliseconds(position);
     snapshot.now_ms = NowMilliseconds();
     snapshot.last_switch_ms = last_video_switch_ms_;
@@ -2481,10 +2513,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     const auto slot = static_cast<size_t>(kind);
     fetch_generation_floor_.at(slot) = *floor;
     Queue& queue = QueueFor(kind);
+    auto retained = std::move(queue.delivered);
+    auto cut = std::ranges::lower_bound(retained, window.earliest, {},
+                                        &BufferedRange::start);
+    retained.erase(cut, retained.end());
+    if (!retained.empty()) {
+      retained.back().end = std::min(retained.back().end, window.earliest);
+    }
     ResetQueue(queue);
-    AddBufferedRange(queue,
-                     std::min(penumbra::MediaTime::Zero(), window.earliest),
-                     window.earliest);
+    queue.buffered = retained;
+    queue.delivered = std::move(retained);
     awaiting_period_.at(slot) = false;
     continuous_handover_.at(slot) = false;
     orphan_period_end_.at(slot).reset();
@@ -2662,7 +2700,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     ResetQueue(audio_queue_);
     RestoreSeekGrant(video_queue_, ticket, grants[0]);
     RestoreSeekGrant(audio_queue_, ticket, grants[1]);
-    fixed_policy_->Set(decode_position);
+    fixed_policy_->Reset(decode_position);
     active_position_ = decode_position;
     reported_position_.reset();
     opened_ = dash_at_end_ && (published_video_ || published_audio_);
@@ -3040,7 +3078,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (kind == fetch::StreamKind::kVideo || video_track_ == nullptr) {
       active_position_ = std::max(active_position_, period.start);
     }
-    RefreshFetchWindow();
+    ObservePlayhead();
+    fixed_policy_->CrossPeriodBoundary(kind, QueueFor(kind).segment_end,
+                                       period.start);
     RefreshRecoveryPeriods();
     const absl::Status status = Select(kind, track, period.start);
     if (closed_ || seek_epoch_ != epoch) {
@@ -3251,7 +3291,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (trimmed) {
       return;
     }
-    UpdateBuffered(queue, sample);
+    UpdateBuffered(queue.buffered, sample);
     queue.samples.push_back(std::move(sample));
     Deliver(id, queue);
   }
@@ -3379,12 +3419,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return *start + *duration;
   }
 
-  static void AddBufferedRange(Queue& queue, penumbra::MediaTime start,
+  static void AddBufferedRange(std::vector<BufferedRange>& ranges,
+                               penumbra::MediaTime start,
                                penumbra::MediaTime end) {
     if (!start.is_finite() || !end.is_finite() || end < start) {
       return;
     }
-    auto& ranges = queue.buffered;
     const auto first = std::ranges::lower_bound(
         ranges, start - kBufferedGapTolerance, {}, &BufferedRange::end);
     const auto last = std::ranges::upper_bound(first, ranges.end(),
@@ -3400,7 +3440,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     ranges.erase(std::next(first), last);
   }
 
-  static void UpdateBuffered(Queue& queue,
+  static void UpdateBuffered(std::vector<BufferedRange>& ranges,
                              const penumbra::EncodedSample& sample) {
     const std::optional<penumbra::MediaTime> end = SampleEnd(sample);
     const std::optional<penumbra::MediaTime> start =
@@ -3408,14 +3448,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
             ? penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest)
             : std::nullopt;
     if (start.has_value() && end.has_value()) {
-      AddBufferedRange(queue, *start, *end);
-    }
-  }
-
-  static void UpdateDeliveredEnd(Queue& queue,
-                                 const penumbra::EncodedSample& sample) {
-    if (const auto end = SampleEnd(sample); end.has_value()) {
-      queue.delivered_end = std::max(queue.delivered_end, *end);
+      AddBufferedRange(ranges, *start, *end);
     }
   }
 
@@ -3434,17 +3467,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     std::map<std::int64_t, penumbra::TimeDelta> shifts;
   };
 
-  struct BufferedRange {
-    penumbra::MediaTime start = penumbra::MediaTime::Zero();
-    penumbra::MediaTime end = penumbra::MediaTime::Zero();
-  };
-
   struct Queue {
     std::deque<penumbra::EncodedSample> samples;
     penumbra::SeekTicket ticket = 0;
     size_t grant = 0;
     std::vector<BufferedRange> buffered;
-    penumbra::MediaTime delivered_end = penumbra::MediaTime::Zero();
+    std::vector<BufferedRange> delivered;
     penumbra::MediaTime segment_end = penumbra::MediaTime::Unknown();
     penumbra::MediaTime overlap_cutoff = penumbra::MediaTime::Unknown();
     penumbra::MediaTime clip_end = penumbra::MediaTime::Unknown();
@@ -4266,7 +4294,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       std::vector<penumbra::EncodedSample> samples;
       samples.reserve(count);
       for (size_t index = 0; index < count; ++index) {
-        UpdateDeliveredEnd(queue, queue.samples.front());
+        UpdateBuffered(queue.delivered, queue.samples.front());
         samples.push_back(std::move(queue.samples.front()));
         queue.samples.pop_front();
       }
@@ -4291,7 +4319,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.ended = false;
     queue.eos_sent = false;
     queue.buffered.clear();
-    queue.delivered_end = penumbra::MediaTime::Zero();
+    queue.delivered.clear();
     queue.segment_end = penumbra::MediaTime::Unknown();
     queue.overlap_cutoff = penumbra::MediaTime::Unknown();
     queue.clip_end = penumbra::MediaTime::Unknown();

@@ -350,6 +350,12 @@ class ScriptedAbrPolicy final : public abr::AbrPolicy {
 
   [[nodiscard]] abr::AbrDecision Decide(
       const abr::AbrSnapshot& snapshot) const override {
+    if (snapshot.current_rendition_id == 0) {
+      abr::AbrDecision startup;
+      startup.rendition_id = 1;
+      startup.reason = abr::AbrReason::kStartup;
+      return startup;
+    }
     snapshots.push_back(snapshot);
     if (choice != 1 && !decided_at.has_value()) {
       decided_at = sink_->position;
@@ -2094,7 +2100,6 @@ TEST(AdaptiveSourceTest, AutomaticRenditionIsDecidedWithoutAPlaybackPosition) {
     ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
     config.transport = transport;
     auto runner = config.runner;
-    const auto estimator = StartOnTheFirstRendition(config);
     auto created = AdaptiveSource::Create(std::move(config));
     ASSERT_TRUE(created.ok()) << created.status();
     auto source = std::move(*created);
@@ -2105,10 +2110,7 @@ TEST(AdaptiveSourceTest, AutomaticRenditionIsDecidedWithoutAPlaybackPosition) {
     if (bind_ticket) {
       sink->on_open = [&] { source->RequestSamples(7, 1, 1); };
     }
-    runner->PostTask([&] {
-      source->Open(sink);
-      SlowTheLinkToTheDefaultEstimate(*estimator);
-    });
+    runner->PostTask([&] { source->Open(sink); });
     environment.RunUntilIdle();
     transport->Pump();
     environment.RunUntilIdle();
@@ -3807,15 +3809,20 @@ TEST(AdaptiveSourceTest,
 TEST(AdaptiveSourceTest, BufferLevelStopsAtAHoleInTheBufferedMedia) {
   struct Case {
     int64_t playhead_seconds;
+    size_t grant;
+    bool restart;
     int64_t lowest_ms;
     int64_t highest_ms;
   };
+  constexpr size_t all = std::numeric_limits<size_t>::max();
   for (const Case& test :
-       {Case{.playhead_seconds = 0, .lowest_ms = 4000, .highest_ms = 4200},
-        Case{.playhead_seconds = 1, .lowest_ms = 3000, .highest_ms = 3200},
-        Case{.playhead_seconds = 5, .lowest_ms = 0, .highest_ms = 0},
-        Case{.playhead_seconds = 9, .lowest_ms = 3000, .highest_ms = 3200}}) {
+       {Case{0, all, false, 4000, 4200}, Case{1, all, false, 3000, 3200},
+        Case{5, all, false, 0, 0}, Case{9, all, false, 3000, 3200},
+        Case{5, all, true, 0, 0}, Case{1, all, true, 3000, 3200},
+        Case{9, all, true, 1000, 3200}, Case{3, 1, true, 0, 0}}) {
     SCOPED_TRACE(test.playhead_seconds);
+    SCOPED_TRACE(test.grant);
+    SCOPED_TRACE(test.restart);
     base::TestTaskEnvironment environment;
     AdaptiveSourceConfig config = MakeConfig(environment);
     const std::vector<SegmentSpan> spans = {
@@ -3842,8 +3849,8 @@ TEST(AdaptiveSourceTest, BufferLevelStopsAtAHoleInTheBufferedMedia) {
     ASSERT_TRUE(created.ok()) << created.status();
     auto source = std::move(*created);
     sink->position = penumbra::MediaTime::FromSeconds(test.playhead_seconds);
-    sink->on_open = [&source] {
-      source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+    sink->on_open = [&source, &test] {
+      source->RequestSamples(1, 1, test.grant);
     };
     runner->PostTask([&source, sink] { source->Open(sink); });
     environment.RunUntilIdle();
@@ -3852,11 +3859,26 @@ TEST(AdaptiveSourceTest, BufferLevelStopsAtAHoleInTheBufferedMedia) {
       environment.RunUntilIdle();
     }
     ASSERT_TRUE(sink->opened);
-    ASSERT_GE(policy->snapshots.size(), 4U);
-    int64_t highest = 0;
-    for (const abr::AbrSnapshot& snapshot : policy->snapshots) {
-      highest = std::max(highest, snapshot.buffer_ms);
+    if (test.restart) {
+      bool restarted = false;
+      runner->PostTask([&] {
+        const auto boundary = penumbra::MediaTime::FromSeconds(10);
+        restarted = source->RestartTrack(
+            1, 1, {.earliest = boundary, .latest = boundary});
+      });
+      environment.RunUntilIdle();
+      ASSERT_TRUE(restarted);
+      policy->snapshots.clear();
+      transport->Pump();
+      environment.RunUntilIdle();
+      ASSERT_FALSE(policy->snapshots.empty());
+    } else {
+      ASSERT_GE(policy->snapshots.size(), 4U);
     }
+    const int64_t highest =
+        std::ranges::max_element(policy->snapshots, {},
+                                 &abr::AbrSnapshot::buffer_ms)
+            ->buffer_ms;
     EXPECT_GE(highest, test.lowest_ms);
     EXPECT_LE(highest, test.highest_ms);
     runner->PostTask([&source] { source->Close(); });
@@ -8817,6 +8839,19 @@ TEST(AdaptiveSourceTest, StaticDashPlaysConsecutivePeriodsBeforeEnding) {
 TEST(AdaptiveSourceTest, StaticDashLoadsTheNextPeriodAcrossAPlaybackGap) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeGappedDashConfig(environment);
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period third = *presentation.periods.back();
+  third.id = manifest::PeriodId("2");
+  third.start = penumbra::MediaTime::FromSeconds(12);
+  manifest::SwitchingSet video = *third.switching_sets.front();
+  const std::string third_url = "https://cdn.example/period2.m4s";
+  video.tracks.front() =
+      MakeTrackAt("video", penumbra::StreamType::kVideo, 12, third_url);
+  third.switching_sets.front() = manifest::Freeze(std::move(video));
+  presentation.periods.push_back(manifest::Freeze(std::move(third)));
+  presentation.duration = penumbra::TimeDelta::FromSeconds(16);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
   config.buffer.forward_goal_ms = 2000;
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(RepeatingFixtureScript()).ok());
@@ -8826,19 +8861,32 @@ TEST(AdaptiveSourceTest, StaticDashLoadsTheNextPeriodAcrossAPlaybackGap) {
   ASSERT_TRUE(created.ok()) << created.status();
   auto source = std::move(*created);
   const auto sink = std::make_shared<RecordingSink>();
-  sink->position = penumbra::MediaTime::FromSeconds(4);
+  sink->position = penumbra::MediaTime::Zero();
   runner->PostTask([&source, sink] {
     source->Open(sink);
     source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
   });
   environment.RunUntilIdle();
-  DrainAndRequest(environment, *transport, runner, *source, *sink, 12);
+  transport->Pump();
+  environment.RunUntilIdle();
+  const std::string second_url = "https://cdn.example/period1.m4s";
+  const auto before_gap = RequestedUrls(*transport);
+  EXPECT_NE(std::ranges::find(before_gap, "https://cdn.example/period0.m4s"),
+            before_gap.end());
+  EXPECT_EQ(std::ranges::find(before_gap, second_url), before_gap.end());
+
+  sink->position = penumbra::MediaTime::FromSeconds(4);
   environment.FastForwardBy(absl::Seconds(2));
-  const auto urls = RequestedUrls(*transport);
-  EXPECT_NE(std::ranges::find(urls, "https://cdn.example/period0.m4s"),
-            urls.end());
-  EXPECT_NE(std::ranges::find(urls, "https://cdn.example/period1.m4s"),
-            urls.end());
+  transport->Pump();
+  environment.RunUntilIdle();
+  const auto across_gap = RequestedUrls(*transport);
+  EXPECT_NE(std::ranges::find(across_gap, second_url), across_gap.end());
+  EXPECT_EQ(std::ranges::find(across_gap, third_url), across_gap.end());
+
+  sink->position = penumbra::MediaTime::FromSeconds(11);
+  environment.FastForwardBy(absl::Seconds(2));
+  const auto after_gap = RequestedUrls(*transport);
+  EXPECT_NE(std::ranges::find(after_gap, third_url), after_gap.end());
   EXPECT_FALSE(sink->error.has_value());
   source->Close();
 }

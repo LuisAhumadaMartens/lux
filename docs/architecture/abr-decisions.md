@@ -101,7 +101,8 @@ above 20 s, then returns to the rung the link carries as the buffer falls.
 
 The source's fetch window for each stream ends at the playhead plus `buffer.forward_goal_ms`. The playhead is the
 sink's `PlaybackPosition` for the current ticket, or the last position it reported, or the seek target before the
-first report.
+first report. Across a DASH period gap, the default window skips the time for which that stream has no media.
+The remaining goal applies on the far side of the gap.
 
 - **D1.** The fetch frontier is at most one segment beyond the playhead plus the forward goal.
 - **D2.** Each stream has at most one media request in flight (`FetchConfig::max_media_requests_per_stream`,

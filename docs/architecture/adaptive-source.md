@@ -218,7 +218,9 @@ forward goal ahead of what the port has consumed and delay every automatic decis
 The buffer level given to the ABR policy is the contiguous video media the source holds from the playhead: the end of
 the buffered range that contains the playhead, minus the playhead, or 0 when the playhead lies in a hole or outside
 every range. Gaps of up to 100 ms between samples do not split a range. Media beyond a DASH period gap or a dropped
-section in a rendition switch therefore does not count. The level is −1 while the playhead is unknown, and the
+section in a rendition switch therefore does not count. A track restart discards samples still in the source queue.
+The source retains the ranges it has already delivered up to the earliest replacement time. Holes in those ranges
+remain holes. The level is −1 while the playhead is unknown, and the
 decision is still made. The segment duration in the snapshot is the duration of the next video segment that the
 fetcher will request, taken from its effective index, so a SegmentBase index resolved from the media file and an
 explicit index with holes both give the duration of the segment that comes next; it is 4000 ms when none is known.
@@ -245,9 +247,13 @@ in-period update, so the initialisation data is delivered again. Outgoing
 samples at or after the period end are dropped when a later period follows, and
 the overlap trim of the next period is measured against the clipped end, so a
 segment that overhangs the boundary neither skips nor duplicates media. The
-default fetch window moves to the boundary, so a period that starts far beyond
-the window keeps loading while a sample request is outstanding. A load policy
-supplied by the caller is not touched.
+default fetch window measures playable time across a period boundary. Once
+the window reaches beyond the outgoing stream's last segment, it skips the
+gap to the incoming period and spends the remaining forward goal there.
+For example, with the playhead at 4 s, a 2 s goal and a gap from 4 s to 8 s,
+the stream can fetch segments starting before 10 s. Audio and video account
+for their own gaps. A seek clears both streams' gap history. A caller-supplied
+load policy sets its own window.
 
 Sample timestamps use the selected track's timeline mapping. The active period,
 which scopes automatic rendition selection, follows the video stream. Recovery
