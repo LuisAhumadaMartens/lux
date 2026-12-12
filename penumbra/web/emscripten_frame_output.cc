@@ -46,6 +46,7 @@ enum class Operation : int {
   kDiscardAudio = 19,
   kCloseAudio = 20,
   kDestroyAudio = 21,
+  kWriteAudio = 22,
 };
 
 EM_JS(int, FrameCall, (int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d),
@@ -75,12 +76,6 @@ EM_JS(int, DecodeChunk,
       {
         return Module.LuxFrameOutputs.decodeRaw(core, timestamp_us, duration_us,
                                                 key, data, size);
-      });
-
-EM_JS(int, WriteAudioSamples,
-      (uint32_t core, double epoch, const float* samples, size_t count), {
-        return Module.LuxFrameOutputs.writeAudioRaw(core >>> 0, epoch,
-                                                    samples >>> 0, count >>> 0);
       });
 
 EM_JS(double, ReadAudioContextTime, (uint32_t core),
@@ -387,8 +382,9 @@ class AudioOutput final : public AudioOutputDriver {
       return absl::InvalidArgumentError(
           "the audio output needs whole interleaved frames");
     }
-    if (WriteAudioSamples(core_, static_cast<double>(epoch_),
-                          interleaved.data(), interleaved.size()) == 0) {
+    if (Call(Operation::kWriteAudio, core_, epoch_,
+             reinterpret_cast<uintptr_t>(interleaved.data()),
+             interleaved.size()) == 0) {
       return absl::UnavailableError(
           "the browser cannot write the audio samples");
     }
@@ -676,7 +672,7 @@ EMSCRIPTEN_KEEPALIVE void ReceiveAudioState(uint32_t core, int state,
   auto* audio = AudioOutput::Find(core);
   if (audio != nullptr &&
       state >= static_cast<int>(AudioOutputState::kClosed) &&
-      state <= static_cast<int>(AudioOutputState::kNotAllowed)) {
+      state <= static_cast<int>(AudioOutputState::kFailed)) {
     audio->NotifyState(static_cast<AudioOutputState>(state),
                        message == nullptr ? std::string_view() : message);
   }

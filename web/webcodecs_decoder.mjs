@@ -37,6 +37,7 @@ export const FrameOutputOperation = Object.freeze({
   discardAudio: 19,
   closeAudio: 20,
   destroyAudio: 21,
+  writeAudio: 22,
 });
 
 export const DecodeStatus = Object.freeze({
@@ -715,7 +716,7 @@ export function createFrameOutputs(module, api = globalThis) {
       audio?.close();
     },
     audioContextTime: (core) => audioOutputs.get(core)?.contextTime ?? 0,
-    writeAudioRaw(core, epoch, data, length) {
+    writeAudio(core, epoch, data, length) {
       const audio = audioOutputs.get(core);
       return audio?.write(epoch, new Float32Array(module.HEAPU8.buffer, data, length)) ?? false;
     },
@@ -748,6 +749,7 @@ export function createFrameOutputs(module, api = globalThis) {
     [FrameOutputOperation.discardAudio]: (a, b) => frameOutputs.discardAudio(a >>> 0, b >>> 0),
     [FrameOutputOperation.closeAudio]: (a) => frameOutputs.closeAudio(a >>> 0),
     [FrameOutputOperation.destroyAudio]: (a) => frameOutputs.destroyAudio(a >>> 0),
+    [FrameOutputOperation.writeAudio]: (a, b, c, d) => frameOutputs.writeAudio(a >>> 0, b >>> 0, c >>> 0, d >>> 0),
   };
   frameOutputs.invoke = (operation, a, b, c, d) => operations[operation]?.(a, b, c, d) ?? 0;
   return frameOutputs;

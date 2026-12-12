@@ -333,7 +333,8 @@ Stopping the sink detaches the demand handler before closing the driver and rele
 `resume()` promise. Not allowed reaches Umbra as `PortError{PermissionDenied, kPlatform, kTransient}`, and the next
 `Resume` tries again. The context is never suspended once running: a paused player reads silence from the ring.
 The browser starts the context during the resume call and reports it as running once the worklet node connects.
-The demo packages the worklet at the module-relative URL used by the controller.
+If worklet setup fails, the driver reports an output error that requires recreating the output. The demo packages
+the worklet at the module-relative URL used by the controller.
 
 ## Threads and re-entry
 

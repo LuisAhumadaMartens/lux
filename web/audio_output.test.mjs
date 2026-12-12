@@ -226,8 +226,12 @@ test("worklet installation failure is reported even with a pending resume", asyn
   audio.resume();
   contexts[0].load.reject(new Error("module unavailable"));
   await tick();
-  assert.equal(events[0][0], AudioOutputState.notAllowed);
+  assert.equal(events[0][0], AudioOutputState.failed);
   assert.match(events[0][1], /module unavailable/);
+  contexts[0].start.reject(new Error("late resume rejection"));
+  audio.resume();
+  await tick();
+  assert.equal(events.length, 1);
   audio.close();
 });
 
@@ -247,7 +251,7 @@ test("frame output copies PCM, forwards latency, and acknowledges empty demands"
     _lux_web_audio_state: (...args) => calls.push(args),
     _lux_web_audio_demand: (...args) => {
       calls.push(args);
-      if (args[1] === 1) assert.equal(output.writeAudioRaw(9, 1, 8, 4), true);
+      if (args[1] === 1) assert.equal(invoke("writeAudio", 9, 1, 8, 4), true);
     },
   };
   const output = createFrameOutputs(module, api);
@@ -269,7 +273,7 @@ test("frame output copies PCM, forwards latency, and acknowledges empty demands"
   assert.deepEqual(nodes[0].port.messages.shift(), { type: "discard", epoch: 2 });
   nodes[0].port.receive(demand(1));
   assert.deepEqual(calls, []);
-  assert.equal(output.writeAudioRaw(9, 1, 8, 4), true);
+  assert.equal(invoke("writeAudio", 9, 1, 8, 4), true);
   assert.deepEqual(nodes[0].port.messages, []);
   contexts[0].outputLatency = 0.02;
   nodes[0].port.receive(demand(2));

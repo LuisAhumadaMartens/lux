@@ -3,6 +3,7 @@ export const AudioOutputState = Object.freeze({
   suspended: 1,
   running: 2,
   notAllowed: 3,
+  failed: 4,
 });
 
 const workletUrl = new URL("./audio_output.worklet.mjs", import.meta.url);
@@ -53,7 +54,7 @@ export class AudioOutput {
   async #prepare(session) {
     try {
       await session.context.audioWorklet.addModule(workletUrl);
-      if (this.#session !== session) return null;
+      if (this.#session !== session) return false;
       const node = new this.#api.AudioWorkletNode(session.context, "lux-audio-output", {
         numberOfInputs: 0,
         numberOfOutputs: 1,
@@ -63,9 +64,11 @@ export class AudioOutput {
       session.node = node;
       node.port.onmessage = ({ data }) => this.#receiveDemand(session, data);
       node.connect(session.context.destination);
-      return null;
+      return true;
     } catch (error) {
-      return String(error);
+      await Promise.resolve();
+      this.#setState(session, AudioOutputState.failed, String(error));
+      return false;
     }
   }
 
@@ -77,7 +80,8 @@ export class AudioOutput {
 
   resume() {
     const session = this.#session;
-    if (!session || session.resuming || session.state === AudioOutputState.running) return false;
+    if (!session || session.resuming || session.state === AudioOutputState.running
+        || session.state === AudioOutputState.failed) return false;
     if (this.#api.navigator?.userActivation?.hasBeenActive === false) {
       session.state = AudioOutputState.notAllowed;
       return true;
@@ -91,14 +95,16 @@ export class AudioOutput {
   async #resume(session) {
     try {
       const resumed = session.context.resume();
-      const ready = session.ready.then((error) => {
-        if (error !== null) throw new Error(error);
+      const ready = session.ready.then((prepared) => {
+        if (!prepared) throw new Error("Audio worklet setup did not complete");
       });
       await Promise.all([ready, resumed]);
     } catch (error) {
       await Promise.resolve();
       session.resuming = false;
-      this.#setState(session, AudioOutputState.notAllowed, String(error));
+      if (session.state !== AudioOutputState.failed) {
+        this.#setState(session, AudioOutputState.notAllowed, String(error));
+      }
       return;
     }
     session.resuming = false;

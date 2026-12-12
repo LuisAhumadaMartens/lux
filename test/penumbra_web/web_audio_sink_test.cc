@@ -400,6 +400,16 @@ TEST_F(WebAudioSinkTest, ANotAllowedStateWithoutAMessageStillSaysWhy) {
   EXPECT_FALSE(errors_[0].status.message().empty());
 }
 
+TEST_F(WebAudioSinkTest, AWorkletSetupFailureRequiresRecreatingTheOutput) {
+  StartSink();
+  state_->sink->OnStateChanged(AudioOutputState::kFailed, "module unavailable");
+  ASSERT_EQ(errors_.size(), 1U);
+  EXPECT_EQ(errors_[0].status.code(), absl::StatusCode::kUnavailable);
+  EXPECT_EQ(errors_[0].category, PortErrorCategory::kOutput);
+  EXPECT_EQ(errors_[0].recovery, RecoveryHint::kRecreate);
+  EXPECT_EQ(errors_[0].status.message(), "module unavailable");
+}
+
 TEST_F(WebAudioSinkTest, OtherStateChangesAreNotErrors) {
   StartSink();
   state_->sink->OnStateChanged(AudioOutputState::kSuspended, "");
