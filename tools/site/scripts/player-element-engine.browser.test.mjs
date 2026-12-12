@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const playwright = process.env.LUX_PLAYWRIGHT_PATH
   ? await import(pathToFileURL(resolve(process.env.LUX_PLAYWRIGHT_PATH)))
@@ -13,6 +15,7 @@ const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url
 const bindingsDirectory = resolve(repositoryRoot, process.env.LUX_WASM_BINDINGS_DIR ?? "build/wasm-release/web");
 const selectedBrowser = process.env.LUX_BROWSER;
 const browserName = selectedBrowser ?? "chromium";
+const android = browserName === "android-chrome";
 const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1" && "needs the wasm-release module; set LUX_TEST_WASM_BINDINGS=1";
 const skipChromium = skip || (browserName !== "chromium" && "Chromium player element test");
 
@@ -45,14 +48,18 @@ const routes = [
 ];
 
 let browser;
+let androidDevice;
+let androidContext;
+let reversePort;
 let server;
 let origin;
+const run = promisify(execFile);
 
 before(async () => {
   if (skip) {
     return;
   }
-  assert.ok(["chromium", "firefox", "webkit"].includes(browserName), `Unsupported Playwright browser: ${browserName}`);
+  assert.ok(["chromium", "firefox", "webkit", "android-chrome"].includes(browserName), `Unsupported browser: ${browserName}`);
   server = createServer(async (request, response) => {
     const path = decodeURIComponent(request.url.split("?")[0]);
     for (const [prefix, target] of routes) {
@@ -84,7 +91,7 @@ before(async () => {
     }
     if (path === "/") {
       response.writeHead(200, { "content-type": "text/html" }).end(
-        "<!doctype html><html lang=\"en\"><head><title>engine</title><link rel=\"stylesheet\" href=\"/tokens.css\"></head><body></body></html>");
+        "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>engine</title><link rel=\"stylesheet\" href=\"/tokens.css\"></head><body></body></html>");
       return;
     }
     response.writeHead(404).end();
@@ -94,27 +101,71 @@ before(async () => {
     server.listen(0, "127.0.0.1", resolveListen);
   });
   origin = `http://127.0.0.1:${server.address().port}`;
-  browser = await playwright[browserName].launch();
+  if (android) {
+    const devices = await playwright._android.devices();
+    if (devices.length !== 1) {
+      await Promise.all(devices.map((device) => device.close()));
+      assert.fail(`Expected exactly one Android device on ADB, found ${devices.length}`);
+    }
+    [androidDevice] = devices;
+    const port = `tcp:${server.address().port}`;
+    await run("adb", ["-s", androidDevice.serial(), "reverse", "--no-rebind", port, port]);
+    reversePort = port;
+    androidContext = await androidDevice.launchBrowser({ pkg: "com.android.chrome", viewport: null, hasTouch: true });
+  } else {
+    browser = await playwright[browserName].launch();
+  }
 });
 
 after(async () => {
-  await browser?.close();
-  if (server?.listening) {
-    server.closeAllConnections();
-    await new Promise((resolveClose) => server.close(resolveClose));
+  try {
+    await androidContext?.close();
+    await browser?.close();
+  } finally {
+    try {
+      if (reversePort) {
+        await run("adb", ["-s", androidDevice.serial(), "reverse", "--remove", reversePort]);
+      }
+    } finally {
+      await Promise.all([
+        androidDevice?.close(),
+        server?.listening && new Promise((resolveClose) => {
+          server.close(resolveClose);
+          server.closeAllConnections();
+        }),
+      ]);
+    }
   }
 });
 
 async function openEngine(settings, source, initScript, width = 640, preparePage) {
-  const context = await browser.newContext({ viewport: { width: 900, height: 600 } });
-  const page = await context.newPage();
-  const failures = [];
-  page.on("pageerror", (error) => failures.push(error.message));
-  await preparePage?.(page);
-  if (initScript) {
-    await page.addInitScript(initScript);
+  const context = androidContext ?? await browser.newContext({ viewport: { width: 900, height: 600 } });
+  let page;
+  const close = async () => {
+    if (android) {
+      await page?.close();
+    } else {
+      await context.close();
+    }
+  };
+  try {
+    page = await context.newPage();
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    await preparePage?.(page);
+    if (initScript) {
+      await page.addInitScript(initScript);
+    }
+    await page.goto(`${origin}/`);
+    await loadFixture(page, settings, source, width);
+    return { context, page, failures, close };
+  } catch (error) {
+    await close().catch(() => {});
+    throw error;
   }
-  await page.goto(`${origin}/`);
+}
+
+async function loadFixture(page, settings, source, width) {
   await page.evaluate(async ({ values, src, size }) => {
     const { defineLuxPlayer } = await import("/web/lux_player_element.mjs");
     const { LuxPlayer } = await import("/web/lux.mjs");
@@ -125,6 +176,7 @@ async function openEngine(settings, source, initScript, width = 640, preparePage
     element.setAttribute("controls", "");
     element.style.display = "block";
     element.style.width = `${size}px`;
+    element.style.maxWidth = "100%";
     document.body.append(element);
     const player = LuxPlayer.create(module, { video: element.videoElement });
     for (const [key, value] of Object.entries(values)) {
@@ -136,7 +188,6 @@ async function openEngine(settings, source, initScript, width = 640, preparePage
     player.src = new URL(src, location.href).href;
     player.load();
   }, { values: settings, src: source, size: width });
-  return { context, page, failures };
 }
 
 const fixture = (page, expression) => page.evaluate(`(() => { const { element, player } = globalThis.fixture; return (${expression}); })()`);
@@ -191,7 +242,7 @@ async function assertSourceSync(page, { videoStartsLater, audioEndsLater }) {
 }
 
 async function playMseFromClick({ source, height, audio, sync }) {
-  const { context, page, failures } = await openEngine({}, source, observeMsePlayback);
+  const { page, failures, close } = await openEngine({}, source, observeMsePlayback);
   try {
     await page.waitForFunction(() => {
       const { element, player } = globalThis.fixture;
@@ -204,7 +255,12 @@ async function playMseFromClick({ source, height, audio, sync }) {
       return { muted: video.muted, paused: video.paused, error: video.error?.message ?? player.error?.message ?? null, playCalls: globalThis.playCalls };
     });
     assert.deepEqual(beforeClick, { muted: false, paused: true, error: null, playCalls: [] });
-    await page.getByRole("button", { name: "Play", exact: true }).click({ timeout: 15000 });
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    if (android) {
+      await play.tap({ timeout: 15000 });
+    } else {
+      await play.click({ timeout: 15000 });
+    }
     await page.waitForFunction(() => {
       const { element, player } = globalThis.fixture;
       return (element.videoElement.ended && player.ended) || element.videoElement.error || player.error;
@@ -212,15 +268,16 @@ async function playMseFromClick({ source, height, audio, sync }) {
     const result = await page.evaluate(() => {
       const { element, player, errors } = globalThis.fixture;
       const video = element.videoElement;
+      const error = video.error?.message ?? player.error?.message ?? null;
       const quality = video.getVideoPlaybackQuality();
       return {
         onMediaSource: video.currentSrc.startsWith("blob:"),
         width: video.videoWidth,
         height: video.videoHeight,
-        error: video.error?.message ?? player.error?.message ?? null,
+        error,
         playCalledDuringClick: globalThis.playCalls[0],
         multipleFrames: quality.totalVideoFrames - quality.droppedVideoFrames > 1,
-        bufferedTracks: globalThis.sourceBuffers.map(({ type, buffer }) => ({
+        bufferedTracks: (error === null ? globalThis.sourceBuffers : []).map(({ type, buffer }) => ({
           kind: type.split("/")[0],
           reachedEnd: buffer.buffered.length > 0 && buffer.buffered.end(buffer.buffered.length - 1) >= 1.9,
         })).sort((left, right) => left.kind.localeCompare(right.kind)),
@@ -243,7 +300,7 @@ async function playMseFromClick({ source, height, audio, sync }) {
     }
     assert.deepEqual(failures, []);
   } finally {
-    await context.close();
+    await close();
   }
 }
 

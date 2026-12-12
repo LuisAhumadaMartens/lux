@@ -169,7 +169,11 @@ posts.
   synthetic test patterns and a tone, with B-frames and the AAC priming frame ahead of the first picture. To
   regenerate them, run
   `bash test/fixtures/web/mse_conformance/generate.sh test/fixtures/web/mse_conformance` from the repository root.
-  The [Web MSE conformance workflow](../process.md#continuous-integration) runs the four cases in all three browsers.
+  The [Web MSE conformance workflow](../process.md#continuous-integration) runs these cases in all three desktop
+  browsers and in Chrome on an API 36 Google APIs Android emulator. To run the Android cases locally, boot a
+  Google APIs emulator with Chrome installed, unlock its screen, and make it the only device listed by `adb devices`.
+  With `adb` on `PATH`, run the same command with `LUX_BROWSER=android-chrome`. The test forwards its fixture
+  server's loopback port through ADB and uses a trusted tap on Play.
   Two more Chromium cases use an HLS stream with twelve one-second segments, two renditions, and two audio languages
   (`test/fixtures/web/hls_switch`, regenerated with its `generate.sh`) with adaptation off. A quality chosen in the
   `<lux-player>` menu while playing reaches the picture within three seconds of media time (the one-second guard, the
