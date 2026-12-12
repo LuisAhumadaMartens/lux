@@ -1213,6 +1213,7 @@ export class LuxPlayerElement extends HTMLElement {
     if (dirty.size === 0) {
       return;
     }
+    const tabbingFromMenu = this.#parts.menu.inert;
     if (dirty.has("modes")) {
       this.#renderModes();
     }
@@ -1228,7 +1229,7 @@ export class LuxPlayerElement extends HTMLElement {
     if (dirty.has("menu") || dirty.has("controls") || dirty.has("modes")) {
       this.#syncCaptions();
     }
-    if (dirty.has("focus") || dirty.has("menu") || dirty.has("controls")) {
+    if (!tabbingFromMenu && (dirty.has("focus") || dirty.has("menu") || dirty.has("controls"))) {
       this.#applyFocus();
     }
     if (dirty.has("announcements")) {
@@ -1509,10 +1510,14 @@ export class LuxPlayerElement extends HTMLElement {
       this.#menuHighlight = -1;
       if (this.#menuWasOpen) {
         this.#menuWasOpen = false;
-        this.#restoreFocusAfterMenu();
+        if (!container.inert) {
+          this.#restoreFocusAfterMenu();
+        }
       }
+      container.inert = false;
       return;
     }
+    container.inert = false;
     const labelOf = (node) => {
       const override = MENU_LABEL_OVERRIDES[node.label_key];
       if (override !== undefined &&
@@ -1766,12 +1771,21 @@ export class LuxPlayerElement extends HTMLElement {
         return;
       }
     }
-    if (key === "Tab" && this.#chromeVisible()) {
-      return;
-    }
     const tv = this.#layout === "tv";
     const direction = ARROW_DIRECTIONS.get(key);
     if (this.#sections.menu?.open && this.#parts.menu.contains(target)) {
+      if (key === "Tab") {
+        const menu = this.#parts.menu;
+        menu.inert = true;
+        (this.#controlNodes.get("settings")?.node ?? this.#root).focus({ preventScroll: true });
+        this.#send("OPEN_MENU");
+        globalThis.requestAnimationFrame(() => {
+          if (menu.inert) {
+            this.#renderMenu();
+          }
+        });
+        return;
+      }
       if (direction !== undefined) {
         this.#send("MENU_NAVIGATE", { argument: direction });
         event.preventDefault();
@@ -1782,6 +1796,9 @@ export class LuxPlayerElement extends HTMLElement {
         event.preventDefault();
         return;
       }
+    }
+    if (key === "Tab" && this.#chromeVisible()) {
+      return;
     }
     let handled = false;
     if (this.#shortcutsEnabled()) {
