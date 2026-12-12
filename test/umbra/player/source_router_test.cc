@@ -1873,6 +1873,9 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
 
   provider_ = std::make_shared<source::test::FakeStreamProvider>(
       std::vector<uint8_t>(mpd.begin(), mpd.end()), true, true, 4096);
+  provider_->SetFinalUrlTransform([](const std::string&) {
+    return "fake://example.test/stream/manifest.mpd";
+  });
   transport_ = std::make_shared<source::test::FakeHttpTransport>();
   auto registry = std::make_shared<source::SchemeRegistry>();
   ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
@@ -1880,12 +1883,14 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
   const TextTrackUrlLoader loader = [init, first, second](
                                         const std::string& url, size_t,
                                         const TextPayloadCallback& callback) {
-    if (url.ends_with("init.mp4")) {
+    if (url == "fake://example.test/stream/init.mp4") {
       callback(init);
-    } else if (url.ends_with("sub-1.m4s")) {
+    } else if (url == "fake://example.test/stream/sub-1.m4s") {
       callback(first);
-    } else if (url.ends_with("sub-2.m4s")) {
+    } else if (url == "fake://example.test/stream/sub-2.m4s") {
       callback(second);
+    } else {
+      ADD_FAILURE() << "Unexpected subtitle URL " << url;
     }
   };
   auto create = CreateSourceResolver(
@@ -1893,9 +1898,9 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_,
       loader);
   TextTrackList tracks;
-  auto routed =
-      create("fake://example.test/manifest.mpd", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
+  auto routed = create("fake://origin.test/old/manifest.mpd", &tracks,
+                       DefaultTextOptions(), {}, false, {},
+                       manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(

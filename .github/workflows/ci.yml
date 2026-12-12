@@ -1035,7 +1035,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends ffmpeg
           cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
-          ctest --preset debug -R '^conformance\.dash_playback\.' --no-tests=error \
+          xvfb-run -a ctest --preset debug -R '^conformance\.dash_playback\.' --no-tests=error \
             --output-junit "$RUNNER_TEMP/reports/junit/dash-playback.xml"
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'

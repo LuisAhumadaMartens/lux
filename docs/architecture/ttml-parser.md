@@ -38,6 +38,7 @@ the original timing through demux and routing.
 
 This path is limited to resolved text indexes, the first representation and first initialisation section, up to 4096
 segments, and MP4 text signalled with the exact codec `stpp`.
+The subtitle loader resolves relative initialisation and segment URLs against the effective MPD URL.
 Byte ranges, live text index refreshes, encrypted samples, and image subsamples remain outside this path.
 
 Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` values. The current player cue model
