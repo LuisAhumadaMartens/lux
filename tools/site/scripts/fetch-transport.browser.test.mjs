@@ -19,9 +19,17 @@ let mediaServer;
 let pageOrigin;
 let mediaOrigin;
 let page;
-let bridgeSource;
-let bridgeWasm;
 const streams = new Map();
+const fixtures = new Map();
+const wasmTests = new Map();
+
+async function loadWasmTest(name) {
+  for (const [extension, type] of [["mjs", "text/javascript"], ["wasm", "application/wasm"]]) {
+    const file = `${name}.${extension}`;
+    const data = await readFile(new URL(`../../../build/wasm-debug/test/wasm/${file}`, import.meta.url));
+    wasmTests.set(`/${file}`, { type, data });
+  }
+}
 
 async function listen(server) {
   await new Promise((resolveListen, reject) => {
@@ -40,16 +48,23 @@ async function closeServer(server) {
 before(async () => {
   const source = await readFile(new URL("../../../web/fetch_transport.mjs", import.meta.url));
   if (process.env.LUX_TEST_WASM_FETCH_BRIDGE === "1") {
-    bridgeSource = await readFile(new URL("../../../build/wasm-debug/test/wasm/web_fetch_http_bridge.mjs", import.meta.url));
-    bridgeWasm = await readFile(new URL("../../../build/wasm-debug/test/wasm/web_fetch_http_bridge.wasm", import.meta.url));
+    await loadWasmTest("web_fetch_http_bridge");
+    await loadWasmTest("web_fetch_transport_conformance");
   }
   pageServer = createServer((request, response) => {
+    const wasm = wasmTests.get(request.url);
+    const fixture = fixtures.get(request.url);
     if (request.url === "/fetch_transport.mjs") {
       response.writeHead(200, { "content-type": "text/javascript" }).end(source);
-    } else if (request.url === "/web_fetch_http_bridge.mjs" && bridgeSource) {
-      response.writeHead(200, { "content-type": "text/javascript" }).end(bridgeSource);
-    } else if (request.url === "/web_fetch_http_bridge.wasm" && bridgeWasm) {
-      response.writeHead(200, { "content-type": "application/wasm" }).end(bridgeWasm);
+    } else if (wasm) {
+      response.writeHead(200, { "content-type": wasm.type }).end(wasm.data);
+    } else if (fixture?.unreachable) {
+      request.socket.destroy();
+    } else if (fixture) {
+      response.writeHead(fixture.status, {
+        "cache-control": "no-store",
+        "content-type": "application/octet-stream"
+      }).end(fixture.body);
     } else {
       response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
     }
@@ -261,4 +276,32 @@ test("destroying a WASM request during a browser body read releases its callback
   assert.equal(stream.response.writableFinished, false);
   await page.waitForFunction(() => globalThis.bridgeReleased === true);
   assert.equal(await page.evaluate(() => globalThis.bridgeNotifications), result[2]);
+});
+
+test("the web port passes the shared Penumbra transport suite", {
+  timeout: 90000,
+  skip: process.env.LUX_TEST_WASM_FETCH_BRIDGE !== "1"
+}, async () => {
+  await page.exposeFunction("registerHttpFixture", (status, bytes, unreachable) => {
+    const path = `/transport-fixtures/${fixtures.size + 1}`;
+    fixtures.set(path, { status, body: Buffer.from(bytes), unreachable });
+    return `${pageOrigin}${path}`;
+  });
+  const browserError = page.waitForEvent("pageerror", { timeout: 0 }).then(error => { throw error; });
+  const result = page.evaluate(async () => {
+    const { default: createModule } = await import("/web_fetch_transport_conformance.mjs");
+    const output = [];
+    const print = line => output.push(line);
+    const module = await createModule({
+      print, printErr: print, registerHttpFixture: globalThis.registerHttpFixture
+    });
+    const status = await module.ccall("RunTransportConformance", "number", [], [], { async: true });
+    return { status, report: output.join("\n") };
+  });
+  const { status, report } = await Promise.race([result, browserError]);
+  assert.equal(status, 0, report);
+  assert.match(report, /\[\s+PASSED\s+\] 12 tests\./, report);
+  assert.match(report, /\[\s+SKIPPED\s+\] 2 tests/, report);
+  assert.match(report, /\[\s+SKIPPED\s+\].*SteppedTransportsDeliverNothingUntilDriven/, report);
+  assert.match(report, /\[\s+SKIPPED\s+\].*DestroyingTheHandleCancelsTheRequest/, report);
 });
