@@ -2537,6 +2537,7 @@ test("a flash and beep clip on the WebCodecs path passes the A/V sync analyser w
       const { element, player } = globalThis.fixture;
       const capture = globalThis.syncCapture;
       const offsets = [];
+      const clockSamples = [];
       let ticks = 0;
       let sampling = true;
       const startedAt = performance.now();
@@ -2547,6 +2548,7 @@ test("a flash and beep clip on the WebCodecs path passes the A/V sync analyser w
           if (performanceTime > 0) {
             offsets.push(performanceTime - contextTime * 1000);
           }
+          clockSamples.push([performance.now(), player.currentTime, capture.context.currentTime]);
         }
         if (sampling) {
           requestAnimationFrame(sample);
@@ -2560,9 +2562,22 @@ test("a flash and beep clip on the WebCodecs path passes the A/V sync analyser w
       capture.active = false;
       sampling = false;
       offsets.sort((left, right) => left - right);
+      const presented = capture.frames;
+      const videoRate = presented.length > 1
+        ? (presented.at(-1).media_time_ms - presented[0].media_time_ms) / (presented.at(-1).present_ms - presented[0].present_ms)
+        : null;
+      const rate = (index) => clockSamples.length > 1
+        ? (clockSamples.at(-1)[index] - clockSamples[0][index]) * 1000 / (clockSamples.at(-1)[0] - clockSamples[0][0])
+        : null;
       return {
         frames: capture.frames,
         windows: capture.windows,
+        series: clockSamples.filter((_, i) => i % 30 === 0).map(([w, c, x]) => [Math.round(w), Math.round((c - x) * 1000)]),
+        clockRate: rate(1),
+        contextRate: rate(2),
+        videoRate,
+        outputLatency: capture.context?.outputLatency ?? null,
+        baseLatency: capture.context?.baseLatency ?? null,
         sampleRate: capture.context?.sampleRate ?? null,
         offset: offsets[Math.floor(offsets.length / 2)] ?? null,
         offsetSpread: offsets.length > 0 ? offsets.at(-1) - offsets[0] : null,
@@ -2570,9 +2585,19 @@ test("a flash and beep clip on the WebCodecs path passes the A/V sync analyser w
         error: capture.error ?? player.error?.message ?? null,
       };
     }, untilInPage);
+    const onsets = (values, bright) => values.filter((value, index) => bright(value) && (index === 0 || !bright(values[index - 1])));
+    const audioOnsets = onsets(run.windows, (window) => window.level > 0.25).map((window) => window.sample_position * 1000 / run.sampleRate);
+    const videoOnsets = onsets(run.frames, (frame) => frame.luma > 0.8).map((frame) => frame.present_ms);
+    const spacing = (times) => times.slice(1).map((time, index) => Math.round(time - times[index]));
+    const reversed = run.windows.flatMap((window, index) => index > 0 && window.sample_position <= run.windows[index - 1].sample_position
+      ? [[index, run.windows[index - 1].sample_position, window.sample_position]] : []);
     const summary = JSON.stringify({
+      series: run.series, clockRate: run.clockRate, contextRate: run.contextRate,
+      audioSpacing: spacing(audioOnsets), videoSpacing: spacing(videoOnsets),
+      reversedWindows: reversed.length, firstReversed: reversed.slice(0, 4),
       frames: run.frames.length, windows: run.windows.length, sampleRate: run.sampleRate,
       offset: run.offset, offsetSpread: run.offsetSpread, tickRate: run.tickRate, error: run.error,
+      videoRate: run.videoRate, outputLatency: run.outputLatency, baseLatency: run.baseLatency,
     });
     assert.equal(run.error, null, summary);
     assert.deepEqual(failures, []);
