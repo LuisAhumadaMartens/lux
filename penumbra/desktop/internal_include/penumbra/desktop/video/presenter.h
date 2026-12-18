@@ -137,6 +137,7 @@ struct PresenterStats {
   uint64_t repeated_refreshes = 0;
   uint64_t submitted_refreshes = 0;
   uint64_t shown_refreshes = 0;
+  uint64_t discarded_refreshes = 0;
   bool refresh_link_running = false;
   int64_t last_acquire_ticks_ns = 0;
   int64_t last_submit_ticks_ns = 0;

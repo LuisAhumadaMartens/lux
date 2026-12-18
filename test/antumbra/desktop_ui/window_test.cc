@@ -1166,8 +1166,8 @@ class DesktopWindowDisplayLinkTest : public DesktopWindowLifetimeTest {
         " ms, window off screen in ", loop_.off_screen_passes,
         " passes, player paused ", player_->paused() ? "yes" : "no", ", ended ",
         player_->ended() ? "yes" : "no", ", ", stats.submitted_refreshes,
-        " refreshes submitted and ", stats.shown_refreshes,
-        " shown in total, display link ",
+        " refreshes submitted, ", stats.shown_refreshes, " shown and ",
+        stats.discarded_refreshes, " discarded in total, display link ",
         stats.refresh_link_running ? "running" : "paused");
   }
 
@@ -1178,7 +1178,9 @@ class DesktopWindowDisplayLinkTest : public DesktopWindowLifetimeTest {
     return after.refresh_link_running &&
            after.submitted_refreshes >= kDrawableCount &&
            after.shown_refreshes == before.shown_refreshes &&
-           after.shown_refreshes < after.submitted_refreshes;
+           after.discarded_refreshes == before.discarded_refreshes &&
+           after.shown_refreshes + after.discarded_refreshes <
+               after.submitted_refreshes;
   }
 
   std::uint64_t Refreshes() const {

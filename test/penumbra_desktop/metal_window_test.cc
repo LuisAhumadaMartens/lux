@@ -499,7 +499,8 @@ TEST_F(MetalWindowTest, PresentedTimesAdvanceInMultiplesOfTheRefreshInterval) {
   const uint64_t submitted = stats.submitted_refreshes;
   EXPECT_LE(counters.delivered + counters.discarded, submitted);
   EXPECT_GE(stats.shown_refreshes, counters.delivered);
-  EXPECT_LE(stats.shown_refreshes, submitted);
+  EXPECT_GE(stats.discarded_refreshes, counters.discarded);
+  EXPECT_LE(stats.shown_refreshes + stats.discarded_refreshes, submitted);
   EXPECT_LE(submitted - counters.delivered - counters.discarded,
             PresentFeedbackQueue::kDefaultCapacity);
 }

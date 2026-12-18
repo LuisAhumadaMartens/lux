@@ -164,10 +164,10 @@ port and `lux-cli --display-size` sets it.
 
 `PresenterStats` carries `presented_frames` (new frames shown), `dropped_frames` (frames that failed to upload or
 present), `repeated_refreshes`, `submitted_refreshes` and the acquire and submit times of the last refresh. On a
-display-link presenter, `shown_refreshes` counts the refreshes the display reported as shown and
-`refresh_link_running` says whether the link is unpaused, so a link that stalls because the window server still holds
-every drawable can be told apart from one the presenter paused. `DesktopVideoSink::PlaybackQuality()` exposes the
-first two for `getVideoPlaybackQuality()`.
+display-link presenter, `shown_refreshes` counts the refreshes the display reported as shown, `discarded_refreshes`
+counts those it handed back unshown, and `refresh_link_running` says whether the link is unpaused, so a link that stalls
+because the window server still holds every drawable can be told apart from one the presenter paused.
+`DesktopVideoSink::PlaybackQuality()` exposes the first two for `getVideoPlaybackQuality()`.
 
 ADR-0030 assigns the vsync and present timing for display resample to the desktop port. `PresentRecord` has slots
 for the platform deadline, and the time a refresh reached the display arrives separately as `PresentFeedback`
