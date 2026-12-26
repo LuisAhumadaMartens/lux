@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +19,7 @@ if (!["chromium", "firefox", "webkit"].includes(browserName)) {
   throw new Error(`Unsupported browser: ${browserName}`);
 }
 const withWasm = process.env.LUX_TEST_WASM_BINDINGS === "1";
+const withGuideThemes = withWasm && process.env.LUX_TEST_GUIDE_THEMES === "1";
 const themes = themeCatalogue();
 const presetCount = JSON.parse(await readFile(new URL("../demo/presets.json", import.meta.url), "utf8")).length;
 
@@ -590,6 +591,153 @@ test("with the built engine the page plays through the real bindings", { skip: !
     assert.match(await page.locator("#engine-status").innerText(), /single-threaded/);
   });
 });
+
+const guideExamples = join(repositoryRoot, "test/fixtures/theme_animation");
+const guideCases = {
+  "captions-toggle": { trigger: "TOGGLE_CAPTIONS", selector: '[data-part="underline"]', property: "stroke" },
+  "controls-show": { trigger: "SHOW_CONTROLS", selector: '[data-region="bottom"]', property: "opacity" },
+  loading: { trigger: "load", selector: '[data-part="arc"]', property: "strokeDasharray" },
+  "play-pause": { trigger: "TOGGLE_PLAY", selector: '[data-control="play_pause"] svg path', property: "d" },
+  stagger: { trigger: "SHOW_CONTROLS", selector: '[data-control="play_pause"] .icon', property: "transform" },
+  volume: { trigger: "TOGGLE_MUTE", selector: '[data-control="mute"] [data-part="near"]', property: "d" },
+};
+
+async function guideTheme(example) {
+  const classic = join(repositoryRoot, "themes/classic");
+  const paths = ["theme.json", "LICENCE", "preview.svg"];
+  for (const directory of ["icons", "tokens"]) {
+    for (const name of await readdir(join(classic, directory))) {
+      paths.push(`${directory}/${name}`);
+    }
+  }
+  const files = {};
+  for (const path of paths) {
+    const content = await readFile(join(classic, path), "utf8");
+    files[path] = path.endsWith(".json") ? JSON.parse(content) : content;
+  }
+  for (const icon of await readdir(join(guideExamples, "icons"))) {
+    const path = `icons/${icon}`;
+    files[path] = await readFile(join(guideExamples, path), "utf8");
+  }
+  const fragment = JSON.parse(await readFile(join(guideExamples, `${example}.json`), "utf8"));
+  const id = "cat.lux.test.guide";
+  Object.assign(files["theme.json"], { ...fragment, id });
+  const timing = Object.values(fragment.animations)[0];
+  return { id, bundle: JSON.stringify({ bundle: 1, files }), timing };
+}
+
+test("every animation guide example plays in the demo", {
+  skip: !withGuideThemes,
+  timeout: 180000,
+}, async (t) => {
+  const names = (await readdir(guideExamples)).filter((name) => name.endsWith(".json"))
+    .map((name) => name.slice(0, -5)).sort();
+  assert.deepEqual(names, Object.keys(guideCases).sort());
+
+  const scenarios = names.map((name) => ({ name, reduced: false }));
+  scenarios.push({ name: "controls-show", reduced: true }, { name: "loading", reduced: true });
+  for (const { name, reduced } of scenarios) {
+    await t.test(reduced ? `${name} with reduced motion` : name, async () => {
+      const options = { viewport: { width: 1280, height: 900 }, reducedMotion: reduced ? "reduce" : "no-preference" };
+      await withDemo("", { engine: "real", options }, async ({ page }) => {
+        const { id, bundle, timing } = await guideTheme(name);
+        const report = await page.evaluate(({ id, bundle }) => {
+          const element = document.getElementById("player");
+          element.player.setSetting("ui.theme.id", id);
+          return element.player.registerTheme(new TextEncoder().encode(bundle));
+        }, { id, bundle });
+        assert.equal(report.registered && report.applied && report.id === id, true, JSON.stringify(report));
+        const { trigger } = guideCases[name];
+        const drawing = reduced && name === "loading"
+          ? { selector: '[part="spinner"] svg', property: "opacity" }
+          : guideCases[name];
+        const source = `${origin}/media/clip.webm`;
+        const effect = { ...drawing, trigger, duration: (reduced ? timing.reduced : timing).duration_ms, source };
+        if (trigger === "load") {
+          let release;
+          const blocked = new Promise((resolve) => { release = resolve; });
+          await page.route(source, async (route) => {
+            await blocked;
+            await route.continue();
+          });
+          try {
+            await checkGuideAnimation(page, effect);
+          } finally {
+            release();
+          }
+          await page.waitForFunction(() => document.getElementById("player").shadowRoot
+            .querySelector('[part="spinner"]').hidden);
+          return;
+        }
+        if (trigger === "TOGGLE_PLAY" || trigger === "TOGGLE_CAPTIONS") {
+          await page.locator("#source-input").fill(source);
+          await page.locator("button[type=submit]").click();
+          await page.waitForFunction(() => document.getElementById("player").player.currentTime > 0);
+        }
+        await checkGuideAnimation(page, effect);
+      });
+    });
+  }
+});
+
+async function checkGuideAnimation(page, { trigger, selector, property, duration, source }) {
+  const samples = await page.evaluate(async ({ trigger, selector, property, duration, source }) => {
+    const element = document.getElementById("player");
+    const { shadowRoot: root, ui } = element;
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    if (trigger === "SHOW_CONTROLS") {
+      ui.dispatch("HIDE_CONTROLS");
+      await frame();
+      await frame();
+    }
+    if (trigger === "TOGGLE_CAPTIONS") {
+      element.registerControl({
+        name: "guide_captions", labelKey: "menu.captions", iconToken: "icon.captions", slot: "leading",
+      });
+      element.player.addTextTrack(1, "English", "en");
+      await frame();
+      await frame();
+    }
+    const running = () => root.getAnimations().filter(
+      (animation) => animation.effect.getTiming().duration === duration && animation.playState === "running");
+    for (const animation of running().filter((found) => found.effect.getTiming().iterations !== Infinity)) {
+      animation.finish();
+    }
+    await frame();
+    if (trigger === "load") {
+      element.src = source;
+    } else {
+      ui.dispatch(trigger);
+    }
+    let animations = running();
+    for (let count = 0; animations.length === 0 && count < 300; count += 1) {
+      await frame();
+      animations = running();
+    }
+    if (animations.length === 0) {
+      throw new Error(`No animation started for ${trigger}`);
+    }
+    const read = async (fraction) => {
+      for (const animation of animations) {
+        animation.pause();
+        animation.currentTime = duration * fraction;
+      }
+      await frame();
+      await frame();
+      const node = root.querySelector(selector);
+      const style = node && getComputedStyle(node)[property];
+      return property === "d" && (style === undefined || style === "none") ? node?.getAttribute("d") : style;
+    };
+    return { start: await read(0), middle: await read(0.5), end: await read(0.9),
+      delays: animations.map((animation) => animation.effect.getTiming().delay) };
+  }, { trigger, selector, property, duration, source });
+  assert.ok(samples.start && samples.middle && samples.end, JSON.stringify(samples));
+  assert.notEqual(samples.middle, samples.start);
+  assert.notEqual(samples.middle, samples.end);
+  if (property === "transform") {
+    assert.ok(samples.delays.includes(0) && samples.delays.includes(24), JSON.stringify(samples.delays));
+  }
+}
 
 test("the real engine shows a subtitle file entered next to the stream", { skip: !withWasm }, async () => {
   mode = "real";

@@ -491,6 +491,28 @@ absl::StatusOr<HevcSps> ParseHevcSps(Bytes nal_unit) {
   return sps;
 }
 
+absl::StatusOr<CodedPictureSize> HevcSpsCodedPictureSize(Bytes nal_unit) {
+  LUX_RETURN_IF_ERROR(CheckNalHeader(nal_unit, kHevcSpsNalType));
+  const std::vector<std::uint8_t> payload =
+      RemoveEmulationPrevention(nal_unit.subspan(2));
+  BitstreamReader bits(payload, "HEVC SPS");
+  bits.Skip(4);
+  const std::uint32_t layers = bits.BitsAtMost(3, kMaxSubLayersMinus1);
+  bits.Skip(1);
+  static_cast<void>(ReadProfileTierLevel(bits, layers));
+  static_cast<void>(bits.UeAtMost(15));
+  if (bits.UeAtMost(3) == 3) {
+    bits.Skip(1);
+  }
+  const std::uint32_t width = bits.Ue();
+  const std::uint32_t height = bits.Ue();
+  LUX_RETURN_IF_ERROR(bits.FirstError());
+  if (width == 0 || height == 0) {
+    return Corrupt("HEVC SPS declares an empty picture");
+  }
+  return CodedPictureSize{.width = width, .height = height};
+}
+
 absl::StatusOr<HevcConfig> ParseHvcC(Bytes record) {
   RecordReader reader(record, "hvcC");
   HevcConfig config;

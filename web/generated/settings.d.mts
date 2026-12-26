@@ -186,6 +186,7 @@ export interface LuxSettingValues {
   "ui.controls.rtl_layout": "mirror" | "menus-only";
   "ui.controls.seek_step_ms": number;
   "ui.controls.volume_step": number;
+  "ui.double_tap_seek.devices": readonly string[];
   "ui.fullscreen.lock_orientation": "none" | "landscape" | "content";
   "ui.fullscreen.mode": "auto" | "element" | "pseudo" | "native_video";
   "ui.fullscreen.swipe_gesture": boolean;

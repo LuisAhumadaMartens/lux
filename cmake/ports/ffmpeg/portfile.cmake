@@ -17,7 +17,6 @@ vcpkg_from_github(
         0049-fix-twolame-pkgconfig.patch
         0050-fix-test-ld-absolute-lib-paths.patch
         0051-fix-msvc-undef-flags.patch
-        0052-enforce-max-pixels-in-h264-and-hevc-sps.patch
 )
 
 if(SOURCE_PATH MATCHES " ")

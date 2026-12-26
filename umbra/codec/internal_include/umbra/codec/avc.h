@@ -66,6 +66,9 @@ struct AvcConfig {
 
 [[nodiscard]] absl::StatusOr<H264Sps> ParseH264Sps(Bytes nal_unit);
 
+[[nodiscard]] absl::StatusOr<CodedPictureSize> H264SpsCodedPictureSize(
+    Bytes nal_unit);
+
 [[nodiscard]] std::uint32_t H264ReorderDepth(const H264Sps& sps);
 
 [[nodiscard]] absl::StatusOr<AvcConfig> ParseAvcC(Bytes record);

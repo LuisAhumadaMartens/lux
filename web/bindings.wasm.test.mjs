@@ -24,6 +24,25 @@ const boxedDoubleBytesPerCall = 16;
 
 {
   const player = LuxPlayer.create(module);
+  const other = LuxPlayer.create(module);
+  const key = "ui.double_tap_seek.devices";
+  try {
+    assert.deepEqual(player.getSetting(key), ["touch"]);
+    player.setAppSetting(key, ["phone", "desktop"]);
+    assert.deepEqual(player.getSetting(key), ["phone", "desktop"]);
+    assert.throws(() => player.setAppSetting(key, ["unknown"]));
+    assert.deepEqual(player.getSetting(key), ["phone", "desktop"]);
+    player.setAppSetting(key, []);
+    assert.deepEqual(player.getSetting(key), []);
+    assert.deepEqual(other.getSetting(key), ["touch"]);
+  } finally {
+    player.dispose();
+    other.dispose();
+  }
+}
+
+{
+  const player = LuxPlayer.create(module);
   const first = player.play();
   const second = player.play();
   const rejected = assert.rejects(first, { name: "AbortError" });
