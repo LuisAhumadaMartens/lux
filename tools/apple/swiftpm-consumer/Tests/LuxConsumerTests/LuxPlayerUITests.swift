@@ -3,6 +3,21 @@ import LuxConsumer
 import SwiftUI
 import XCTest
 
+#if os(iOS)
+final class LuxUISurfaceTapTests: XCTestCase {
+    func testNearbyTapsMustStayOnTheSameHalfOfTheSurface() {
+        let start = ContinuousClock.now
+        let first = LuxUISurfaceTap(point: CGPoint(x: 194, y: 100), width: 390, time: start)
+        let second = start.advanced(by: .milliseconds(100))
+        XCTAssertFalse(LuxUISurfaceTap(point: CGPoint(x: 196, y: 100), width: 390, time: second).matches(first))
+        XCTAssertTrue(LuxUISurfaceTap(point: CGPoint(x: 193, y: 100), width: 390, time: second).matches(first))
+        XCTAssertFalse(LuxUISurfaceTap(point: CGPoint(x: 144, y: 100), width: 390, time: second).matches(first))
+        let late = start.advanced(by: .milliseconds(301))
+        XCTAssertFalse(LuxUISurfaceTap(point: first.point, width: 390, time: late).matches(first))
+    }
+}
+#endif
+
 final class LuxUIMessagesTests: XCTestCase {
     private func messages(_ identifier: String) -> LuxUIMessages {
         LuxUIMessages(locale: Locale(identifier: identifier))

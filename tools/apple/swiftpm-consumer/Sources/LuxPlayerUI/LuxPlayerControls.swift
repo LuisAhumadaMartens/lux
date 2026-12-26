@@ -483,6 +483,9 @@ struct LuxUISliderRemote: ViewModifier {
 
 struct LuxUITouchSurface: View {
     let model: LuxUIModel
+    #if os(iOS)
+    @State private var previousTap: LuxUISurfaceTap?
+    #endif
 
     var body: some View {
         #if os(tvOS)
@@ -490,12 +493,12 @@ struct LuxUITouchSurface: View {
         #elseif os(iOS)
         GeometryReader { geometry in
             surface
-                .gesture(SpatialTapGesture(count: 2).onEnded { tap in
-                    seek(x: tap.location.x, width: geometry.size.width)
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    handleTap(at: tap.location, width: geometry.size.width)
                 })
-                .onTapGesture { model.send(.toggleControls) }
                 .accessibilityHidden(true)
         }
+        .ignoresSafeArea()
         #else
         surface
             .onTapGesture { model.send(.toggleControls) }
@@ -510,12 +513,19 @@ struct LuxUITouchSurface: View {
     }
 
     #if os(iOS)
-    private func seek(x: CGFloat, width: CGFloat) {
-        let modes = model.viewModel.modes
-        guard width > 0, !model.viewModel.menu.open, modes.error == nil, !modes.ad.active, let device,
-              let intent = model.doubleTapSeekIntent(fraction: Double(x / width), device: device)
-        else { return }
-        model.send(intent)
+    private func handleTap(at point: CGPoint, width: CGFloat) {
+        let previous = previousTap
+        previousTap = nil
+        if width > 0, let device,
+           let intent = model.doubleTapSeekIntent(fraction: Double(point.x / width), device: device) {
+            let tap = LuxUISurfaceTap(point: point, width: width, time: .now)
+            if let previous, tap.matches(previous) {
+                model.send(intent)
+                return
+            }
+            previousTap = tap
+        }
+        model.send(.toggleControls)
     }
 
     private var device: LuxUITouchDevice? {
@@ -527,6 +537,21 @@ struct LuxUITouchSurface: View {
     }
     #endif
 }
+
+#if os(iOS)
+struct LuxUISurfaceTap {
+    let point: CGPoint
+    let width: CGFloat
+    let time: ContinuousClock.Instant
+
+    func matches(_ previous: Self) -> Bool {
+        width == previous.width
+            && (point.x < width / 2) == (previous.point.x < previous.width / 2)
+            && previous.time.duration(to: time) <= .milliseconds(300)
+            && hypot(point.x - previous.point.x, point.y - previous.point.y) <= 48
+    }
+}
+#endif
 
 struct LuxUIRemoteSurface: View {
     let remote: LuxRemoteController
