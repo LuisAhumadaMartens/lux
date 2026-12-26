@@ -1,5 +1,7 @@
 import json
+import os
 import pathlib
+import shutil
 import socket
 import struct
 import subprocess
@@ -21,6 +23,8 @@ LOSS_LAST_DATAGRAM = 160
 LOSS_EVERY = 15
 LOSS_PLAYED_US = 12000000
 LOSS_PRESENTED_FRAMES = 200
+FFMPEG_PLAYED_US = 6000000
+SKIPPED = 77
 
 
 def free_port():
@@ -169,6 +173,10 @@ def played_past_the_loss(records):
     return played_us(records) >= LOSS_PLAYED_US
 
 
+def played_past_the_clip(records):
+    return played_us(records) >= FFMPEG_PLAYED_US
+
+
 def play(executable, url, send, log, done=enough_frames):
     process = subprocess.Popen(
         [executable, "--headless", "--evidence", str(log), url],
@@ -301,9 +309,75 @@ def sender(batches, destination, interface=None):
     return send
 
 
+class FfmpegSender:
+    def __init__(self, ffmpeg, source, destination, log):
+        self.command = [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-re",
+            "-stream_loop", "-1", "-i", source, "-map", "0", "-c", "copy",
+            "-f", "mpegts", destination]
+        self.log = log
+        self.process = None
+
+    def send(self):
+        if self.process is None:
+            with self.log.open("wb") as errors:
+                self.process = subprocess.Popen(
+                    self.command, stdout=subprocess.DEVNULL, stderr=errors)
+        elif self.process.poll() is not None:
+            raise SystemExit(f"ffmpeg stopped with {self.process.returncode}: "
+                             f"{self.log.read_text(errors='replace')}")
+
+    def close(self):
+        if self.process is not None:
+            self.process.kill()
+            self.process.wait(timeout=30)
+
+
+def routed_address(destination):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(destination)
+        return probe.getsockname()[0]
+
+
+def play_ffmpeg_multicast(executable, source):
+    if os.environ.get("LUX_RUN_FFMPEG_MULTICAST") != "1":
+        print("skipped: LUX_RUN_FFMPEG_MULTICAST is disabled")
+        return SKIPPED
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        print("skipped: ffmpeg is not on the path")
+        return SKIPPED
+    with tempfile.TemporaryDirectory(prefix="lux-cli-udp-ffmpeg-") as directory:
+        root = pathlib.Path(directory)
+        port = free_port()
+        log = root / "multicast.jsonl"
+        interface = routed_address((MULTICAST_GROUP, port))
+        ffmpeg_log = root / "ffmpeg.log"
+        sending = FfmpegSender(
+            ffmpeg, source, f"udp://{MULTICAST_GROUP}:{port}?pkt_size=1316&ttl=0",
+            ffmpeg_log)
+        try:
+            output = play(executable,
+                          f"udp://@{MULTICAST_GROUP}:{port}?interface={interface}",
+                          sending.send, log, played_past_the_clip)
+        finally:
+            sending.close()
+        if ffmpeg_log.exists():
+            output = f"{output}\nffmpeg: {ffmpeg_log.read_text(errors='replace')}"
+        check("ffmpeg multicast", log, output)
+        played = played_us(read_records(log))
+        if played < FFMPEG_PLAYED_US:
+            raise SystemExit(f"ffmpeg multicast: playback stopped {played} us after "
+                             f"playing, before {FFMPEG_PLAYED_US} us\n{output}")
+    return 0
+
+
 def main():
     executable = str(pathlib.Path(sys.argv[1]).resolve())
-    media = pathlib.Path(sys.argv[2]).read_bytes()
+    source = pathlib.Path(sys.argv[2]).resolve()
+    if sys.argv[3:] == ["--ffmpeg-multicast"]:
+        sys.exit(play_ffmpeg_multicast(executable, str(source)))
+    media = source.read_bytes()
     stream, span = restamped_stream(media, PASSES)
     rate = len(media) / (span / 90000)
     payloads = transport_datagrams(stream)

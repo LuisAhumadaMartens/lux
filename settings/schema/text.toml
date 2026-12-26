@@ -83,7 +83,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "live"
 since = "0.1.0"
-description = "Maximum in-memory text cue payload retained per player."
+description = "In-memory cue payload budget for each text track. When lowered, current and future cues remain until they have played."
 
 [[settings]]
 key = "text.edge"

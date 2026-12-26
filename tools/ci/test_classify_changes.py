@@ -246,6 +246,7 @@ class ClassifyChangesTest(unittest.TestCase):
                      "tools/site/scripts/player-element-theme.browser.test.mjs",
                      "tools/site/scripts/glass-surface.browser.test.mjs",
                      "tools/site/scripts/player-element-theme-a11y.browser.test.mjs",
+                     "test/fixtures/theme_animation_vectors.json",
                      "test/fixtures/web/hls_two_heights/master.m3u8"):
             with self.subTest(path=path), mock.patch.object(
                     classify_changes, "changed_files", return_value=[path]):

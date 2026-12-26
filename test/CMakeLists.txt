@@ -81,6 +81,10 @@ if(LUX_NODE_EXECUTABLE)
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/theme_values.test.mjs"
     LABELS unit)
+  lux_add_test(NAME web_theme_motion_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/theme_motion.test.mjs"
+    LABELS unit)
   lux_add_test(NAME web_player_element_test
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/lux_player_element.test.mjs"
@@ -331,6 +335,9 @@ set_tests_properties(
   PROPERTIES LABELS cxx_probe)
 
 add_subdirectory(build/layering)
+if(NOT CMAKE_CROSSCOMPILING)
+  add_subdirectory(media)
+endif()
 add_subdirectory(penumbra_android_audio)
 add_subdirectory(penumbra_android_video)
 add_subdirectory(penumbra_conformance)

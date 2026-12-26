@@ -4230,7 +4230,8 @@ TEST(DesktopThemeTest, TheDefaultThemeServesTheDesktopClass) {
   EXPECT_EQ(theme->id, "cat.lux.theme.classic");
   ASSERT_NE(theme->layout, nullptr);
   EXPECT_EQ(theme->layout->name, "two_row");
-  EXPECT_TRUE(theme->problems.empty());
+  EXPECT_TRUE(theme->diagnostics.empty());
+  EXPECT_FALSE(theme->fell_back);
 }
 
 TEST(DesktopThemeTest, AnUnknownThemeOrLayoutFallsBackAndSaysWhy) {
@@ -4240,7 +4241,8 @@ TEST(DesktopThemeTest, AnUnknownThemeOrLayoutFallsBackAndSaysWhy) {
   EXPECT_EQ(theme->id, "cat.lux.theme.classic");
   ASSERT_NE(theme->layout, nullptr);
   EXPECT_EQ(theme->layout->name, "two_row");
-  EXPECT_EQ(theme->problems.size(), 2U);
+  EXPECT_EQ(theme->diagnostics.size(), 2U);
+  EXPECT_TRUE(theme->fell_back);
 }
 
 TEST(TimeTextTest, EachModeChoosesWhatTheTwoItemsShow) {

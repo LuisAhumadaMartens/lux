@@ -4,7 +4,8 @@ The parser accepts a bounded XML document and returns timed text cues for the pl
 limit defaults to 4 MiB, its XML nesting limit defaults to 64 elements, its
 tree is limited to 100,000 nodes, and it emits at most 10,000 cues. Callers
 can lower or raise those limits through `TtmlParserOptions`; `text.ttml.max_document_bytes` is the configured
-document-size setting.
+document-size setting. The player applies it from the next load to sidecar files, streamed text segments and
+TTML samples in a container. A document over the limit adds no cues.
 
 DTD declarations and entity declarations are rejected during XML parsing. XML's five predefined entities and
 decimal and hexadecimal numeric character references are decoded in text and attributes. Numeric references must

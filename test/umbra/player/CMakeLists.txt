@@ -60,6 +60,7 @@ add_executable(umbra_player_unittests
   output_limits_statistics_player_test.cc
   player_evidence_test.cc
   player_caption_preferences_test.cc
+  player_text_settings_test.cc
   player_log_output_test.cc
   player_test.cc
   player_url_test.cc

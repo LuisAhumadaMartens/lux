@@ -28,7 +28,7 @@ struct PlayerScreen: View {
                     StatisticsOverlay(statistics: statistics)
                 }
                 if options.report {
-                    reportLabel(session.report.json)
+                    reportLabel(session)
                 }
             } else if !failure.isEmpty {
                 Text(failure)
@@ -52,9 +52,11 @@ struct PlayerScreen: View {
         .onDisappear(perform: close)
     }
 
-    private func reportLabel(_ json: String) -> some View {
-        VStack {
-            Text(json)
+    private func reportLabel(_ session: PlaybackSession) -> some View {
+        var report = session.report
+        report.scrubPreview = session.model.viewModel.seekBar.scrub != nil
+        return VStack {
+            Text(report.json)
                 .font(.caption2)
                 .foregroundStyle(.white)
                 .lineLimit(3)

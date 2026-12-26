@@ -60,8 +60,9 @@ The app reads these launch arguments. The conformance runs use them to open a st
 
 The app writes the report to `Documents/lux-result.json` each time it changes, with or without `-lux-report`. It
 holds `stream`, `state` (`loading`, `paused`, `playing`, `ended` or `failed`), `position` and `duration` in seconds,
-the `audio` and `captions` languages and `error`. A launch with `-lux-setting` or `-lux-report` neither reads nor
-changes the stored settings.
+the `audio` and `captions` languages, whether a `video` track is selected and `error`. The `seeking` field is true
+while a seek is in progress. A launch with `-lux-setting` or `-lux-report` neither reads nor changes the stored
+settings.
 
 ```sh
 xcrun simctl launch booted cat.lux.sample -lux-autoplay -lux-stream apple-bipbop-advanced-hls
@@ -83,6 +84,10 @@ network or advertising type, calls the C ABI, links a binary, or depends on anot
 The UI tests serve [the test stream](../../../test/fixtures/apple_sample) from the test runner. On iPhone and iPad
 they go from the catalogue to playback, seek, change the audio language, enable captions, show the statistics, leave
 the player and open the log. On Apple TV they play a stream and return with the remote.
+
+The conformance tests in the same target play the remote streams of the manifest and need the network. Add
+`-skip-testing:LuxSampleUITests/ConformanceTests` to leave them out, or see
+[Stream conformance on the simulators](../../../docs/architecture/apple-packaging.md#stream-conformance-on-the-simulators).
 
 ## Not there yet
 

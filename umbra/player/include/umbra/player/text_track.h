@@ -15,6 +15,7 @@ namespace umbra::player {
 
 namespace internal {
 class CeaCaptionSelection;
+class TextTrackBudget;
 class TextTrackCueIdAllocator;
 class TextTrackModeObserver;
 }
@@ -150,6 +151,7 @@ class TextTrack {
 
  private:
   friend class internal::CeaCaptionSelection;
+  friend class internal::TextTrackBudget;
   friend class internal::TextTrackCueIdAllocator;
   friend class internal::TextTrackModeObserver;
   [[nodiscard]] uint64_t ModeRevision() const;

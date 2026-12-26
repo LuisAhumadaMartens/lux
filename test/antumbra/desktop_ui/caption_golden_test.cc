@@ -25,6 +25,7 @@
 #include "scenarios.h"
 #include "ui_rig.h"
 #include "umbra/player/ass_parser.h"
+#include "umbra/player/text_limits.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
 #include "umbra/settings/platform.h"
@@ -354,7 +355,11 @@ TEST_P(CaptionGoldenTest, WebVttStyleBlock) {
 TEST_P(CaptionGoldenTest, WebVttStyleBlockDisabled) {
   auto track = NewTrack(TextTrackKind::kSubtitles);
   ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
-      *track, Fixture("style_block.vtt"), "", false, 0.0, nullptr, false));
+      *track, Fixture("style_block.vtt"), "", false, 0.0, nullptr,
+      {.webvtt_style_blocks = false,
+       .ttml_max_document_bytes =
+           umbra::player::internal::kDefaultTtmlDocumentBytes,
+       .live_limits = nullptr}));
   Golden("caption_webvtt_style_block_disabled",
          ActiveAt(*track, kPresentationOffsetSeconds),
          kPresentationOffsetSeconds);

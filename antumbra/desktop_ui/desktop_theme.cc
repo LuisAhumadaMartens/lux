@@ -1,9 +1,7 @@
 #include "lux/desktop_ui/desktop_theme.h"
 
-#include <algorithm>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -11,7 +9,8 @@
 #include "umbra/theme/colour.h"
 #include "umbra/theme/embedded_themes.h"
 #include "umbra/theme/feed.h"
-#include "umbra/theme/library.h"
+#include "umbra/theme/layout.h"
+#include "umbra/theme/store.h"
 #include "umbra/theme/theme_files.h"
 
 namespace lux::desktop_ui {
@@ -19,57 +18,60 @@ namespace {
 
 constexpr const char* kLayoutClass = "desktop";
 
-std::vector<std::string> Errors(
-    const std::vector<umbra::theme::Diagnostic>& diagnostics) {
-  std::vector<std::string> errors;
-  for (const umbra::theme::Diagnostic& diagnostic : diagnostics) {
-    if (diagnostic.severity == umbra::theme::Severity::kError) {
-      errors.push_back(diagnostic.message);
-    }
-  }
-  return errors;
 }
 
+umbra::theme::ThemeSelection DesktopSelection(const ThemeRequest& request) {
+  return umbra::theme::ThemeSelection{
+      .id = request.id,
+      .options = request.options,
+      .palette = umbra::theme::Palette::kSrgb,
+      .require_signature = request.require_signature};
 }
 
-absl::StatusOr<DesktopTheme> OpenDesktopTheme(const ThemeRequest& request) {
-  umbra::theme::ThemeLibrary library;
-  std::vector<umbra::theme::Diagnostic> diagnostics;
-  if (!library.AddEmbedded(umbra::theme::EmbeddedThemes(), diagnostics)) {
-    return absl::InternalError("The embedded themes cannot be read");
+std::shared_ptr<const umbra::theme::ThemeLayout> SelectDesktopLayout(
+    umbra::theme::ThemeFeed& feed, const std::string& name,
+    std::vector<umbra::theme::Diagnostic>& diagnostics) {
+  std::shared_ptr<const umbra::theme::ThemeLayout> layout =
+      feed.SelectLayout(kLayoutClass, name, diagnostics);
+  if (layout == nullptr && !name.empty()) {
+    layout = feed.SelectLayout(kLayoutClass, {}, diagnostics);
   }
-  const std::vector<umbra::theme::ThemeInfo> themes = library.Themes();
-  const auto open =
-      [&](std::string_view id) -> std::shared_ptr<umbra::theme::ThemeFeed> {
-    std::shared_ptr<umbra::theme::ThemeFeed> feed = library.Open(
-        id, request.options, umbra::theme::Palette::kSrgb, diagnostics);
-    const bool embedded =
-        id.empty() ||
-        std::ranges::any_of(themes, [id](const umbra::theme::ThemeInfo& info) {
-          return info.id == id;
-        });
-    if (feed == nullptr && embedded && !request.options.empty()) {
-      feed = library.Open(id, {}, umbra::theme::Palette::kSrgb, diagnostics);
-    }
-    return feed;
-  };
+  return layout;
+}
+
+absl::StatusOr<DesktopTheme> OpenStartupTheme(
+    const umbra::theme::ThemeStore& store, const ThemeRequest& request) {
   DesktopTheme theme;
-  theme.id = request.id.empty() ? std::string(library.DefaultId()) : request.id;
-  theme.feed = open(request.id);
+  umbra::theme::ThemeSelection selection = DesktopSelection(request);
+  theme.id = store.Resolve(selection);
+  theme.feed = store.Open(selection, theme.diagnostics);
+  theme.fell_back = theme.feed == nullptr;
+  if (theme.feed == nullptr && !request.options.empty()) {
+    selection.options = {};
+    theme.feed = store.Open(selection, theme.diagnostics);
+  }
   if (theme.feed == nullptr && !request.id.empty()) {
-    theme.id = std::string(library.DefaultId());
-    theme.feed = open({});
+    selection.id = {};
+    selection.options = request.options;
+    theme.id = store.Resolve(selection);
+    theme.feed = store.Open(selection, theme.diagnostics);
+    if (theme.feed == nullptr && !request.options.empty()) {
+      selection.options = {};
+      theme.feed = store.Open(selection, theme.diagnostics);
+    }
   }
   if (theme.feed == nullptr) {
     return absl::InternalError("No embedded theme can be loaded");
   }
   theme.layout =
-      theme.feed->SelectLayout(kLayoutClass, request.layout, diagnostics);
-  if (theme.layout == nullptr && !request.layout.empty()) {
-    theme.layout = theme.feed->SelectLayout(kLayoutClass, {}, diagnostics);
-  }
-  theme.problems = Errors(diagnostics);
+      SelectDesktopLayout(*theme.feed, request.layout, theme.diagnostics);
   return theme;
+}
+
+absl::StatusOr<DesktopTheme> OpenDesktopTheme(const ThemeRequest& request) {
+  const std::unique_ptr<umbra::theme::ThemeStore> store =
+      umbra::theme::MakeEmbeddedThemeStore(umbra::theme::EmbeddedThemes());
+  return OpenStartupTheme(*store, request);
 }
 
 }

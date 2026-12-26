@@ -49,4 +49,10 @@ void Report(std::vector<Diagnostic>& diagnostics, Severity severity,
   }
 }
 
+void ReportRenderFailure(std::vector<Diagnostic>& diagnostics,
+                         std::string message) {
+  Report(diagnostics, Severity::kError, "theme.selection.render", "theme.json",
+         "", std::move(message));
+}
+
 }

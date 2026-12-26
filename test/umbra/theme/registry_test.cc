@@ -334,6 +334,40 @@ TEST_F(ThemeRegistryTest, ALowerVersionFailsUnlessTheAppAsksForADowngrade) {
   EXPECT_TRUE(Register(Bundle(kDusk, "1.5.0"))) << Describe(diagnostics_);
 }
 
+TEST_F(ThemeRegistryTest, ARefusedReplacementStillNamesItsBundle) {
+  ASSERT_TRUE(Register(Bundle(kDusk, "2.0.0"))) << Describe(diagnostics_);
+  const std::string lower = Bundle(kDusk, "1.0.0");
+  const std::string builtin = Bundle(kClassic, "3.0.0");
+  const auto refuse = [this](std::string_view bundle) {
+    RegisteredTheme refused;
+    diagnostics_.clear();
+    EXPECT_FALSE(
+        registry_.Register(RegistrationRequest{.bundle = bundle,
+                                               .expected_digest = {},
+                                               .require_signature = false,
+                                               .allow_downgrade = false,
+                                               .allow_publisher_change = false},
+                           diagnostics_, &refused));
+    return refused;
+  };
+
+  const RegisteredTheme downgrade = refuse(lower);
+  EXPECT_EQ(downgrade.id, kDusk);
+  EXPECT_EQ(downgrade.version, "1.0.0");
+  EXPECT_TRUE(HasRule(diagnostics_, "theme.registry.version"))
+      << Describe(diagnostics_);
+
+  const RegisteredTheme publisher = refuse(builtin);
+  EXPECT_EQ(publisher.id, kClassic);
+  EXPECT_EQ(publisher.version, "3.0.0");
+  EXPECT_TRUE(HasRule(diagnostics_, "theme.registry.publisher"))
+      << Describe(diagnostics_);
+
+  const RegisteredTheme unread = refuse("not a bundle");
+  EXPECT_TRUE(unread.id.empty());
+  EXPECT_TRUE(unread.version.empty());
+}
+
 TEST_F(ThemeRegistryTest, ReplacingABuiltInThemeNeedsAChangeOfPublisher) {
   const std::string bundle =
       WithLightText(kClassic, "1.0.0", "{color.neutral.1000}");

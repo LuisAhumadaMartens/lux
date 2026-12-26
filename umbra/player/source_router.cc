@@ -741,8 +741,7 @@ class RoutedSource final : public pipeline::SampleSource {
         TextTrackMetadata metadata = MetadataForContainerTextTrack(stream);
         auto track = std::make_shared<TextTrack>(
             metadata.kind, std::move(metadata.label),
-            std::move(metadata.language),
-            text_options_.cue_memory_budget_bytes);
+            std::move(metadata.language), text_options_.CueMemoryBudgetBytes());
         inband_tracks_[stream.track_id] = std::move(track);
         AddSourceTextTrack(inband_tracks_.at(stream.track_id));
       }
@@ -756,8 +755,7 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       TextTrackWarnings warnings;
       static_cast<void>(LoadTextTrackSample(*found->second, stream, sample, 0.0,
-                                            &warnings,
-                                            text_options_.webvtt_style_blocks));
+                                            &warnings, text_options_.parse));
       ReportTextWarnings(*found->second, warnings);
     }
 
@@ -830,7 +828,7 @@ class RoutedSource final : public pipeline::SampleSource {
               TextTrackKind::kCaptions,
               prefix + std::to_string(snapshot.service),
               language == source_languages_.end() ? "" : language->second,
-              text_options_.cue_memory_budget_bytes);
+              text_options_.CueMemoryBudgetBytes());
           track = caption_tracks_.emplace(key, std::move(created)).first;
           AddSourceTextTrack(track->second);
         } else {
@@ -1003,21 +1001,21 @@ class RoutedSource final : public pipeline::SampleSource {
                          const std::string& language) {
       auto track = std::make_shared<TextTrack>(
           TextTrackKind::kSubtitles, language.empty() ? "Subtitles" : language,
-          language, text_options_.cue_memory_budget_bytes);
+          language, text_options_.CueMemoryBudgetBytes());
       AddSourceTextTrack(track);
       const std::weak_ptr<Impl> weak = shared_from_this();
       text_track_loader_(
           sibling, text_options_.max_payload_bytes,
           [weak, track, fallback = text_options_.fallback_encoding,
            auto_detect = text_options_.auto_detect_encoding,
-           style_blocks = text_options_.webvtt_style_blocks,
+           parse = text_options_.parse,
            converter = text_options_.charset_converter](auto payload) {
             if (const auto self = weak.lock();
                 self != nullptr && !self->closed_ && payload.ok()) {
               TextTrackWarnings warnings;
-              static_cast<void>(LoadTextTrackPayload(
-                  *track, *payload, fallback, auto_detect, 0.0, &warnings,
-                  style_blocks, converter));
+              static_cast<void>(
+                  LoadTextTrackPayload(*track, *payload, fallback, auto_detect,
+                                       0.0, &warnings, parse, converter));
               self->ReportTextWarnings(*track, warnings);
             }
           });
@@ -1497,7 +1495,7 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       auto track = std::make_shared<TextTrack>(
           metadata.kind, metadata.label, metadata.language,
-          text_options_.cue_memory_budget_bytes);
+          text_options_.CueMemoryBudgetBytes());
       const std::size_t position = dash_text_.size();
       dash_text_.push_back({.key = std::move(key),
                             .track = track,
@@ -1520,6 +1518,7 @@ class RoutedSource final : public pipeline::SampleSource {
           .runner = runner_,
           .load = text_track_loader_,
           .max_payload_bytes = text_options_.max_payload_bytes,
+          .parse = text_options_.parse,
           .deliver = [weak, track](const std::string& payload,
                                    TextSegmentTiming timing) {
             if (const auto self = weak.lock(); self && !self->closed_) {
@@ -1586,7 +1585,7 @@ class RoutedSource final : public pipeline::SampleSource {
       const TextTrackMetadata metadata = MetadataForHlsTextRendition(rendition);
       auto track = std::make_shared<TextTrack>(
           metadata.kind, metadata.label, metadata.language,
-          text_options_.cue_memory_budget_bytes);
+          text_options_.CueMemoryBudgetBytes());
       AddSourceTextTrack(track);
       if (closed_) {
         return;
@@ -1683,7 +1682,7 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       auto track = std::make_shared<TextTrack>(
           TextTrackKind::kCaptions, descriptor.value, switching_set.language,
-          text_options_.cue_memory_budget_bytes);
+          text_options_.CueMemoryBudgetBytes());
       AddSourceTextTrack(track);
       caption_service_tracks_[CaptionServiceKey(cea708, *service)] = track;
     }
@@ -1760,7 +1759,7 @@ class RoutedSource final : public pipeline::SampleSource {
       static_cast<void>(LoadTextSegmentPayload(
           track, payload, text_options_.fallback_encoding,
           text_options_.auto_detect_encoding, timing, &warnings,
-          text_options_.webvtt_style_blocks, text_options_.charset_converter));
+          text_options_.parse, text_options_.charset_converter));
       ReportTextWarnings(track, warnings);
     }
 

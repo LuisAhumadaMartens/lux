@@ -410,3 +410,242 @@ test("a new stack filters a paused picture again without a new frame", async () 
     }
   });
 });
+
+const effectPicture = [200, 100, 50];
+const swapped = [50, 100, 200];
+const dimmed = [100, 50, 25];
+const effectFallback = [{ op: "brightness", amount: 0.5 }];
+const effectFilters = {
+  glow: { effect: { name: "cat.lux.effect.swap", parameters: { strength: 1 } }, operations: effectFallback },
+  veil: { effect: { name: "cat.lux.effect.swap", parameters: { strength: 1, cover: 0.5 } }, operations: effectFallback },
+  stray: { effect: { name: "cat.lux.effect.swap", parameters: { strength: 1, hue: 2 } }, operations: effectFallback },
+  soft: {
+    effect: { name: "cat.lux.effect.swap", parameters: { strength: 1 } },
+    operations: [{ op: "blur", radius_percent: 20 }],
+  },
+  dim: { operations: effectFallback },
+};
+const swapFragment = `#version 300 es
+precision highp float;
+uniform sampler2D image;
+uniform vec2 extent;
+uniform vec4 parameters[4];
+in vec2 position;
+out vec4 colour;
+void main() {
+  vec4 pixel = texture(image, position);
+  float inside = step(gl_FragCoord.x, extent.x) * step(gl_FragCoord.y, extent.y);
+  colour = vec4(pixel.bgr * parameters[0].x * inside, parameters[0].y);
+}`;
+const swap = {
+  name: "cat.lux.effect.swap",
+  fragment: swapFragment,
+  parameters: [{ name: "strength", value: 0 }, { name: "cover", value: 1 }],
+};
+
+async function startEffect(page, { filter = "glow", halves = false } = {}) {
+  await page.evaluate(async ({ filter, filters, colour, halves }) => {
+    globalThis.violations = [];
+    document.addEventListener("securitypolicyviolation", (event) => globalThis.violations.push(event.violatedDirective));
+    const { AmbientFill, ambientEffectRegistration } = await import("/ambient_fill.mjs");
+    const { CanvasPresenter } = await import("/canvas_presenter.mjs");
+    const source = document.createElement("canvas");
+    source.width = 160;
+    source.height = 120;
+    const paint = source.getContext("2d");
+    paint.fillStyle = `rgb(${colour.join(",")})`;
+    paint.fillRect(0, 0, 160, 120);
+    if (halves) {
+      paint.fillStyle = "rgb(0,0,0)";
+      paint.fillRect(0, 60, 160, 60);
+    }
+    const canvas = document.getElementById("picture");
+    const effects = new Map();
+    let selected = filter;
+    const ambient = new AmbientFill({
+      surface: document.getElementById("surface"),
+      video: Object.assign(document.querySelector("video"), { hidden: true }),
+      picture: canvas,
+      setting: (key) => (key === "ui.video.fill.filter" ? selected : undefined),
+      filters: () => filters,
+      effects: () => effects,
+      playing: () => false,
+      droppedFrames: () => 0,
+      fit: () => "contain",
+    }, { PressureObserver: undefined });
+    const presenter = new CanvasPresenter({
+      canvas,
+      frameRegistry: { get: () => source },
+      onTick() {},
+      onRestored() {},
+      devicePixelRatio: () => 1,
+    });
+    presenter.start();
+    presenter.setFill(0x0000ffff);
+    const draw = () => presenter.draw(1, 4, 3);
+    ambient.setRequested(true);
+    draw();
+    globalThis.fixture = {
+      ambient,
+      draw,
+      register: (effect) => {
+        const { status, entry } = ambientEffectRegistration(effect);
+        if (entry !== null) {
+          effects.set(entry.name, entry);
+          ambient.refresh();
+        }
+        return status;
+      },
+      restyle: (name) => {
+        selected = name;
+        ambient.refresh();
+      },
+    };
+  }, { filter, filters: effectFilters, colour: effectPicture, halves });
+}
+
+function register(page, effect) {
+  return page.evaluate((descriptor) => globalThis.fixture.register(descriptor), effect);
+}
+
+async function assertSides(page, expected, label) {
+  await eventually(page, sides, (samples) => {
+    samples.forEach((pixel, index) => near(pixel, expected, 6, `${label} ${sides[index]}`));
+  });
+}
+
+async function settledSides(page, expected, label) {
+  const deadline = Date.now() + 10_000;
+  let previous = null;
+  for (;;) {
+    const samples = await pixels(page, sides);
+    try {
+      assert.deepEqual(samples, previous);
+      samples.forEach((pixel, index) => near(pixel, expected, 6, `${label} ${sides[index]}`));
+      return samples;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+    }
+    previous = samples;
+    await page.waitForTimeout(50);
+  }
+}
+
+test("a registered effect draws in place of its fallback, within the working image", async () => {
+  await withPage(async (page) => {
+    await startEffect(page);
+    assert.equal(await register(page, swap), "registered");
+    await assertSides(page, swapped, "effect");
+    const [picture] = await pixels(page, [[160, 90]]);
+    near(picture, effectPicture, 6, "picture");
+    const size = await page.evaluate(() => {
+      const { canvas } = globalThis.fixture.ambient;
+      return [canvas.width, canvas.height];
+    });
+    assert.deepEqual(size, [256, 144]);
+  });
+});
+
+test("a registered effect reads the top of the picture at the start of its vertical coordinates", async () => {
+  const orientation = {
+    name: swap.name,
+    parameters: swap.parameters,
+    fragment: `#version 300 es
+precision highp float;
+uniform sampler2D image;
+in vec2 position;
+out vec4 colour;
+void main() {
+  colour = vec4(position.y, texture(image, position).g, 0.0, 1.0);
+}`,
+  };
+  await withPage(async (page) => {
+    await startEffect(page, { halves: true });
+    assert.equal(await register(page, orientation), "registered");
+    await eventually(page, [[8, 2], [8, 177]], ([top, bottom]) => {
+      near(top, [4, effectPicture[1], 0], 6, "top of the working image");
+      near(bottom, [251, 0, 0], 6, "bottom of the working image");
+    });
+  });
+});
+
+test("a translucent effect result shows the fill colour through it", async () => {
+  await withPage(async (page) => {
+    await startEffect(page, { filter: "veil" });
+    assert.equal(await register(page, swap), "registered");
+    await assertSides(page, swapped.map((value, channel) => (value + fillColour[channel]) / 2), "veil");
+  });
+});
+
+test("an unregistered effect draws the fallback exactly as the built-in stack does", async () => {
+  await withPage(async (page) => {
+    await startEffect(page);
+    const fallback = await settledSides(page, dimmed, "fallback");
+    await page.evaluate(() => globalThis.fixture.restyle("dim"));
+    const builtIn = await settledSides(page, dimmed, "built-in");
+    assert.deepEqual(fallback, builtIn);
+  });
+});
+
+test("registering an effect filters a paused picture again without a new frame", async () => {
+  await withPage(async (page) => {
+    await startEffect(page);
+    await assertSides(page, dimmed, "before");
+    assert.equal(await register(page, swap), "registered");
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const reported = await page.evaluate(() => globalThis.violations.length);
+      const image = decodePng(await page.screenshot({ scale: "css", caret: "initial" }));
+      await page.evaluate((length) => { globalThis.violations.length = length; }, reported);
+      try {
+        sides.forEach(([x, y]) => near(image.pixel(x, y), swapped, 6, `registered ${x},${y}`));
+        return;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+      }
+      await page.waitForTimeout(50);
+    }
+  });
+});
+
+test("an effect that asks for a second pass, lacks a theme parameter or does not compile draws the fallback", async (context) => {
+  const cases = [
+    ["a second pass", { ...swap, passes: 2 }, "unsupported_passes", "glow"],
+    ["an undeclared theme parameter", swap, "registered", "stray"],
+    ["a shader that does not compile", { ...swap, fragment: `${swapFragment}\nvoid broken( {` }, "registered", "glow"],
+    ["a shader that declares the parameters as one number",
+      { ...swap, fragment: swapFragment.replace("uniform vec4 parameters[4];", "uniform float parameters;")
+        .replaceAll("parameters[0].x", "parameters").replace("parameters[0].y", "1.0") }, "registered", "glow"],
+  ];
+  for (const [name, effect, status, filter] of cases) {
+    await context.test(name, async () => {
+      await withPage(async (page) => {
+        await startEffect(page, { filter });
+        assert.equal(await register(page, effect), status);
+        await settledSides(page, dimmed, name);
+      });
+    });
+  }
+});
+
+test("an effect samples the picture after the leading blur only when it asks for it", async () => {
+  const middle = [[8, 80], [8, 100]];
+  await withPage(async (page) => {
+    await startEffect(page, { filter: "soft", halves: true });
+    assert.equal(await register(page, swap), "registered");
+    await eventually(page, middle, ([above, below]) => {
+      near(above, swapped, 12, "sharp above");
+      near(below, [0, 0, 0], 12, "sharp below");
+    });
+  });
+  await withPage(async (page) => {
+    await startEffect(page, { filter: "soft", halves: true });
+    assert.equal(await register(page, { ...swap, blur: true }), "registered");
+    await eventually(page, middle, ([above, below]) => {
+      for (const [label, pixel] of [["above", above], ["below", below]]) {
+        assert.ok(pixel[2] > 40 && pixel[2] < 160 && pixel[0] < 50, `${label} ${pixel}`);
+      }
+      assert.ok(above[2] > below[2], `${above} ${below}`);
+    });
+  });
+});

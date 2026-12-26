@@ -21,6 +21,7 @@
     "skipped_audio_frames": 0,
     "lateness_us": 33367,
     "replaced_seeks": 4,
+    "old_frames_after_seeked": 1,
     "clock_rate_ppm": 2000,
     "av_offset_us": [-60000, 40000]
   }

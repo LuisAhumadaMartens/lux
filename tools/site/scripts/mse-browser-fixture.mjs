@@ -33,7 +33,11 @@ function quoteReferencedLines(report, lines) {
   return quoted.length === 0 ? "" : `\nlog lines around those cited:\n${quoted.join("\n")}`;
 }
 
-export async function checkDashSeekEvidence(lines) {
+export function isGStreamerWebKit(browserType) {
+  return browserType.name() === "webkit" && process.platform === "linux";
+}
+
+export async function checkDashSeekEvidence(lines, browserType) {
   const directory = await mkdtemp(join(tmpdir(), "lux-seek-evidence-"));
   try {
     const log = join(directory, "seek.jsonl");
@@ -42,6 +46,7 @@ export async function checkDashSeekEvidence(lines) {
     await writeFile(expectation, JSON.stringify({
       schema: 1,
       require: ["C3"],
+      allow: { old_frames_after_seeked: isGStreamerWebKit(browserType) ? 1 : 0 },
       video: {
         frame_rate: [25, 1],
         frames: 300,

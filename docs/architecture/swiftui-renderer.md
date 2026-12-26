@@ -111,6 +111,12 @@ enabled controls at the edges of the row, and crosses the volume control repeate
 presses of Back close Settings, hide the controls, and return to the host. The Apple workflow publishes both cases in `Remote.xcresult` and
 `remote-junit.xml`.
 
+The Apple sample app's `LuxSample` scheme exercises the remote with a loopback HLS stream on the latest
+Apple TV simulator. It selects Spanish audio and English captions through Settings, then checks that
+playback advances with both tracks selected. A separate case seeks forward and back while paused and
+checks that each preview closes and that focus stays on the seek bar. The sample app test results are
+in `Sample.xcresult`.
+
 To repeat the UI test after packaging the tvOS simulator slice, run the following from the repository root.
 
 ```sh

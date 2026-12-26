@@ -69,7 +69,7 @@ Each available destination runs the package's `LuxConsumer-Package` XCTest schem
 JUnit XML conversion, including on test failure. `tools/apple/xcresult_junit.py` converts the test-results JSON
 from `xcresulttool`; the original bundle remains the authoritative diagnostic artefact. Conversion errors fail
 the job without preventing bundle upload. The upload step fails if XCTest produces no result files.
-No XCUITest target exists yet. The separate iPhone Address Sanitizer and Thread Sanitizer runs instrument the
+The separate iPhone Address Sanitizer and Thread Sanitizer runs instrument the
 Swift test build; the shared release XCFramework is not sanitizer-instrumented, so these runs do not provide
 full native engine sanitizer coverage. The workflow shares slice build products as an artefact, not a persistent build
 cache. It restores the vcpkg binary cache but does not save it for the configured events.
@@ -97,6 +97,43 @@ xcrun xcresulttool get test-results tests --path apple-canary-results/Tests.xcre
 ```
 
 Look for the seeded test and its message in the result bundle and in `apple-canary-results/junit.xml`.
+
+## Stream conformance on the simulators
+
+The newest-runtime iPhone and iPad legs without a sanitizer also play the Apple conformance set through the sample
+app. The set is every unprotected remote or downloadable stream of the
+[conformance manifest](../../test/conformance/manifest.yaml) that the app lists.
+`antumbra/apps/apple-sample/UITests/ConformanceTests.swift` holds one XCUITest per stream, and
+`python3 tools/apple/conformance.py check` fails on every pull request when the tests and the set differ.
+
+A stream passes when it starts playing within 45 seconds, has a selected video track unless it is audio only, reports
+no error and advances five seconds. This does not inspect the pictures or the sound, so it cannot show that frames
+reach the screen.
+
+`tools/apple/conformance.py report` reads the result bundle and writes `conformance.json` in the
+[shared result format](../../tools/compatibility/README.md#conformance-results), with the platform
+`iOS, iPadOS, tvOS`. The job fails when a stream fails or does not run. A failed stream that the runner itself cannot
+fetch is recorded as `unavailable` instead, and the run still fails if no stream passes. The job summary lists every
+stream and names the artefact that holds `Conformance.xcresult`.
+
+A known failure is an entry in `tools/apple/conformance_known_failures.json` with the stream ID, the tracking issue,
+the device family (`iPhone` or `iPad`), the major OS version and whether the failure is intermittent. The stream still
+runs and is recorded as failed, but does not fail the job. The job fails once a stream that is not marked intermittent
+passes, so that the entry is removed. An intermittent entry has to be removed by whoever closes its issue.
+
+To run the set locally, build the slices and prepare the app as its
+[README](../../antumbra/apps/apple-sample/README.md) describes, then:
+
+```sh
+xcodebuild test -project antumbra/apps/apple-sample/LuxSample.xcodeproj -scheme LuxSample \
+  -destination "platform=iOS Simulator,name=<simulator>" ARCHS=arm64 \
+  -only-testing:LuxSampleUITests/ConformanceTests -resultBundlePath build/apple/results/Conformance.xcresult
+python3 tools/apple/conformance.py report --xcresult build/apple/results/Conformance.xcresult \
+  --output build/apple/results/conformance.json --commit "$(git rev-parse HEAD)" --run-id 1 --run-attempt 1 \
+  --toolchain "$(xcodebuild -version | head -n 1)" --artefact local
+```
+
+The streams are hosted by third parties, so the run needs the network.
 
 ## Exported symbols
 

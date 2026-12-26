@@ -94,6 +94,14 @@ PortFilterStack ToVideoFilterStack(const ResolvedFilterStack& stack) {
   for (const ResolvedFilterOperation& operation : stack.operations) {
     AddOperation(operation, result);
   }
+  if (!stack.effect.empty() && stack.effect_parameters.size() <=
+                                   penumbra::kMaxVideoFilterEffectParameters) {
+    result.filter.effect.name = stack.effect;
+    for (const auto& [name, value] : stack.effect_parameters) {
+      result.filter.effect.parameters.push_back(
+          {.name = name, .value = static_cast<float>(value)});
+    }
+  }
   return result;
 }
 

@@ -561,7 +561,7 @@ bool CarriesCaptions(const player::TextTrack& track) {
           track.kind() == player::TextTrackKind::kSubtitles);
 }
 
-Collected Collect(player::Player& player) {
+Collected Collect(player::Player& player, bool ass_enabled) {
   Collected collected;
   double now = 0;
   bool have_now = false;
@@ -574,6 +574,10 @@ Collected Collect(player::Player& player) {
     ++collected.showing;
     std::vector<player::TextCue> active = track->active_cues();
     for (player::TextCue& cue : active) {
+      if (!ass_enabled &&
+          cue.ass_placement != player::AssCuePlacement::kNotAss) {
+        continue;
+      }
       if (std::cmp_less(collected.cues.size(), kMaxCues)) {
         collected.cues.push_back({.track = index, .cue = std::move(cue)});
       }
@@ -661,9 +665,10 @@ CaptionFrameProjector::CaptionFrameProjector(player::Player& player)
     : player_(&player) {}
 
 CaptionFrameInfo CaptionFrameProjector::Take() {
-  const Collected collected = Collect(*player_);
   const settings::Snapshot settings =
       player::internal::SettingsAccess::Snapshot(player_->settings());
+  const Collected collected =
+      Collect(*player_, settings.Get(settings::kTextAssEnabled));
   const penumbra::CaptionPreferences preferences =
       text::ResolveCaptionPreferences(settings, PlatformPreferences(*player_));
   std::string fingerprint = WriteDocument(collected, settings, preferences, 0);

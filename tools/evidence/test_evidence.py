@@ -113,6 +113,7 @@ class ReadExpectationTest(unittest.TestCase):
         self.assertEqual(found.audio.track, 2)
         self.assertEqual(found.allow.lateness_us, 33367)
         self.assertEqual(found.allow.replaced_seeks, 4)
+        self.assertEqual(found.allow.old_frames_after_seeked, 1)
         self.assertEqual(found.allow.av_offset_us, (-60000, 40000))
         self.assertTrue(found.needs_port())
 
@@ -130,6 +131,7 @@ class ReadExpectationTest(unittest.TestCase):
         self.assertEqual(found.allow.skipped_audio_frames, 0)
         self.assertIsNone(found.allow.lateness_us)
         self.assertIsNone(found.allow.replaced_seeks)
+        self.assertEqual(found.allow.old_frames_after_seeked, 0)
         self.assertEqual(found.allow.clock_rate_ppm, 2000)
         self.assertFalse(found.needs_port())
 

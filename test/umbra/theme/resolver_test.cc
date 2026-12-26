@@ -240,7 +240,7 @@ TEST_F(ResolverTest, PublishesEachFilterStackInListOrder) {
   EXPECT_EQ(frost.filter.operations[1].kind, Kind::kNoise);
 }
 
-TEST_F(ResolverTest, ReplacesARegisteredEffectWithItsFallback) {
+TEST_F(ResolverTest, CarriesARegisteredEffectBesideItsFallback) {
   const std::unique_ptr<ThemeResolver> resolver = Create();
   ASSERT_NE(resolver, nullptr);
   std::vector<Diagnostic> diagnostics;
@@ -253,6 +253,37 @@ TEST_F(ResolverTest, ReplacesARegisteredEffectWithItsFallback) {
   ASSERT_EQ(stack.filter.operation_count, 1);
   EXPECT_EQ(stack.filter.operations[0].kind,
             penumbra::VideoFilterKind::kSaturate);
+  EXPECT_EQ(stack.filter.effect,
+            (penumbra::VideoFilterEffect{
+                .name = "cat.lux.effect.refraction",
+                .parameters = {{.name = "strength", .value = 0.4F}}}));
+  EXPECT_EQ(ToVideoFilterStack(theme->filters.at("ambient"), theme->palette)
+                .filter.effect,
+            penumbra::VideoFilterEffect{});
+}
+
+TEST_F(ResolverTest, AnAmbientEffectKeepsItsParametersInNameOrder) {
+  Edit(manifest_, "set", "/filters/ambient",
+       Parse(R"([{"op":"effect","name":"cat.lux.effect.glow",)"
+             R"("parameters":{"spread":2,"amount":0.5},)"
+             R"("fallback":[{"op":"blur","radius_percent":6},)"
+             R"({"op":"saturate","amount":1.4}]}])"));
+  const std::unique_ptr<ThemeResolver> resolver = Create();
+  ASSERT_NE(resolver, nullptr);
+  std::vector<Diagnostic> diagnostics;
+  const std::shared_ptr<const ResolvedTheme> theme =
+      resolver->Resolve(Defaults(), diagnostics);
+  ASSERT_NE(theme, nullptr) << Describe(diagnostics);
+  const PortFilterStack stack =
+      ToVideoFilterStack(theme->filters.at("ambient"), theme->palette);
+  EXPECT_FALSE(stack.blur_radius_px.has_value());
+  EXPECT_FLOAT_EQ(stack.filter.blur_percent, 6.0F);
+  ASSERT_EQ(stack.filter.operation_count, 1);
+  EXPECT_EQ(stack.filter.effect,
+            (penumbra::VideoFilterEffect{
+                .name = "cat.lux.effect.glow",
+                .parameters = {{.name = "amount", .value = 0.5F},
+                               {.name = "spread", .value = 2.0F}}}));
 }
 
 TEST_F(ResolverTest, ResolvesATintThroughATokenInTheSelectedPalette) {

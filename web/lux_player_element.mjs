@@ -1,4 +1,4 @@
-import { AmbientFill } from "./ambient_fill.mjs";
+import { AmbientFill, ambientEffectRegistration } from "./ambient_fill.mjs";
 import { GLASS_STYLE, GlassSurfaces, glassRecipe } from "./glass_surface.mjs";
 import { CaptionLayer } from "./caption_layer.mjs";
 import { CaptionMirror } from "./caption_mirror.mjs";
@@ -7,8 +7,10 @@ import { LuxUi, LuxUiEffect, LuxUiSizeSection, LuxUiThemeSection, LuxUiViewSecti
 import { resolveSourceUrl } from "./media_output.mjs";
 import { isPhone, PresentationController } from "./presentation.mjs";
 import { SwipeGesture } from "./swipe_gesture.mjs";
+import { ThemeAnimator } from "./theme_animator.mjs";
 import { themeIcon } from "./theme_icons.mjs";
 import { ThemeLayout } from "./theme_layout.mjs";
+import { ThemeStage } from "./theme_stage.mjs";
 import {
   clockTexts, CONTEXT_ATTRIBUTES, CONTEXT_QUERIES, preferredGamut, surfaceColor, themeContexts, tokenProperties,
 } from "./theme_values.mjs";
@@ -66,6 +68,8 @@ const SECTION_INDICES = Object.freeze([
   ["theme_tokens", LuxUiThemeSection.THEME_TOKENS],
   ["theme_icons", LuxUiThemeSection.THEME_ICONS],
   ["theme_surfaces", LuxUiThemeSection.THEME_SURFACES],
+  ["theme_animations", LuxUiThemeSection.THEME_ANIMATIONS],
+  ["animation", LuxUiViewSection.ANIMATION],
   ["layout", LuxUiViewSection.LAYOUT],
   ["progress", LuxUiViewSection.PROGRESS],
   ["size", LuxUiSizeSection.SIZE],
@@ -432,19 +436,8 @@ video, canvas, .poster {
 .region[data-region="centre"] .row {
   justify-content: center;
 }
-.root:is([data-layout="mobile"], [data-layout="tv"]) .row > .progress.grow {
-  min-width: min(calc(var(--lux-target-minimum) * 2), 100%);
-}
 .root[data-layout="mobile"]:has(.region[data-region="centre"]) {
-  min-height: calc(var(--lux-target-minimum) * 5);
   align-content: end;
-}
-.root[data-layout="mobile"] .region[data-region="centre"] {
-  top: clamp(calc(var(--lux-target-minimum) + var(--lux-spacing-medium) * 2),
-    50% - var(--lux-target-minimum) / 2,
-    100% - var(--lux-target-minimum) * 3 - var(--lux-spacing-medium) * 2);
-  padding-block: 0;
-  transform: none;
 }
 .root[data-controls="hidden"] .region:is([data-region="top"], [data-region="centre"]) {
   opacity: 0;
@@ -481,20 +474,19 @@ ${GLASS_STYLE}
   flex: 1;
   min-width: 0;
 }
-.row .slot {
-  display: flex;
-  align-items: center;
-  gap: var(--lux-spacing-small);
-}
-.row .slot:empty {
-  display: none;
+.row .slot, .row > .custom {
+  display: contents;
 }
 .region[data-region="edge"] .seekbar {
   align-items: flex-end;
 }
 .region[data-region="edge"] .track {
-  bottom: 0;
+  bottom: var(--lux-spacing-tight);
   border-radius: 0;
+}
+.region[data-region="edge"] .seekbar input[type="range"] {
+  box-sizing: border-box;
+  padding-top: calc(var(--lux-target-minimum) - var(--lux-spacing-small) - var(--lux-spacing-tight) * 2);
 }
 .icon[data-drawn] {
   background: transparent;
@@ -510,6 +502,62 @@ ${GLASS_STYLE}
   width: 100%;
   height: 100%;
   fill: currentcolor;
+}
+.root[data-controls="visible"][data-theme-show] :is(.controls, .region),
+.root[data-controls="hidden"][data-theme-hide] :is(.controls, .region) {
+  transition: none;
+}
+.region[data-backdrop] {
+  isolation: isolate;
+  background-color: transparent !important;
+}
+.region[data-backdrop]:is([data-region="bottom"], [data-region="edge"]) {
+  position: relative;
+}
+.region-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.region:not([data-glass]) > .region-backdrop {
+  background-color: var(--region-surface-colour);
+}
+.seek-feedback {
+  position: absolute;
+  top: 50%;
+  left: 75%;
+  width: var(--lux-spacing-extra_large);
+  height: var(--lux-spacing-extra_large);
+  margin: calc(var(--lux-spacing-large) * -1) 0 0 calc(var(--lux-spacing-large) * -1);
+  color: var(--lux-player-button-foreground);
+  z-index: var(--lux-layer-controls);
+  pointer-events: none;
+}
+.seek-feedback[data-side="back"] {
+  left: 25%;
+}
+.seek-feedback svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: currentcolor;
+}
+.decoration-layer {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.decoration-layer svg {
+  flex: none;
+}
+.error-icon {
+  justify-self: center;
 }
 .root[data-ad] .region:is([data-region="top"], [data-region="centre"]) {
   display: none;
@@ -599,7 +647,7 @@ button:focus-visible, input:focus-visible {
   outline: var(--lux-spacing-tight) solid var(--lux-player-focus-ring);
   outline-offset: var(--lux-spacing-tight);
 }
-.controls :focus-visible, .ad-band :focus-visible, .error :focus-visible {
+.controls :focus-visible, .ad-band :focus-visible {
   outline-color: var(--lux-on-media-player-focus-ring, var(--lux-player-focus-ring));
 }
 .icon {
@@ -709,8 +757,8 @@ input.volume {
 :is(.controls, .region-host)[dir="rtl"] input.volume {
   background-image: linear-gradient(to left, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-player-seekbar-track) var(--lux-volume-level, 0%));
 }
-.root[data-layout="mobile"] :is(.bar, .leading, .trailing),
-.root[data-layout="tv"] .bar {
+.root[data-layout="mobile"] :is(.bar:not(.row), .leading, .trailing),
+.root[data-layout="tv"] .bar:not(.row) {
   flex-wrap: wrap;
 }
 .root[data-layout="tv"] :is(.leading, .custom, .trailing) {
@@ -724,6 +772,43 @@ input.volume {
   min-width: min(calc(var(--lux-target-minimum) * 2), 100%);
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+.region .row > .progress.grow {
+  flex: 1 0 min(calc(var(--lux-target-minimum) * 3), 100%);
+  min-width: min(calc(var(--lux-target-minimum) * 3), 100%);
+}
+.region .row .time {
+  flex: 0 1 calc(var(--lux-target-minimum) * 2);
+  min-width: auto;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.region .row input.volume {
+  flex: 0 1 calc(var(--lux-target-minimum) * 2);
+  min-width: var(--lux-target-minimum);
+}
+.region .row[data-wrapped] {
+  flex-wrap: wrap;
+}
+.region .row[data-wrapped] > .progress.grow {
+  order: -1;
+  flex-basis: 100%;
+}
+.region .row[data-wrapped] .time {
+  flex-basis: auto;
+}
+.region .row[data-wrapped] input.volume {
+  flex: 1 1 var(--lux-target-minimum);
+  max-width: calc(var(--lux-target-minimum) * 2);
+}
+.root[data-tight] .region {
+  gap: var(--lux-spacing-tight);
+}
+.root[data-tight] .region:is([data-region="top"], [data-region="bottom"]) {
+  padding-block: var(--lux-spacing-tight);
+}
+.root[data-tight] .region .row {
+  row-gap: var(--lux-spacing-tight);
 }
 .menu {
   --menu-bottom: calc(var(--lux-target-minimum) * 2 + var(--lux-spacing-large));
@@ -906,6 +991,7 @@ export class LuxPlayerElement extends HTMLElement {
   #sizeRatio = null;
   #sizeSuspended = false;
   #ambient = null;
+  #videoEffects = new Map();
   #glass = null;
   #root = null;
   #parts = {};
@@ -925,7 +1011,8 @@ export class LuxPlayerElement extends HTMLElement {
   #lastActivity = Number.NEGATIVE_INFINITY;
   #frame = null;
   #presentationController = null;
-  #adLayoutObserver = null;
+  #layoutObserver = null;
+  #fitFrame = null;
   #adBreak = null;
   #adFocusReturn = null;
   #menuKey = "";
@@ -939,6 +1026,8 @@ export class LuxPlayerElement extends HTMLElement {
   #timeObserver = null;
   #themeLayout = null;
   #themeSheet = null;
+  #themeStage = null;
+  #themeAnimator = null;
   #drawnIcons = new WeakMap();
   #secondaryTimeText = null;
   #environmentWatch = null;
@@ -971,6 +1060,13 @@ export class LuxPlayerElement extends HTMLElement {
       this.#reportEnvironment();
     }
     this.#presentationController.refresh();
+    if (this.#ui !== null && this.#sections.animation !== undefined) {
+      if (this.#themeAnimator === null) {
+        this.#createAnimator();
+      }
+      this.#themeAnimator.skip(this.#sections.animation);
+    }
+    this.#applyAnimations();
     this.#glass?.resume();
     this.#applyLanguage();
     this.#syncPlayheadLoop();
@@ -985,6 +1081,7 @@ export class LuxPlayerElement extends HTMLElement {
     this.#timeObserver?.disconnect();
     this.#timeObserver = null;
     this.#unwatchEnvironment();
+    this.#themeAnimator?.stop();
     this.#cancelSeek();
     this.#presentationController.release();
     this.#syncPlayheadLoop();
@@ -1080,6 +1177,15 @@ export class LuxPlayerElement extends HTMLElement {
     const id = this.#ui?.registerControl(control) ?? null;
     this.#customControls.set(name, { control: { ...control }, changes: {} });
     return id;
+  }
+
+  registerVideoEffect(effect) {
+    const { status, entry } = ambientEffectRegistration(effect);
+    if (entry !== null) {
+      this.#videoEffects.set(entry.name, entry);
+      this.#ambient?.refresh();
+    }
+    return status;
   }
 
   updateControl(name, changes = {}) {
@@ -1483,8 +1589,10 @@ export class LuxPlayerElement extends HTMLElement {
       }
       if (colour === null) {
         node.style.removeProperty("background-color");
+        node.style.removeProperty("--region-surface-colour");
       } else {
         node.style.setProperty("background-color", colour);
+        node.style.setProperty("--region-surface-colour", colour);
       }
       const recipe = surface === null || pageTokens
         ? null : glassRecipe(surfaces[surface], this.#sections.theme_surfaces?.filters);
@@ -1507,6 +1615,52 @@ export class LuxPlayerElement extends HTMLElement {
     picture.style.setProperty("height", `${drawing.view_box[3]}px`);
     region.setAttribute("data-decorated", "");
     region.prepend(element("div", { class: "decoration", "aria-hidden": "true" }, [picture]));
+  }
+
+  #createAnimator() {
+    this.#themeStage = new ThemeStage({
+      document: this.ownerDocument,
+      root: this.#root,
+      parts: this.#parts,
+      controlIcon: (name) => this.#controlNodes.get(name)?.icon ?? null,
+      region: (name) => this.#themeLayout.region(name),
+      holds: () => [this.#parts.controls, ...this.#root.querySelectorAll(".region")],
+      icon: (name) => this.#sections.theme_icons?.icons?.[name],
+      decoration: (name) => this.#sections.theme_icons?.decorations?.[name],
+      iconName: (token) => ICON_FILES[token]?.slice(0, -".svg".length),
+    });
+    this.#themeAnimator = new ThemeAnimator({ view: this.ownerDocument.defaultView, stage: this.#themeStage });
+  }
+
+  #markThemeMotion() {
+    const animations = this.#sections.theme_animations?.animations ?? {};
+    const supported = typeof this.#root.animate === "function";
+    this.#root.toggleAttribute("data-theme-show", supported && Object.hasOwn(animations, "controls.show"));
+    this.#root.toggleAttribute("data-theme-hide", supported && Object.hasOwn(animations, "controls.hide"));
+  }
+
+  #syncErrorIcon() {
+    const shown = !this.#parts.error.hidden && this.#sections.theme_animations?.slots?.includes("error") === true;
+    if (shown && this.#themeStage === null) {
+      this.#createAnimator();
+    }
+    this.#themeStage?.showError(shown);
+  }
+
+  #applyAnimations() {
+    if (this.#ui === null || !this.#connected || this.#sections.animation === undefined
+      || typeof this.#root.animate !== "function") {
+      return;
+    }
+    if (this.#themeAnimator === null) {
+      this.#createAnimator();
+    }
+    try {
+      this.#themeAnimator.update(this.#sections.animation, this.#sections.theme_animations?.animations,
+        this.#sections.modes?.chrome_visible);
+    } catch (error) {
+      this.#reportUiError(error);
+    }
   }
 
   #applyThemeLayout() {
@@ -1693,7 +1847,7 @@ export class LuxPlayerElement extends HTMLElement {
     ui.addEventListener("frame", this.#frameListener);
     ui.addEventListener("effect", this.#effectListener);
     this.#presentationController.attach();
-    this.#observeAdLayout();
+    this.#observeLayout();
     this.#root.setAttribute("data-layout", layout);
     this.#createCaptionLayer();
     this.#restoreControls(ui);
@@ -1836,12 +1990,21 @@ export class LuxPlayerElement extends HTMLElement {
     this.#ui = null;
     this.#mirrorWanted = false;
     this.#unwatchEnvironment();
+    this.#themeAnimator?.reset();
+    this.#themeStage?.showError(false);
+    delete this.#sections.animation;
+    delete this.#sections.theme_animations;
+    this.#markThemeMotion();
     this.#disposeCaptionLayer();
     ui.removeEventListener("frame", this.#frameListener);
     ui.removeEventListener("effect", this.#effectListener);
     this.#presentationController.detach();
-    this.#adLayoutObserver?.disconnect();
-    this.#adLayoutObserver = null;
+    this.#layoutObserver?.disconnect();
+    this.#layoutObserver = null;
+    if (this.#fitFrame !== null) {
+      globalThis.cancelAnimationFrame?.(this.#fitFrame);
+      this.#fitFrame = null;
+    }
     if (this.#playheadFrame !== null) {
       globalThis.cancelAnimationFrame?.(this.#playheadFrame);
       this.#playheadFrame = null;
@@ -1961,7 +2124,7 @@ export class LuxPlayerElement extends HTMLElement {
     const rotateHint = element("div", { part: "rotate-hint", class: "rotate-hint", role: "status", hidden: "" });
     const topRegions = element("div", { class: "region-host", dir: "ltr" });
     const centreRegions = element("div", { class: "region-host", dir: "ltr" });
-    const root = element("div", { part: "root", class: "root", tabindex: "0", role: "group", "data-controls": "visible" }, [
+    const root = element("div", { id: "root", part: "root", class: "root", tabindex: "0", role: "group", "data-controls": "visible" }, [
       surface, captions, overlay, spinnerIcon, error, adBand, stats, rotateHint, topRegions, centreRegions, controls, menu,
       adContainer, politeLive, assertiveLive,
     ]);
@@ -2005,6 +2168,7 @@ export class LuxPlayerElement extends HTMLElement {
     this.#presentationController = new PresentationController({
       host: this,
       frame,
+      frameLabelledBy: root.id,
       video,
       canvas,
       setting: (key) => this.#setting(key),
@@ -2026,6 +2190,7 @@ export class LuxPlayerElement extends HTMLElement {
       picture: canvas,
       setting: (key) => this.#setting(key),
       filters: () => this.#themeFilters(),
+      effects: () => this.#videoEffects,
       playing: () => this.#sections.modes?.phase === "playing",
       droppedFrames: () => this.#droppedFrames(),
       fit: () => this.#root.getAttribute("data-fit") ?? "contain",
@@ -2102,6 +2267,9 @@ export class LuxPlayerElement extends HTMLElement {
     if (dirty.size === 0) {
       return;
     }
+    if (dirty.has("theme_animations")) {
+      this.#themeAnimator?.stop();
+    }
     const tabbingFromMenu = this.#parts.menu.inert;
     if (dirty.has("size")) {
       this.#applySize();
@@ -2113,6 +2281,12 @@ export class LuxPlayerElement extends HTMLElement {
       this.#redrawIcons();
     }
     const focused = this.#root.getRootNode().activeElement;
+    if (dirty.has("theme_animations")) {
+      this.#markThemeMotion();
+    }
+    if (dirty.has("theme_animations") || dirty.has("theme_icons")) {
+      this.#syncErrorIcon();
+    }
     if (dirty.has("layout")) {
       this.#applyThemeLayout();
     }
@@ -2137,6 +2311,9 @@ export class LuxPlayerElement extends HTMLElement {
     if (dirty.has("menu") || dirty.has("controls")) {
       this.#renderMenu();
     }
+    if (dirty.has("layout") || dirty.has("controls") || dirty.has("modes")) {
+      this.#fitThemeLayout();
+    }
     if (dirty.has("menu") || dirty.has("controls") || dirty.has("modes")) {
       this.#syncCaptions();
     }
@@ -2152,6 +2329,9 @@ export class LuxPlayerElement extends HTMLElement {
     this.#renderStats();
     this.#syncPlayheadLoop();
     this.#glass.refresh();
+    if (["animation", "theme_animations", "theme_icons", "layout", "controls", "modes"].some((name) => dirty.has(name))) {
+      this.#applyAnimations();
+    }
   }
 
   #applySize() {
@@ -2226,14 +2406,45 @@ export class LuxPlayerElement extends HTMLElement {
     this.#ambient.setRequested(this.#connected && modes.video_fill_mode === "ambient");
   }
 
-  #observeAdLayout() {
+  #fitThemeLayout() {
+    if (!this.#themeLayout.active) {
+      return;
+    }
+    const focused = this.#root.getRootNode().activeElement;
+    this.#themeLayout.fit(this.#root, this.#parts.controls, this.#visibleHeight());
+    if (focused !== null && focused !== undefined && focused.isConnected && focused !== this.#root.getRootNode().activeElement) {
+      focused.focus({ preventScroll: true });
+    }
+  }
+
+  #visibleHeight() {
+    const clipped = this.#frame.hasAttribute("data-sized") && !this.#frame.hasAttribute("data-fullscreen");
+    return clipped ? Math.min(this.#root.clientHeight, this.clientHeight) : this.#root.clientHeight;
+  }
+
+  #observeLayout() {
     if (typeof globalThis.ResizeObserver !== "function") {
       return;
     }
-    this.#adLayoutObserver?.disconnect();
-    this.#adLayoutObserver = new globalThis.ResizeObserver(() => this.#syncAdInset());
-    this.#adLayoutObserver.observe(this.#parts.controls);
-    this.#adLayoutObserver.observe(this.#root);
+    this.#layoutObserver?.disconnect();
+    this.#layoutObserver = new globalThis.ResizeObserver(() => this.#scheduleFit());
+    for (const node of [this, this.#parts.controls, this.#root, this.#parts.time, this.#parts.timeSecondary,
+      this.#parts.statsButton, this.#parts.pipButton]) {
+      this.#layoutObserver.observe(node);
+    }
+  }
+
+  #scheduleFit() {
+    this.#syncAdInset();
+    if (this.#fitFrame !== null || typeof globalThis.requestAnimationFrame !== "function") {
+      return;
+    }
+    this.#fitFrame = globalThis.requestAnimationFrame(() => {
+      this.#fitFrame = null;
+      this.#fitThemeLayout();
+      this.#syncAdInset();
+      this.#syncCaptions();
+    });
   }
 
   #syncAdInset() {
@@ -2256,6 +2467,7 @@ export class LuxPlayerElement extends HTMLElement {
         category: errorCategory(failure.code), code: failure.code,
       });
     }
+    this.#syncErrorIcon();
   }
 
   #renderAdBand(ad) {
