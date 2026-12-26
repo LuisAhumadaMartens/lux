@@ -410,6 +410,18 @@ if(LUX_BUILD_TESTS)
   lux_target_options(ffmpeg_decoder_test)
   gtest_discover_tests(ffmpeg_decoder_test TEST_PREFIX "ffmpeg_decoder_test.")
 
+  add_executable(ffmpeg_decoder_memory_test ffmpeg_decoder_memory_test.cc)
+  target_include_directories(ffmpeg_decoder_memory_test PRIVATE
+    "${PROJECT_SOURCE_DIR}/test/umbra/codec")
+  target_compile_definitions(ffmpeg_decoder_memory_test PRIVATE
+    "LUX_DECODER_REGRESSION_DIR=\"${PROJECT_SOURCE_DIR}/test/fuzz/ffmpeg_decoder_fuzzer/regressions\"")
+  target_link_libraries(ffmpeg_decoder_memory_test PRIVATE
+    penumbra_desktop_decode_testing absl::strings
+    GTest::gmock GTest::gtest_main)
+  lux_target_options(ffmpeg_decoder_memory_test)
+  gtest_discover_tests(ffmpeg_decoder_memory_test
+    TEST_PREFIX "ffmpeg_decoder_memory_test.")
+
   add_executable(ffmpeg_decoder_conformance_test
     ffmpeg_decoder_conformance_test.cc)
   target_link_libraries(ffmpeg_decoder_conformance_test PRIVATE

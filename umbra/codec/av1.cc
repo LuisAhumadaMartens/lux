@@ -302,6 +302,26 @@ absl::StatusOr<std::optional<Av1SequenceHeader>> FindAv1SequenceHeader(
   return std::optional<Av1SequenceHeader>();
 }
 
+std::optional<Av1SequenceHeader> NextAv1SequenceHeader(Bytes& obus) {
+  while (!obus.empty()) {
+    const absl::StatusOr<Obu> obu = ReadObu(obus);
+    if (!obu.ok()) {
+      break;
+    }
+    obus = obus.subspan(obu->total_size);
+    if (obu->type != kAv1SequenceHeaderObu) {
+      continue;
+    }
+    const absl::StatusOr<Av1SequenceHeader> header =
+        ParseSequenceHeaderPayload(obu->payload);
+    if (header.ok()) {
+      return *header;
+    }
+  }
+  obus = {};
+  return std::nullopt;
+}
+
 absl::StatusOr<Av1Config> ParseAv1C(Bytes record) {
   RecordReader reader(record, "av1C");
   Av1Config config;

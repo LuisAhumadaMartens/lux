@@ -34,6 +34,7 @@ using decode_test::DecodeOutput;
 using decode_test::Digests;
 using decode_test::Load;
 using decode_test::Session;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 
 struct Vector {
@@ -122,11 +123,18 @@ TEST(Dav1dDecodeTest, RefusesAStreamLargerThanThePixelLimit) {
   auto& video = std::get<VideoInfo>(understated.info.format);
   video.coded_width = 16;
   video.coded_height = 16;
+  const Session configured("dav1d", understated, options);
+  EXPECT_EQ(configured.Status().code(), absl::StatusCode::kUnimplemented);
+  EXPECT_THAT(configured.Status().message(), HasSubstr("LUX-4001"));
+  EXPECT_THAT(configured.Status().message(), HasSubstr("160 by 96"));
+  understated.info.codec_config = {};
   const Session session("dav1d", understated, options);
   ASSERT_TRUE(session.Status().ok()) << session.Status();
   const DecodeOutput output = session.Run(understated.samples);
   EXPECT_THAT(output.video, IsEmpty());
-  EXPECT_FALSE(output.errors.empty());
+  ASSERT_FALSE(output.errors.empty());
+  EXPECT_THAT(output.errors.front().status.message(), HasSubstr("LUX-4001"));
+  EXPECT_EQ(output.errors.front().recovery, RecoveryHint::kFatal);
 }
 
 TEST(Dav1dDecodeTest, DecodesAStreamExactlyAtThePixelLimit) {

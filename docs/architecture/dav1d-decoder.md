@@ -24,7 +24,7 @@ for AV1 when only software is offered.
 | `decode.av1.apply_film_grain` | `av1_apply_film_grain` | true | `Dav1dSettings::apply_grain` |
 | `decode.av1.max_frame_delay` | `av1_max_frame_delay` | 0 | `Dav1dSettings::max_frame_delay`, 0 to 256; 0 is dav1d's automatic choice and 1 is low latency |
 | none yet | `av1_operating_point` | 0 | `Dav1dSettings::operating_point`, 0 to 31, for scalable streams |
-| none yet | `max_video_pixels` | 35,651,584 | `Dav1dSettings::frame_size_limit`, 1 to 4,294,967,295; dav1d refuses a larger frame before it allocates the picture. A stream whose `VideoInfo` states a larger coded picture, or a width or height above the square root of eight times the limit (16,888 by default), is refused with `LUX-4001`. The default is the largest picture of AV1 levels 6.0 to 6.3 |
+| none yet | `max_video_pixels` | 35,651,584 | `Dav1dSettings::frame_size_limit`, 1 to 4,294,967,295; dav1d refuses a larger frame before it allocates the picture. A stream whose `VideoInfo` states a larger coded picture, or a width or height above the square root of eight times the limit (16,888 by default), is refused with `LUX-4001`, and so is one whose AV1 sequence header does, in the codec configuration or in a sample ([picture guard](ffmpeg-decoders.md#picture-guard)). The default is the largest picture of AV1 levels 6.0 to 6.3 |
 
 Only the highest spatial layer of a scalable stream is output (`all_layers` is off). Values outside the ranges make
 `CreateDecoder` fail with `kInvalidArgument`.
@@ -39,7 +39,9 @@ Only the highest spatial layer of a scalable stream is output (`all_layers` is o
   every frame in flight and blocks forever on a truncated frame. The corruption tests found this.
 - **Configuration.** The `configOBUs` of an `av1C` record, parsed by `umbra::codec::ParseAv1C`, are sent before the first
   sample and again after every flush, because MP4 samples need not repeat the sequence header. A configuration change in
-  place is accepted when the codec is the same and sends changed `configOBUs` first.
+  place is accepted when the codec is the same and sends changed `configOBUs` first. The decoder keeps the new
+  `configOBUs` before it checks the sample that carries them against the picture limit, so a flush after a refused
+  sample sends the configuration the stream now has.
 - **Flush.** `Flush` calls `dav1d_flush`, sends the `configOBUs` again and emits a grant under the new ticket. No picture
   of the old ticket follows.
 - **Film grain.** dav1d applies grain to the output pictures by default. With `apply_film_grain` false the pictures are the
