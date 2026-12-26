@@ -47,7 +47,6 @@
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/video/ambient_fill.h"
-#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/desktop/video/sdl_session.h"
 #include "penumbra/desktop/video/window_presenter.h"
@@ -95,6 +94,7 @@
 
 #include "absl/strings/str_cat.h"
 #include "penumbra/desktop/caption_preferences_mac.h"
+#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/presenter.h"
 #endif
 
