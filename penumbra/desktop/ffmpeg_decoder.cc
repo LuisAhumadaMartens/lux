@@ -30,7 +30,6 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
-#include "umbra/codec/nal_unit.h"
 
 extern "C" {
 #include "libavcodec/avcodec.h"
@@ -61,10 +60,6 @@ bool IsVideo(CodecId codec) {
   return codec == CodecId::kH264 || codec == CodecId::kHevc ||
          codec == CodecId::kVp8 || codec == CodecId::kVp9 ||
          codec == CodecId::kTheora || codec == CodecId::kAv1;
-}
-
-bool AcceptsNewExtradata(CodecId codec) {
-  return codec == CodecId::kH264 || codec == CodecId::kHevc;
 }
 
 std::optional<AVRational> ToAvRational(Rational value) {
@@ -166,11 +161,13 @@ absl::Status FfmpegDecoder::Open(const AVCodec& codec,
   if (!time_base.has_value()) {
     return DecoderInitializationError("the stream time base is out of range");
   }
-  auto extradata = FfmpegExtradata(info);
-  if (!extradata.ok()) {
-    return extradata.status();
+  max_video_pixels_ = options.max_video_pixels;
+  auto stream = FfmpegConfig(info, max_video_pixels_);
+  if (!stream.ok()) {
+    return stream.status();
   }
-  extradata_ = *std::move(extradata);
+  extradata_ = std::move(stream->extradata);
+  nal_length_size_ = stream->nal_length_size;
 
   context_.reset(avcodec_alloc_context3(&codec));
   packet_.reset(av_packet_alloc());
@@ -193,7 +190,6 @@ absl::Status FfmpegDecoder::Open(const AVCodec& codec,
     frame_rate_ = video->frame_rate;
     context_->thread_count = options.video_threads;
     context_->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
-    max_video_pixels_ = options.max_video_pixels;
     context_->max_pixels =
         max_video_pixels_ +
         (kBufferAlignmentSlack * MaxVideoDimension(max_video_pixels_));
@@ -268,13 +264,13 @@ absl::Status FfmpegDecoder::CheckConfigChange(const StreamInfo& from,
     return absl::UnimplementedError(
         "a codec change needs a new decoder instance");
   }
-  const auto before = FfmpegExtradata(from);
-  const auto after = FfmpegExtradata(to);
+  const auto before = FfmpegConfig(from, max_video_pixels_);
+  const auto after = FfmpegConfig(to, max_video_pixels_);
   if (!after.ok()) {
     return after.status();
   }
-  if (before.ok() && *before != *after &&
-      (!AcceptsNewExtradata(to.codec) || hardware_frame_wrapper_ != nullptr)) {
+  if (before.ok() && before->extradata != after->extradata &&
+      (!CarriesNalUnits(to.codec) || hardware_frame_wrapper_ != nullptr)) {
     return absl::UnimplementedError(
         "this decoder cannot take a new configuration in place");
   }
@@ -282,49 +278,51 @@ absl::Status FfmpegDecoder::CheckConfigChange(const StreamInfo& from,
 }
 
 absl::Status FfmpegDecoder::ApplyConfigChange(
-    AVPacket& packet, std::vector<uint8_t>& new_extradata) {
+    std::vector<uint8_t>& parameter_sets) {
   if (!config_pending_) {
     return absl::OkStatus();
   }
   if (const auto* video = std::get_if<VideoInfo>(&info_.format)) {
     frame_rate_ = video->frame_rate;
   }
-  auto extradata = FfmpegExtradata(info_);
-  if (!extradata.ok() || *extradata == extradata_ || extradata->empty() ||
-      !AcceptsNewExtradata(info_.codec)) {
+  if (!CarriesNalUnits(info_.codec)) {
     return absl::OkStatus();
   }
-  uint8_t* side = av_packet_new_side_data(&packet, AV_PKT_DATA_NEW_EXTRADATA,
-                                          extradata->size());
-  if (side == nullptr) {
-    return StatusFromAvError(AVERROR(ENOMEM), "av_packet_new_side_data");
+  auto stream = FfmpegConfig(info_, max_video_pixels_);
+  if (!stream.ok()) {
+    return stream.status();
   }
-  std::ranges::copy(*extradata,
-                    std::span<uint8_t>(side, extradata->size()).begin());
-  new_extradata = *std::move(extradata);
+  if (!info_.codec_config.empty() ||
+      info_.nal_unit_framing != NalUnitFraming::kUnspecified) {
+    nal_length_size_ = stream->nal_length_size;
+  }
+  if (stream->extradata != extradata_) {
+    parameter_sets = std::move(stream->extradata);
+  }
   return absl::OkStatus();
 }
 
 absl::Status FfmpegDecoder::PreparePacketData(
-    const EncodedSample& sample, std::vector<uint8_t>& owned_data,
-    std::span<const uint8_t>& data) const {
+    const EncodedSample& sample, std::span<const uint8_t> parameter_sets,
+    std::vector<uint8_t>& owned_data, std::span<const uint8_t>& data) const {
   data = sample.data.span();
-  if ((info_.codec == CodecId::kH264 || info_.codec == CodecId::kHevc) &&
-      info_.nal_unit_framing == NalUnitFraming::kAnnexB) {
-    if (info_.codec_config.empty() && extradata_.empty()) {
+  if (CarriesNalUnits(info_.codec)) {
+    auto guarded = GuardedAccessUnit(info_.codec, data, nal_length_size_,
+                                     max_video_pixels_);
+    if (!guarded.ok()) {
+      return guarded.status();
+    }
+    if (guarded->empty()) {
+      data = {};
       return absl::OkStatus();
     }
-    if (info_.nal_length_size < 1 || info_.nal_length_size > 4) {
-      return CorruptSampleError("an invalid NAL length size");
-    }
-    auto converted =
-        umbra::codec::AnnexBToLengthPrefixed(data, info_.nal_length_size);
-    if (!converted.ok()) {
-      return CorruptSampleError("an invalid Annex B NAL sample");
-    }
-    owned_data = std::move(*converted);
+    owned_data.assign(parameter_sets.begin(), parameter_sets.end());
+    owned_data.insert(owned_data.end(), guarded->begin(), guarded->end());
     data = owned_data;
     return absl::OkStatus();
+  }
+  if (info_.codec == CodecId::kAv1) {
+    return CheckAv1PixelLimit(data, max_video_pixels_);
   }
   if (info_.codec == CodecId::kAac && info_.aac_framing == AacFraming::kAdts) {
     constexpr size_t kAdtsHeaderSize = 7;
@@ -382,13 +380,21 @@ absl::Status FfmpegDecoder::Decode(const EncodedSample& sample) {
     info_ = *sample.config_change;
     config_pending_ = true;
   }
+  std::vector<uint8_t> parameter_sets;
+  absl::Status prepared = ApplyConfigChange(parameter_sets);
+  if (!prepared.ok()) {
+    return prepared;
+  }
   std::vector<uint8_t> owned_data;
   std::span<const uint8_t> data;
-  absl::Status prepared_data = PreparePacketData(sample, owned_data, data);
-  if (!prepared_data.ok()) {
-    return prepared_data;
+  prepared = PreparePacketData(sample, parameter_sets, owned_data, data);
+  if (!prepared.ok()) {
+    return prepared;
   }
   if (data.empty()) {
+    if (info_.codec == CodecId::kHevc) {
+      return absl::OkStatus();
+    }
     return CorruptSampleError("an empty sample");
   }
   if (data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
@@ -405,11 +411,6 @@ absl::Status FfmpegDecoder::Decode(const EncodedSample& sample) {
   packet->duration = duration == AV_NOPTS_VALUE ? 0 : duration;
   if (sample.key_frame) {
     packet->flags |= AV_PKT_FLAG_KEY;
-  }
-  std::vector<uint8_t> new_extradata;
-  auto prepared = ApplyConfigChange(*packet, new_extradata);
-  if (!prepared.ok()) {
-    return prepared;
   }
   prepared = AttachTrim(*packet, sample);
   if (!prepared.ok()) {
@@ -429,8 +430,8 @@ absl::Status FfmpegDecoder::Decode(const EncodedSample& sample) {
   if (sent < 0) {
     return StatusFromAvError(sent, "avcodec_send_packet");
   }
-  if (!new_extradata.empty()) {
-    extradata_ = std::move(new_extradata);
+  if (!parameter_sets.empty()) {
+    extradata_ = std::move(parameter_sets);
   }
   config_pending_ = false;
   return received;

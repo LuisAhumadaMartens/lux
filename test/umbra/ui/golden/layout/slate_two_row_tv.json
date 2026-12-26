@@ -55,6 +55,7 @@
                 "settings",
                 "mute",
                 "volume",
+                "pip",
                 "fullscreen",
                 "cast"
               ]

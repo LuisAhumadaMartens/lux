@@ -79,6 +79,13 @@ length that overruns the data and a stream without a start code are errors. `Avc
 `HevcConfigFromAnnexB` build `avcC` and `hvcC` configuration from the in-band parameter sets of an MPEG-TS
 stream, dropping duplicates.
 
+### Picture guard
+
+`H264SpsCodedPictureSize` and `HevcSpsCodedPictureSize` read only the coded size of a sequence parameter set, and
+`GuardNalUnits`, `GuardParameterSets` and `CheckAv1PictureLimit` use them to refuse a stream whose pictures are
+larger than a decoder may allocate. They are stricter than the parsers above on purpose and are described with the
+decoders they protect, under [picture guard](ffmpeg-decoders.md#picture-guard). `picture_guard_fuzzer` covers them.
+
 ## Codec strings
 
 `FormatCodecString` and `ParseCodecString` convert between `CodecDescription` and the strings below.

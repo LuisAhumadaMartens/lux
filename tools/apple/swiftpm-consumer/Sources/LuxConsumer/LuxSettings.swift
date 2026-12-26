@@ -1037,6 +1037,10 @@ public enum LuxSettings {
         "ui.controls.volume_step",
         allowedValues: "a finite number from 0 to 1"
     )
+    public static let uiDoubleTapSeekDevices = LuxSettingKey<[String]>.list(
+        "ui.double_tap_seek.devices",
+        allowedValues: "a comma-separated list of: touch, phone, tablet, desktop, tv"
+    )
     public static let uiDoubleTapSeekEnabled = LuxSettingKey<Bool>.boolean(
         "ui.double_tap_seek.enabled",
         allowedValues: "true or false"

@@ -224,7 +224,7 @@ Track events carry the track identifier and DRM session events the session as JS
 
 ## C ABI functions
 
-The JNI sources call 112 C ABI functions. These are not called.
+The JNI sources call 113 C ABI functions. These are not called.
 
 | C ABI function | Reason |
 |---|---|

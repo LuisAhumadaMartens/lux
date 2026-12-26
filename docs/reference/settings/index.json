@@ -1190,6 +1190,13 @@
       "type": "double",
       "url": "reference/settings/ui/#ui.controls.volume_step"
     },
+    "ui.double_tap_seek.devices": {
+      "default": [
+        "touch"
+      ],
+      "type": "string_list",
+      "url": "reference/settings/ui/#ui.double_tap_seek.devices"
+    },
     "ui.double_tap_seek.enabled": {
       "default": true,
       "type": "boolean",

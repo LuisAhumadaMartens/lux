@@ -296,6 +296,10 @@ public final class LuxUI {
         frameObservers[id] = nil
     }
 
+    func setting(for key: String) throws -> String {
+        try player.setting(for: key)
+    }
+
     public init(
         player: LuxPlayer, layout: LuxUILayout = .desktop,
         rightToLeft: Bool = Locale.current.language.characterDirection == .rightToLeft
@@ -358,6 +362,11 @@ public final class LuxUI {
 
     public func notifyPresentation(_ presentation: LuxUIPresentation) throws {
         try Self.check(lux_ui_notify_presentation(handle, presentation.rawValue))
+        deliverFrame()
+    }
+
+    public func reportPresentationAvailable(_ presentation: LuxUIPresentation, _ available: Bool) throws {
+        try Self.check(lux_ui_report_presentation_available(handle, presentation.rawValue, available ? 1 : 0))
         deliverFrame()
     }
 

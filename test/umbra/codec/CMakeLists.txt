@@ -4,6 +4,7 @@ add_executable(umbra_codec_unittests
   codec_string_test.cc
   hevc_test.cc
   nal_unit_test.cc
+  picture_guard_test.cc
   vp9_av1_test.cc)
 target_link_libraries(umbra_codec_unittests PRIVATE
   umbra::codec GTest::gtest_main GTest::gmock)

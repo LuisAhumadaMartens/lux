@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +31,26 @@ namespace {
 
 constexpr int64_t kMaxFuzzPixels = 2097152;
 constexpr size_t kMaxSampleBytes = size_t{1} << 20;
+constexpr unsigned kHevcBit = 1;
+constexpr unsigned kFramingShift = 1;
+constexpr unsigned kFramingMask = 3;
+constexpr unsigned kConfigBit = 8;
+constexpr std::array<uint8_t, 4> kNalLengthSizes = {0, 4, 2, 1};
+
+struct FuzzInput {
+  std::span<const uint8_t> codec_config;
+  std::span<const uint8_t> sample;
+};
+
+FuzzInput SplitInput(std::span<const uint8_t> bytes, bool configured) {
+  if (!configured || bytes.size() < 2) {
+    return {.codec_config = {}, .sample = bytes};
+  }
+  const size_t declared = (size_t{bytes[0]} << 8U) | bytes[1];
+  const size_t length = std::min(declared, bytes.size() - 2);
+  return {.codec_config = bytes.subspan(2, length),
+          .sample = bytes.subspan(2 + length)};
+}
 
 class FuzzCallbacks final : public penumbra::DecoderCallbacks {
  public:
@@ -77,7 +98,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   }
   av_log_set_level(AV_LOG_QUIET);
   const std::span<const uint8_t> input(data, size);
-  const bool hevc = (input.front() & 1U) != 0;
+  const unsigned selector = input.front();
+  const bool hevc = (selector & kHevcBit) != 0;
+  const uint8_t nal_length_size =
+      kNalLengthSizes.at((selector >> kFramingShift) & kFramingMask);
+  const FuzzInput parts =
+      SplitInput(input.subspan(1), (selector & kConfigBit) != 0);
   const AVCodecID av_codec = hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264;
   const penumbra::CodecId codec =
       hevc ? penumbra::CodecId::kHevc : penumbra::CodecId::kH264;
@@ -89,7 +115,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   penumbra::StreamInfo info;
   info.track_id = 1;
   info.codec = codec;
-  info.nal_unit_framing = penumbra::NalUnitFraming::kAnnexB;
+  info.nal_unit_framing = nal_length_size == 0
+                              ? penumbra::NalUnitFraming::kAnnexB
+                              : penumbra::NalUnitFraming::kLengthPrefixed;
+  info.nal_length_size = nal_length_size;
+  info.codec_config = penumbra::SharedBytes::Copy(parts.codec_config);
   info.time_base = penumbra::Rational::Of(1, 90000);
   penumbra::VideoInfo video;
   video.coded_width = 16;
@@ -117,7 +147,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     return 0;
   }
 
-  const auto bytes = input.subspan(1);
+  const std::span<const uint8_t> bytes = parts.sample;
   penumbra::EncodedSample sample{};
   sample.track_id = 1;
   sample.key_frame = true;

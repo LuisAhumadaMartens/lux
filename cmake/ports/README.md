@@ -45,11 +45,14 @@ The FFmpeg overlay narrows the build to the components and licence conditions re
 [ADR-0014](../../docs/adr/0014-dependency-and-licensing-policy.md). Its source pin and the host-only `ffmpeg-bin2c`
 overlay both use FFmpeg 9.1; the host tool follows the baseline vcpkg recipe. Keep their source pins aligned.
 
-`0052-enforce-max-pixels-in-h264-and-hevc-sps.patch` is the one change to FFmpeg's decoding behaviour. It makes the
-H.264 and HEVC sequence parameter set parsers honour `AVCodecContext::max_pixels`. Stock FFmpeg checks that limit
-only when a frame buffer is requested, after it has sized its per-picture tables from the declared picture, so the
-limit alone does not bound memory ([FFmpeg decoders](../../docs/architecture/ffmpeg-decoders.md)). Drop the patch
-when an FFmpeg release enforces `max_pixels` in both parsers, and keep it when updating the source pin until then.
+No patch of the overlay changes how FFmpeg decodes. Eleven are the build and packaging fixes of the vcpkg recipe
+(`configure`, assembler syntax, Windows headers and the prebuilt `bin2c`), and
+`0040-ffmpeg-add-av_stream_get_first_dts-for-chromium.patch`, also from the recipe, adds one accessor to libavformat.
+Keep it that way: Lux bounds decoder memory in its own code, with the
+[picture guard](../../docs/architecture/ffmpeg-decoders.md#picture-guard) in front of the H.264 and HEVC decoders,
+instead of patching FFmpeg. That guard depends on how FFmpeg's H.264 and HEVC decoders split and parse parameter
+sets, so repeat its audit of those source files, and run `ffmpeg_decoder_memory_test`, whenever the source pin
+changes.
 
 ## `curl`
 

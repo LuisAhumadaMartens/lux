@@ -42,6 +42,10 @@ export function controlsSection(overrides = {}) {
         label_key: "control.settings", icon_token: "icon.settings",
       }),
       item({
+        control_id: 10, name: "pip", kind: "toggle_button", role: "button", slot: "trailing", visible: false, enabled: false,
+        focusable: false, pressed: false, label_key: "control.pip", icon_token: "icon.pip",
+      }),
+      item({
         control_id: 6, name: "fullscreen", kind: "toggle_button", role: "button", slot: "trailing", pressed: false,
         label_key: "control.fullscreen", icon_token: "icon.fullscreen_enter",
       }),
@@ -137,6 +141,26 @@ export class FakeLuxUi extends EventTarget {
     this.calls.push(["presentation", mode]);
   }
 
+  reportPresentationAvailable(mode, available) {
+    if (mode !== "PICTURE_IN_PICTURE") {
+      return;
+    }
+    this.pictureInPictureAvailable = available;
+    const items = this.sections.controls?.items ?? [];
+    if (items.some((item) => item.name === "pip" && item.visible !== available)) {
+      this.update({ controls: { items } });
+    }
+  }
+
+  offerPictureInPicture() {
+    const available = this.pictureInPictureAvailable === true;
+    for (const item of this.sections.controls?.items ?? []) {
+      if (item.name === "pip") {
+        Object.assign(item, { visible: available, enabled: available, focusable: available });
+      }
+    }
+  }
+
   reportAdEvent(event) {
     this.calls.push(["ad", event.type]);
   }
@@ -182,6 +206,7 @@ export class FakeLuxUi extends EventTarget {
       this.sections.size = structuredClone({ ...this.sections.size, ...patch.size });
       this.pendingChanged |= SIZE_CHANGED;
     }
+    this.offerPictureInPicture();
     this.emitFrame();
   }
 
@@ -195,6 +220,7 @@ export class FakeLuxUi extends EventTarget {
       this.sections.size = structuredClone(sections.size);
       this.pendingChanged |= SIZE_CHANGED;
     }
+    this.offerPictureInPicture();
     this.emitFrame();
   }
 

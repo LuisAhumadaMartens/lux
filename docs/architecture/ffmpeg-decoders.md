@@ -185,25 +185,26 @@ Decoded events may therefore arrive on any thread, as the contract allows.
 - **Frame size.** A coded picture may hold at most `DesktopDecoderOptions::max_video_pixels` luma samples, and neither
   its width nor its height may exceed the square root of eight times that number. Both rules are the level limits of
   H.264 (A.3.1) and HEVC (A.4.1). The default is 35,651,584, the largest picture that level 6.2 of H.264 and of HEVC
-  allows (8192 by 4352), which bounds either dimension at 16,888. The value must be from 1 to 4,294,967,295. Three
-  checks apply the limit:
+  allows (8192 by 4352), which bounds either dimension at 16,888. The value must be from 1 to 4,294,967,295. Four
+  checks apply the limit, the first two before FFmpeg sees a byte:
   - A stream whose `VideoInfo` states a coded picture outside the limit is refused with `LUX-4001` when the decoder is
     created or when a sample carries such a configuration change, so an honest large stream fails with a clear error.
+  - The [picture guard](#picture-guard) reads the coded size from every H.264 and HEVC sequence parameter set, in the
+    codec configuration and in each sample, and refuses a set outside the limit with `LUX-4001`. This is the check
+    that bounds memory: stock FFmpeg sizes its per-picture tables, and every HEVC picture parameter set, from the
+    declared picture as soon as it parses the parameter sets, so a sample of under a kilobyte that declares 16248 by
+    16248 holds more than 1 GB without one frame.
   - The decoder installs a `get_buffer2` callback that refuses the frame buffer of any picture outside the limit. It
     compares the coded size, so the answer is exact and the same on every platform. VideoToolbox allocates its own
     frames and does not pass through the callback.
   - The codec context's `max_pixels` is the limit plus 63 columns of the tallest picture allowed. FFmpeg rounds the
     width up to its buffer alignment, 16 columns on arm64 and 64 on x86-64, before its own frame-buffer check, and
     without the allowance that check would refuse some pictures inside the limit on one platform and not on another.
-    Stock FFmpeg applies `max_pixels` to H.264 and HEVC only when a frame buffer is requested, after the decoder has
-    sized its per-picture tables and every HEVC picture parameter set from the declared picture, so a sample of under
-    a kilobyte that declares 16248 by 16248 could hold about 2 GB without one frame. The overlay port therefore
-    carries `0052-enforce-max-pixels-in-h264-and-hevc-sps.patch`, which applies `max_pixels` where the sequence
-    parameter set is parsed: an oversized set is rejected there, no parameter set or slice can refer to it, and
-    nothing is sized from it. The other FFmpeg video decoders check `max_pixels` when they adopt new dimensions.
+    FFmpeg applies `max_pixels` to H.264 and HEVC only when a frame buffer is requested, which is too late to bound
+    memory on its own; the other FFmpeg video decoders check it when they adopt new dimensions.
 
-  A stream that understates its size reaches FFmpeg and decodes to nothing: H.264 reports each sample as corrupt, and
-  HEVC drops the slices of a rejected parameter set without an error.
+  A stream whose container understates its size is therefore refused with `LUX-4001` at its first oversized
+  parameter set, at creation when the codec configuration carries it and otherwise at the sample that does.
 - **Time.** Packet timestamps are in the stream's time base, so B-frame reordering produces frames with the
   presentation times of the samples that carried them. Frame times convert to microseconds with rounding to nearest. A
   frame without a duration takes the reciprocal of the stream's frame rate, and an audio buffer without a time follows
@@ -214,9 +215,11 @@ Decoded events may therefore arrive on any thread, as the contract allows.
 - **Zero copy.** A decoded `AVFrame` is moved into a reference-counted owner stored in `storage`, and the plane pointers
   point into it. Audio buffers are wrapped the same way, planar or interleaved, up to eight planes.
 - **Configuration change.** `StreamInfo` carried by `EncodedSample::config_change` is accepted in place when the codec is
-  unchanged and the configuration is unchanged, or when it is H.264 or HEVC, whose new parameter sets are passed as
-  `NEW_EXTRADATA` side data. A different codec, or a new AAC, Opus or FLAC configuration, makes the write return
-  `kUnimplemented`, and the chain [drains and replaces the decoder](decoder-chain.md#configuration-changes).
+  unchanged and the configuration is unchanged, or when it is H.264 or HEVC. Their new parameter sets go through the
+  [picture guard](#picture-guard) and are then written in front of the sample that carries the change, so FFmpeg
+  meets them in the bitstream like any other parameter set. A different codec, or a new AAC, Opus or FLAC
+  configuration, makes the write return `kUnimplemented`, and the chain
+  [drains and replaces the decoder](decoder-chain.md#configuration-changes).
 - **Errors.** A corrupt sample is a `PortError` with `kDataLoss`, category `kDecode` and hint `kTransient`, and the decoder
   goes on with the next sample. A frame that FFmpeg flags as corrupt is dropped and reported the same way. A pixel or
   sample format that the frame descriptors cannot hold is `kUnimplemented` with category `kCapability` and hint `kFatal`.
@@ -226,11 +229,69 @@ Decoded events may therefore arrive on any thread, as the contract allows.
 
 ### Codec configuration
 
-`StreamInfo::codec_config` holds the record that the container carries, and `FfmpegExtradata` turns it into what
-libavcodec expects. H.264, HEVC and AAC pass `avcC`, `hvcC` and `AudioSpecificConfig` unchanged. Annex B NAL units are converted to the declared length-prefixed form when codec configuration is present or retained by the decoder; otherwise they pass through as Annex B. ADTS AAC headers are removed before decode. Vorbis and Theora pass their validated Matroska Xiph-laced headers unchanged. Opus accepts an `OpusHead`or a `dOps` payload, which `umbra::codec::ParseDOps` validates and the port rewrites as an `OpusHead`. FLAC accepts a
-34-byte STREAMINFO, a `dfLa` payload or the `fLaC` header that Matroska carries, validated by `umbra::codec`, and
-passes the STREAMINFO block on. VP8, VP9, AC-3, E-AC-3 and MP3 need none. Annex B H.264 and
-HEVC need no configuration at all.
+`StreamInfo::codec_config` holds the record that the container carries, and `FfmpegConfig` turns it into what
+libavcodec expects. H.264 and HEVC always reach FFmpeg as Annex B: the [picture guard](#picture-guard) rewrites an
+`avcC` or `hvcC` record as the Annex B parameter sets it holds, and every sample as Annex B NAL units, whatever
+framing the stream declares. A stream without a configuration needs none. AAC passes its `AudioSpecificConfig`
+unchanged, and ADTS AAC headers are removed before decode. Vorbis and Theora pass their validated Matroska
+Xiph-laced headers unchanged. Opus accepts an `OpusHead` or a `dOps` payload, which `umbra::codec::ParseDOps`
+validates and the port rewrites as an `OpusHead`. FLAC accepts a 34-byte STREAMINFO, a `dfLa` payload or the `fLaC`
+header that Matroska carries, validated by `umbra::codec`, and passes the STREAMINFO block on. VP8, VP9, AC-3,
+E-AC-3 and MP3 need none.
+
+### Picture guard
+
+FFmpeg's `max_pixels` does not bound what its H.264 and HEVC decoders allocate, because they size their tables when
+they parse a sequence parameter set and check the limit only when they request a frame buffer. Lux carries no patch
+for this. `umbra/codec/picture_guard.h` reads the coded size of every sequence parameter set with Lux's own
+Exp-Golomb reader and refuses the stream before FFmpeg is given the bytes.
+
+A check in front of a decoder protects only if the decoder reads the same bytes in the same way. FFmpeg's H.264 and
+HEVC decoders are lenient in ways that would let a stream show one parameter set to a checker and another to the
+decoder, so the guard does not hand FFmpeg the stream as it arrived. It splits the stream into NAL units itself,
+inspects each one, and writes out Annex B that has exactly one reading. `GuardNalUnits` does this for a sample and
+`GuardParameterSets` for a codec configuration; `FfmpegDecoder` gives libavcodec nothing else.
+
+| What FFmpeg 9.1 would do | What the guard does |
+|--------------------------|---------------------|
+| Find a start code inside a length-prefixed NAL unit and decode what follows it as further NAL units | Splits the unit at every `00 00 01` itself and inspects each piece as a unit of its own, so a file that mixes the two framings still plays and nothing is hidden behind a start code. A piece that holds `00 00 02`, where FFmpeg cuts a unit short on one of its two paths and not on the other, is corrupt (`LUX-3001`) |
+| Parse a sample that looks like an `avcC` record as a new configuration, and switch between Annex B and length-prefixed reading from the bytes of a sample | Never gives FFmpeg a record or a length field: the extradata and every packet begin with a start code, and no `NEW_EXTRADATA` side data is sent |
+| Take the parameter sets of a record by their NAL unit type, so an SPS listed among the picture parameter sets is still an SPS | Inspects every unit of a record by its own NAL unit type, whichever list holds it |
+| Parse an H.264 SPS again from its raw bytes, emulation prevention bytes included, when the first parse fails | Refuses an H.264 SPS with an emulation prevention byte before its picture size as corrupt (`LUX-3001`), so both readings see the same bits. The fields in front of the size are short codes, so ordinary streams have no such byte there |
+| Read the chroma format of H.264 profile 144 and skip it for profiles 134, 135 and 139, unlike the current standard | Refuses those four profiles with `LUX-4001`; the capability table accepts none of them |
+| Take the size of an HEVC SPS on an enhancement layer from the video parameter set extension | Drops every HEVC NAL unit with a non-zero `nuh_layer_id`; FFmpeg decodes only the base layer by default, so output is unchanged |
+| Drop the zero bytes that trail a NAL unit | Drops them too, so the bytes it inspects are the bytes FFmpeg parses |
+
+The size readers, `H264SpsCodedPictureSize` and `HevcSpsCodedPictureSize`, parse only the fields in front of the
+picture size and fail closed: an SPS that they cannot read is refused as corrupt, never passed on unread. They bound
+each field as the standard does, so a value they accept is the value FFmpeg reads, and an SPS they refuse never
+reaches FFmpeg. The bounds carry the agreement: FFmpeg reads the short H.264 fields from a nine-bit table that is
+right for values up to 30, returns 31 for the codes of 31 to 34 and still consumes the true length of the code, so
+it differs from an exact reader only in values that FFmpeg then rejects or that the guard refuses first (an SPS id
+above 31). HEVC fields are read exactly by both. The coded size of H.264 counts macroblocks and doubles the height of a field-coded stream; that of
+HEVC is the declared luma size. A sample of a
+length-prefixed stream that does not fit its length fields but begins with a start code is read as Annex B, which
+keeps files that mislabel their framing playing; any other sample that does not fit is corrupt. Zero bytes in front
+of the first start code are accepted in a sample and in an Annex B configuration, as `SplitAnnexB` accepts them.
+
+A configuration change that carries no codec configuration and does not name its framing says nothing about the
+length fields, so the decoder keeps the length size it had; a change that names Annex B or a length size replaces it.
+
+Three limits of the guard are deliberate:
+
+- It reads sizes; it does not validate streams. Everything else in a parameter set is FFmpeg's to check.
+- It is written against FFmpeg 9.1. The table above comes from an audit of `h264_parse.c`, `h264_ps.c`, `h2645_parse.c`,
+  `h264dec.c`, `hevc/ps.c` and `hevc/hevcdec.c` at that version, and each of its first five rows has a test in
+  `ffmpeg_decoder_memory_test` that fails when the guard is bypassed. Repeat the audit when the FFmpeg source pin
+  changes ([overlay ports](../../cmake/ports/README.md)).
+- VP8, VP9 and Theora are not guarded here, because FFmpeg checks `max_pixels` when those decoders adopt new
+  dimensions.
+
+AV1 does not need the guard for memory, since [dav1d enforces its own limit](dav1d-decoder.md) and FFmpeg's AV1
+decoder, which Lux uses only with hardware decoding, allocates nothing from a sequence header. `CheckAv1PictureLimit`
+still reads every sequence header of the configuration and of each sample, in `Dav1dDecoder` and in `FfmpegDecoder`
+alike, so an oversized AV1 stream fails with the same `LUX-4001` message and at the same points as H.264 and HEVC. It
+skips a sequence header it cannot parse and stops at an OBU it cannot read; that data is the decoder's to refuse.
 
 ### Frame formats
 
@@ -257,13 +318,30 @@ blocking tests need no tool and no network). It covers:
 - corruption: 24 seeded mutations (bit flips, truncation, zero fill of one to four samples) per clip for nine decoders
   (single threaded, because FFmpeg's own frame threading reports a data race under ThreadSanitizer on corrupt H.264 input),
   which must neither crash nor stall, and must report only errors of the documented kinds. Under the `asan` preset this
-  catches memory errors in the wrapper and in libavcodec. `ffmpeg_decoder_fuzzer` sends one bounded arbitrary H.264 or
-  HEVC sample through `FfmpegDecoder` with a two-million-pixel frame limit, so that the reference pictures of a
-  legitimate large stream stay inside the fuzzer's 2048 MB budget. Its `regressions` directory holds three samples
-  of under 100 bytes that declare the largest picture FFmpeg accepts; without the limit they take 2.2 to 3.7 GB. The
-  fuzz preset builds only its decoder sources and FFmpeg's `avcodec` feature, without the desktop UI, renderer, HTTP
-  transport or full desktop port. The libFuzzer smoke and corpus replay cover both the decoder's sample-error path
-  and its frame output path.
+  catches memory errors in the wrapper and in libavcodec.
+
+`ffmpeg_decoder_memory_test` is a separate binary so that it can measure the peak resident memory of its own process
+(macOS and Linux; elsewhere only the refusals are asserted). It replays the five oversized-picture samples of the
+fuzz regression corpus, among them the 823-byte HEVC sample whose 64 picture parameter sets make stock FFmpeg hold
+about 1.4 GB on macOS, and crafted streams for the first five rows of the [picture guard](#picture-guard) table.
+Each must be refused with the documented error while the peak of the process stays less than 64 MB above its peak
+before the first attempt. The baseline is taken once for the process, not once for each attempt, because a peak is
+a high-water mark: measured from the mark an earlier attempt left, a later attempt could grow by that much unseen.
+The whole process peaks at about 13 MB for all of them together. Its last test allocates 256 MB and expects the measurement to show it,
+which proves that the instrument would see a failure. With the guard bypassed, every one of these streams makes
+FFmpeg adopt the oversized picture and its test fail.
+
+`picture_guard_test` covers the size readers and the rewriting, and `picture_guard_fuzzer` checks on arbitrary
+input that whatever the guard lets through splits again as Annex B, passes the guard unchanged, and holds no start
+code inside a unit, no enhancement-layer unit and no SPS that is unreadable or above the limit.
+
+`ffmpeg_decoder_fuzzer` sends one bounded arbitrary H.264 or HEVC sample through `FfmpegDecoder`, in Annex B or
+length-prefixed form and with or without a codec configuration, with a two-million-pixel frame limit, so that the
+reference pictures of a legitimate large stream stay inside the fuzzer's 2048 MB budget. Its `regressions` directory
+holds the oversized-picture samples and the streams that would slip one past a guard that trusted FFmpeg's framing.
+The fuzz preset builds only its decoder sources and FFmpeg's `avcodec` feature, without the desktop UI, renderer,
+HTTP transport or full desktop port. The libFuzzer smoke and corpus replay cover both the decoder's sample-error
+path and its frame output path.
 
 ## ITU-T decoder vectors
 

@@ -543,6 +543,7 @@ enum class ControlId : std::uint16_t {
   kFullscreen,
   kLive,
   kMute,
+  kPip,
   kPlay_pause,
   kSeek_bar,
   kSettings,
@@ -550,11 +551,12 @@ enum class ControlId : std::uint16_t {
   kVolume,
 };
 
-inline constexpr std::array<ControlId, 9> kControlIds = {{
+inline constexpr std::array<ControlId, 10> kControlIds = {{
     ControlId::kAd_learn_more,
     ControlId::kFullscreen,
     ControlId::kLive,
     ControlId::kMute,
+    ControlId::kPip,
     ControlId::kPlay_pause,
     ControlId::kSeek_bar,
     ControlId::kSettings,
@@ -572,6 +574,8 @@ inline constexpr std::array<ControlId, 9> kControlIds = {{
       return "live";
     case ControlId::kMute:
       return "mute";
+    case ControlId::kPip:
+      return "pip";
     case ControlId::kPlay_pause:
       return "play_pause";
     case ControlId::kSeek_bar:

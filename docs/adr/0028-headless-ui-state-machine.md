@@ -406,7 +406,9 @@ The issue's proposal is also corrected in three places:
   - `ui.spinner.delay_ms`: the delay before the buffering spinner appears (#97 proposes 500);
   - `ui.controls.hidden`: a string list of built-in controls to hide;
   - `ui.controls.order`: a string list that orders built-in controls within their slots;
-  - `ui.double_tap_seek.enabled`: whether a double tap seeks on touch screens.
+  - `ui.double_tap_seek.devices`: integrator selection of device classes for double-tap seeking, with touch input
+    enabled by default.
+  - `ui.double_tap_seek.enabled`: existing touch-platform switch for double-tap seeking.
 - #271 (M11) audits every renderer against these accessibility rules.
 - D-34 (#34) decides how the ViewModel is versioned for renderers outside the repository after 1.0.
 

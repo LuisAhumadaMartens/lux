@@ -14,6 +14,7 @@ export type UiStringKey =
   | "control.live"
   | "control.mute"
   | "control.pause"
+  | "control.pip"
   | "control.play"
   | "control.seek"
   | "control.settings"
@@ -125,6 +126,12 @@ export const uiStrings = {
     "en": "Pause",
     "en-XA": "[Páúsé ~~~]",
     "ru": "Пауза"
+  },
+  "control.pip": {
+    "ar-XB": "[Picture in picture]",
+    "en": "Picture in picture",
+    "en-XA": "[Píçtúré íñ píçtúré ~~~]",
+    "ru": "Картинка в картинке"
   },
   "control.play": {
     "ar-XB": "[Play]",

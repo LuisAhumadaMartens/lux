@@ -196,6 +196,7 @@ export const controlIds = [
   "fullscreen",
   "live",
   "mute",
+  "pip",
   "play_pause",
   "seek_bar",
   "settings",

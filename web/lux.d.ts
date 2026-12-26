@@ -372,6 +372,7 @@ export interface LuxModule {
   readonly _lux_ui_dispatch_key?: (ui: bigint, key: number, keySize: number, handled: number) => number;
   readonly _lux_ui_notify_presentation?: (ui: bigint, presentation: number) => number;
   readonly _lux_ui_report_gamut?: (ui: bigint, gamut: number) => number;
+  readonly _lux_ui_report_presentation_available?: (ui: bigint, presentation: number, available: number) => number;
   readonly _lux_ui_report_ad_event?: (ui: bigint, event: number) => number;
   readonly _lux_ui_report_contexts?: (ui: bigint, contexts: number) => number;
   readonly _lux_ui_take_frame?: (ui: bigint, frame: number) => number;

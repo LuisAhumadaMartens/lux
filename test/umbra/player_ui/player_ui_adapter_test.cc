@@ -1531,6 +1531,18 @@ TEST_F(PlayerUiAdapterTest, ConfigFollowsTheEffectivePipAutoEnterSetting) {
   }
 }
 
+TEST_F(PlayerUiAdapterTest, ConfigFollowsTheEffectivePipEnabledSetting) {
+  Attach();
+  for (const std::string_view value :
+       {std::string_view("false"), std::string_view("true")}) {
+    SetUser("ui.pip.enabled", value);
+    const std::optional<player::SettingValue> effective =
+        player_->settings().Get("ui.pip.enabled");
+    ASSERT_TRUE(effective.has_value());
+    EXPECT_EQ(Config().pip_enabled, std::get<bool>(*effective)) << value;
+  }
+}
+
 TEST_F(PlayerUiAdapterTest, ConfigFollowsTheEffectivePipMirrorCaptionsSetting) {
   Attach();
   for (const std::string_view value : {"false", "true"}) {
