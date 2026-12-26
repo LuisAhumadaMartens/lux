@@ -182,6 +182,7 @@ void RefreshCaptionFrame(umbra::player::Player& player, penumbra::Port& port,
   std::vector<umbra::player::TextCue> cues;
   std::vector<std::shared_ptr<const umbra::player::BitmapCue>> bitmaps;
   std::vector<std::string> languages;
+  std::vector<std::string> caption_tracks;
   auto& tracks = player.text_tracks();
   for (std::size_t index = 0; index < tracks.length(); ++index) {
     const auto track = tracks.item(index);
@@ -200,6 +201,7 @@ void RefreshCaptionFrame(umbra::player::Player& player, penumbra::Port& port,
     cues.insert(cues.end(), std::make_move_iterator(active.begin()),
                 std::make_move_iterator(active.end()));
     languages.resize(cues.size(), track->language());
+    caption_tracks.resize(cues.size(), track->id());
     for (auto& bitmap : track->ActiveBitmapCues(media_time)) {
       if (bitmaps.size() < kMaxCaptionBitmaps) {
         bitmaps.push_back(std::move(bitmap));
@@ -207,8 +209,8 @@ void RefreshCaptionFrame(umbra::player::Player& player, penumbra::Port& port,
     }
   }
   ui.SetCaptionBitmaps(std::move(bitmaps));
-  ui.SetCaptionCues(std::move(cues), ToMicros(media_time),
-                    std::move(languages));
+  ui.SetCaptionCues(std::move(cues), ToMicros(media_time), std::move(languages),
+                    std::move(caption_tracks));
 }
 
 class DesktopWindow::Impl final

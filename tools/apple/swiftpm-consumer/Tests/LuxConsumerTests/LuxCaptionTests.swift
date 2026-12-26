@@ -50,9 +50,9 @@ private func cue(
         runs: runs, ruby: ruby)
 }
 
-private func layout(limit: CGFloat? = nil, offset: Double = 0) -> LuxCaptionLayout {
+private func layout(offset: Double = 0) -> LuxCaptionLayout {
     LuxCaptionLayout(
-        area: CGSize(width: 400, height: 200), controlsLimit: limit, lineHeight: 20, offsetPercent: offset)
+        area: CGSize(width: 400, height: 200), lineHeight: 20, offsetPercent: offset)
 }
 
 private func frames(
@@ -92,14 +92,8 @@ final class LuxCaptionLayoutTests: XCTestCase {
     func testFlowCuesMoveApartAndFixedCuesStay() {
         XCTAssertEqual(frames(layout(), [cue("1"), cue("2")]).map(\.minY), [180, 160])
         XCTAssertEqual(
-            frames(layout(limit: 150), [cue("1", placement: "fixed"), cue("2", placement: "fixed")]).map(\.minY),
+            frames(layout(), [cue("1", placement: "fixed"), cue("2", placement: "fixed")]).map(\.minY),
             [180, 180])
-    }
-
-    func testControlsPushFlowCuesUpAndReleaseThem() {
-        XCTAssertEqual(frames(layout(limit: 150), [cue("1")]).map(\.minY), [130])
-        XCTAssertEqual(frames(layout(limit: 150), [cue("1"), cue("2")]).map(\.minY), [130, 110])
-        XCTAssertEqual(frames(layout(), [cue("1")]).map(\.minY), [180])
     }
 
     func testThePositionOffsetStaysInsideTheSafeArea() {
@@ -130,6 +124,38 @@ final class LuxCaptionLayoutTests: XCTestCase {
         XCTAssertEqual(placements.map(\.frame.minY), [110, 130])
         XCTAssertEqual(placements.map(\.frame.width), [200, 200])
         XCTAssertEqual(placements[0].clip, CGRect(x: 40, y: 100, width: 200, height: 50))
+    }
+
+    func testNearestTranslationClearsTwoObstaclesAndPrefersUpOnATie() {
+        let home = CGRect(x: 40, y: 40, width: 20, height: 20)
+        let safe = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let badge = CGRect(x: 48, y: 48, width: 4, height: 4)
+        XCTAssertEqual(LuxCaptionMotion.destination(home: home, safe: safe, occupied: [badge]), CGVector(dx: 0, dy: -12))
+        let menu = CGRect(x: 50, y: 0, width: 50, height: 48)
+        XCTAssertEqual(LuxCaptionMotion.destination(home: home, safe: safe, occupied: [badge, menu]),
+                       CGVector(dx: -12, dy: 0))
+        XCTAssertEqual(LuxCaptionMotion.destination(home: home, safe: safe, occupied: [safe]), .zero)
+        XCTAssertEqual(LuxCaptionMotion.destination(home: home, safe: safe, occupied: [home.offsetBy(dx: 20, dy: 0)]), .zero)
+    }
+
+    func testBriefMenuDismissalKeepsTheOffsetAndReleaseEasesHome() {
+        let home = CGRect(x: 40, y: 80, width: 20, height: 20)
+        let safe = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let band = CGRect(x: 0, y: 85, width: 100, height: 15)
+        var motion = LuxCaptionMotion()
+        func at(_ time: Double, _ occupied: [CGRect]) -> CGFloat {
+            motion.update(home: home, safe: safe, occupied: occupied, now: time, reducedMotion: false).dy
+        }
+        XCTAssertEqual(at(0, []), 0)
+        XCTAssertEqual(at(1, [band]), 0)
+        XCTAssertEqual(at(1.0675, [band]), -13.125, accuracy: 0.001)
+        XCTAssertEqual(at(1.14, [band]), -15)
+        XCTAssertEqual(at(2, []), -15)
+        XCTAssertEqual(at(2.09, [band]), -15)
+        XCTAssertEqual(at(3, []), -15)
+        XCTAssertEqual(at(3.101, []), -15)
+        XCTAssertEqual(at(3.1685, []), -1.875, accuracy: 0.001)
+        XCTAssertEqual(at(3.25, []), 0)
     }
 
     func testTheSafeAreaInsetIsAPercentageOfEachSide() {
@@ -279,6 +305,61 @@ final class LuxCaptionPaintTests: XCTestCase {
             }
             attach(view, name: "captions-\(name)")
         }
+    }
+
+    func testAuthoredRegionMovesTogetherOnlyWhenABadgeOverlaps() throws {
+        let source = try golden("webvtt_scroll_up_region")
+        let flow = try XCTUnwrap(source.regionFlows.first)
+        let background = LuxCaptionDocument.RegionBackground(
+            track: flow.track, region: flow.region, x: flow.x, y: flow.y, width: flow.width, height: flow.height,
+            colour: "#ff0000ff")
+        let document = LuxCaptionDocument(
+            version: source.version, safeArea: source.safeArea, avoidControls: true, preferences: source.preferences,
+            cues: source.cues, regionBackgrounds: [background], regionFlows: source.regionFlows)
+        let view = overlay(document)
+        let region = try XCTUnwrap(view.regionFrames[flow.key])
+        view.restyle(context: DesignTokens.Context(
+            scheme: .dark, contrast: .normal, density: .phone, motion: .reduced, dynamicRange: .sdr))
+        let key = try XCTUnwrap(document.cues.last?.key)
+        let home = try XCTUnwrap(view.cueFrames[key])
+        view.occupied = [CGRect(x: 0, y: 0, width: 4, height: 4)]
+        XCTAssertEqual(view.cueFrames[key], home)
+        let badge = CGRect(x: home.midX - 2, y: home.maxY - 2, width: 4, height: 4)
+        view.occupied = [badge]
+        let raised = try XCTUnwrap(view.cueFrames[key])
+        XCTAssertEqual(raised.midX, home.midX)
+        XCTAssertEqual(raised.maxY, badge.minY, accuracy: 0.001)
+        let movedRegion = try XCTUnwrap(view.regionFrames[flow.key])
+        XCTAssertEqual(movedRegion.minY - region.minY, raised.minY - home.minY, accuracy: 0.001)
+        let shown = view.cueFrames.values.filter { !$0.isEmpty }
+        XCTAssertTrue(shown.allSatisfy { !LuxCaptionMotion.overlaps($0, badge) })
+    }
+
+    func testStandaloneInsetMovesAnOverlappingFixedCue() throws {
+        let document = LuxCaptionDocument(
+            version: 1, safeArea: LuxCaptionDocument.SafeArea(insetPercent: 0), avoidControls: true,
+            preferences: LuxCaptionDocument.Preferences(), cues: [cue(placement: "fixed")],
+            regionBackgrounds: [], regionFlows: [])
+        let view = overlay(document, inset: 40)
+        XCTAssertEqual(try XCTUnwrap(view.cueFrames["0:1"]).maxY, 140, accuracy: 0.001)
+    }
+
+    func testAControlCannotPushOneCaptionIntoAClearNeighbour() throws {
+        let document = LuxCaptionDocument(
+            version: 1, safeArea: LuxCaptionDocument.SafeArea(insetPercent: 0), avoidControls: true,
+            preferences: LuxCaptionDocument.Preferences(), cues: [cue("lower"), cue("upper")],
+            regionBackgrounds: [], regionFlows: [])
+        let view = overlay(document)
+        view.restyle(context: DesignTokens.Context(
+            scheme: .dark, contrast: .normal, density: .phone, motion: .reduced, dynamicRange: .sdr))
+        let lower = try XCTUnwrap(view.cueFrames["0:lower"])
+        let upper = try XCTUnwrap(view.cueFrames["0:upper"])
+        let band = CGRect(x: 0, y: lower.minY, width: view.bounds.width, height: lower.height)
+        view.occupied = [band]
+        XCTAssertEqual(view.cueFrames["0:upper"], upper)
+        let moved = try XCTUnwrap(view.cueFrames["0:lower"])
+        XCTAssertFalse(LuxCaptionMotion.overlaps(moved, upper))
+        XCTAssertFalse(LuxCaptionMotion.overlaps(moved, band))
     }
 
     func testCaptionsMoveAboveTheControlsAndTurnOff() throws {

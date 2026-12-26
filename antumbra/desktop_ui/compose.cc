@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -24,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "caption_motion.h"
 #include "lux/desktop_ui/animation.h"
 #include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/draw_list.h"
@@ -40,6 +42,7 @@
 #include "penumbra/interface/port_types.h"
 #include "umbra/observability/log.h"
 #include "umbra/player/text_track.h"
+#include "umbra/text/caption_avoidance.h"
 #include "umbra/text/caption_layout.h"
 #include "umbra/text/layout.h"
 #include "umbra/text/vertical_orientation.h"
@@ -245,6 +248,7 @@ struct CaptionItem {
   CaptionPaint paint;
   Rect box;
   std::optional<Rect> clip;
+  std::optional<Rect> region_fill;
   bool placed = false;
 };
 
@@ -887,7 +891,7 @@ void PaintVerticalCaptionGlyphs(DrawList* list, const CaptionItem& item,
                                 const EdgeLayer* layer) {
   const CaptionPaint& paint = item.paint;
   const FontMetrics metrics = context.input->shaper->Metrics();
-  const float sideways_shift = (metrics.ascent - metrics.descent) / 2;
+  const float sideways_shift = (metrics.ascent + metrics.descent) / 2;
   CaptionColumns columns(item, context.style->small * context.scale);
   for (const CaptionLine& line : paint.lines) {
     const float left = columns.Next(line);
@@ -983,16 +987,6 @@ void PaintCaptionText(DrawList* list, const CaptionItem& item,
   }
 }
 
-float ControlsInset(const FrameInput& input, const Rect& area) {
-  if (!input.caption_layout.avoid_controls || input.layout == nullptr ||
-      !(input.chrome_alpha > 0) || input.layout->band.Empty()) {
-    return 0;
-  }
-  const float overlap =
-      std::clamp(area.Bottom() - input.layout->band.y, 0.0F, area.height);
-  return overlap * std::min(input.chrome_alpha, 1.0F);
-}
-
 umbra::text::CaptionInsets CaptionInsetsOf(const FrameInput& input,
                                            const Rect& area) {
   constexpr int kMinimumSafeAreaPercent = kCaptionMinimumSafeAreaPercent;
@@ -1009,43 +1003,21 @@ umbra::text::CaptionInsets CaptionInsetsOf(const FrameInput& input,
   return insets;
 }
 
-struct PlacedBox {
-  std::size_t item;
-  Rect box;
-};
-
-std::vector<PlacedBox> PlaceBoxes(
-    const Rect& area, const FrameInput& input, bool avoid_controls,
-    std::span<const umbra::text::CaptionCueLayout> layouts,
-    const std::vector<std::size_t>& indices) {
-  umbra::text::CaptionLayoutInput layout_input;
-  layout_input.viewport_width = area.width;
-  layout_input.viewport_height = area.height;
-  layout_input.safe_area = CaptionInsetsOf(input, area);
-  const float inset = avoid_controls ? ControlsInset(input, area) : 0.0F;
-  if (inset > 0) {
-    layout_input.controls_top = area.height - inset;
-  }
-  layout_input.cues = layouts;
-  std::vector<PlacedBox> boxes;
-  for (const umbra::text::PositionedCaption& positioned :
-       umbra::text::LayoutCaptions(layout_input)) {
-    boxes.push_back(
-        {.item = indices[positioned.cue_index],
-         .box = Rect{area.x + positioned.rect.x, area.y + positioned.rect.y,
-                     positioned.rect.width, positioned.rect.height}});
-  }
-  return boxes;
-}
-
 void PlaceCaptions(std::vector<CaptionItem>& items, const Rect& area,
                    const FrameInput& input,
                    std::span<const umbra::text::CaptionCueLayout> layouts,
                    const std::vector<std::size_t>& indices) {
-  for (const PlacedBox& placed :
-       PlaceBoxes(area, input, true, layouts, indices)) {
-    items[placed.item].box = placed.box;
-    items[placed.item].placed = true;
+  umbra::text::CaptionLayoutInput layout_input;
+  layout_input.viewport_width = area.width;
+  layout_input.viewport_height = area.height;
+  layout_input.safe_area = CaptionInsetsOf(input, area);
+  layout_input.cues = layouts;
+  for (const umbra::text::PositionedCaption& positioned :
+       umbra::text::LayoutCaptions(layout_input)) {
+    CaptionItem& item = items[indices[positioned.cue_index]];
+    item.box = {area.x + positioned.rect.x, area.y + positioned.rect.y,
+                positioned.rect.width, positioned.rect.height};
+    item.placed = true;
   }
 }
 
@@ -1072,11 +1044,7 @@ float CaptionOffsetDelta(const FrameInput& input,
   const float requested = input.viewport.height * static_cast<float>(offset) /
                           static_cast<float>(std::centi::den);
   const float top_delta = -min_y;
-  const float bottom_delta =
-      input.viewport.height -
-      ControlsInset(input,
-                    Rect{0, 0, input.viewport.width, input.viewport.height}) -
-      max_bottom;
+  const float bottom_delta = input.viewport.height - max_bottom;
   if (top_delta <= bottom_delta) {
     return std::clamp(requested, top_delta, bottom_delta);
   }
@@ -1108,44 +1076,22 @@ Rgba RegionFillColour(const umbra::player::TextCue& cue,
       preferences.window_color, preferences.window_opacity);
 }
 
-bool SameRegionFill(const umbra::player::TextCue& left,
-                    const umbra::player::TextCue& right) {
-  return left.region == right.region &&
-         left.region_x_percent == right.region_x_percent &&
-         left.region_y_percent == right.region_y_percent &&
-         left.region_width_percent == right.region_width_percent &&
-         left.region_height_percent == right.region_height_percent &&
-         left.region_background_argb == right.region_background_argb;
-}
-
 void PaintRegionBackgrounds(DrawList* list, const FrameInput& input,
-                            const std::vector<const CaptionItem*>& to_paint,
-                            const std::vector<std::optional<Rect>>& homes,
-                            const std::vector<CaptionItem>& items,
-                            const Rect& safe) {
-  std::vector<const umbra::player::TextCue*> painted;
+                            const std::vector<const CaptionItem*>& to_paint) {
+  std::vector<const CaptionItem*> painted;
   for (const CaptionItem* item : to_paint) {
-    const umbra::player::TextCue& cue = *item->cue;
-    if (!HasRegionFill(cue) ||
-        std::ranges::any_of(painted,
-                            [&cue](const umbra::player::TextCue* seen) {
-                              return SameRegionFill(*seen, cue);
-                            })) {
+    const auto& cue = *item->cue;
+    if (!item->region_fill.has_value() ||
+        std::ranges::any_of(painted, [&](const CaptionItem* seen) {
+          return seen->region_fill == item->region_fill &&
+                 seen->cue->region == cue.region &&
+                 seen->cue->region_background_argb ==
+                     cue.region_background_argb;
+        })) {
       continue;
     }
-    painted.push_back(&cue);
-    const auto index = static_cast<std::size_t>(item - items.data());
-    const Rect home = homes[index].value_or(item->box);
-    const auto full = static_cast<float>(std::centi::den);
-    const Rect rect{
-        safe.x +
-            (safe.width * static_cast<float>(cue.region_x_percent) / full) +
-            (item->box.x - home.x),
-        safe.y +
-            (safe.height * static_cast<float>(cue.region_y_percent) / full) +
-            (item->box.y - home.y),
-        safe.width * static_cast<float>(cue.region_width_percent) / full,
-        safe.height * static_cast<float>(cue.region_height_percent) / full};
+    painted.push_back(item);
+    const Rect& rect = *item->region_fill;
     const Rgba colour = RegionFillColour(cue, input.caption_preferences);
     if (colour.alpha > 0 && rect.width > 0 && rect.height > 0) {
       list->FillRoundedRect(rect, 0.0F, Scaled(colour, item->paint.opacity));
@@ -1302,8 +1248,183 @@ CaptionCollection CollectCaptionItems(
   return collection;
 }
 
-void PaintCaptions(DrawList* list, const FrameInput& input,
-                   const Style& style) {
+umbra::text::CaptionRect AsCaptionRect(const Rect& rect) {
+  return {.x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height};
+}
+
+Rect AsRect(const umbra::text::CaptionRect& rect) {
+  return {rect.x, rect.y, rect.width, rect.height};
+}
+
+struct CaptionDestination {
+  Point displacement;
+  Rect target;
+};
+
+CaptionDestination MoveCaption(
+    const FrameInput& input, const CaptionMotions::Key& key, const Rect& home,
+    const Rect& safe, std::span<const umbra::text::CaptionRect> obstacles) {
+  const auto box = AsCaptionRect(home);
+  const bool overlaps =
+      std::ranges::any_of(obstacles, [&](const auto& obstacle) {
+        return !home.Intersected(AsRect(obstacle)).Empty();
+      });
+  const auto area = AsCaptionRect(overlaps ? safe : safe.United(home));
+  auto placed = box;
+  auto target = box;
+  if (input.caption_motions == nullptr) {
+    placed = umbra::text::AvoidCaptionUi(box, area, obstacles);
+    target = placed;
+  } else {
+    auto& entry = input.caption_motions->entries[key];
+    entry.seen = true;
+    constexpr double kMicrosPerMillisecond = std::kilo::num;
+    const double now =
+        static_cast<double>(input.now_us) / kMicrosPerMillisecond;
+    placed =
+        entry.motion.Update(box, area, obstacles, now, input.reduced_motion);
+    target = entry.motion.Target(box, area);
+    input.caption_motions->active |= entry.motion.Active(now);
+  }
+  return {.displacement = {placed.x - home.x, placed.y - home.y},
+          .target = AsRect(target)};
+}
+
+struct CueGroup {
+  CaptionMotions::Key key;
+  std::vector<CaptionItem*> members;
+  Rect home;
+  Rect safe;
+};
+
+Rect SafeCaptionArea(const FrameInput& input, const Rect& area) {
+  const auto insets = CaptionInsetsOf(input, area);
+  return {area.x + insets.left, area.y + insets.top,
+          std::max(0.0F, area.width - insets.left - insets.right),
+          std::max(0.0F, area.height - insets.top - insets.bottom)};
+}
+
+CaptionMotions::Key MotionKey(const FrameInput& input,
+                              const umbra::player::TextCue& cue) {
+  const auto index = static_cast<std::size_t>(&cue - input.captions->data());
+  CaptionMotions::Key key;
+  if (index < input.caption_tracks.size()) {
+    key.track = input.caption_tracks[index];
+  }
+  if (cue.has_region_box && !cue.region.empty()) {
+    key.region = cue.region;
+  } else {
+    key.cue = cue.id;
+    key.start = cue.start_time;
+  }
+  return key;
+}
+
+Rect PaintedBounds(const CaptionItem& item,
+                   const CaptionPaintContext& context) {
+  const auto& preferences = context.input->caption_preferences;
+  const float margin = preferences.window_opacity.value_or(0) > 0
+                           ? context.style->small * context.scale
+                           : 0.0F;
+  Rect bounds = item.box.Inflated(margin);
+  if (item.clip.has_value()) {
+    bounds = bounds.Intersected(*item.clip);
+  }
+  if (item.region_fill.has_value() &&
+      RegionFillColour(*item.cue, preferences).alpha > 0) {
+    bounds = bounds.United(*item.region_fill);
+  }
+  return bounds;
+}
+
+std::vector<CueGroup> GroupCaptions(const CaptionPaintContext& context,
+                                    const CaptionAreas& areas,
+                                    std::span<CaptionItem> items) {
+  const auto& input = *context.input;
+  std::vector<CueGroup> groups;
+  for (CaptionItem& item : items) {
+    if (!item.placed) {
+      continue;
+    }
+    const auto& cue = *item.cue;
+    const auto key = MotionKey(input, cue);
+    const auto bounds = PaintedBounds(item, context);
+    if (bounds.Empty()) {
+      continue;
+    }
+    const bool is_ass =
+        cue.ass_placement != umbra::player::AssCuePlacement::kNotAss;
+    auto group = std::ranges::find_if(groups, [&](const CueGroup& existing) {
+      if (!key.region.empty()) {
+        return key == existing.key &&
+               SameRegionFlow(cue, *existing.members.front()->cue);
+      }
+      const auto& first = *existing.members.front()->cue;
+      return !is_ass &&
+             first.ass_placement == umbra::player::AssCuePlacement::kNotAss &&
+             cue.line_auto && first.line_auto && first.region.empty() &&
+             cue.position == first.position && cue.vertical == first.vertical &&
+             existing.key.track == key.track &&
+             existing.home.x < bounds.Right() &&
+             existing.home.Right() > bounds.x &&
+             existing.home.y <= bounds.Bottom() &&
+             existing.home.Bottom() >= bounds.y;
+    });
+    if (group == groups.end()) {
+      groups.push_back(
+          {.key = key,
+           .members = {&item},
+           .home = bounds,
+           .safe = is_ass ? SafeCaptionArea(input, areas.ass) : areas.safe});
+    } else {
+      group->home = group->home.United(bounds);
+      group->members.push_back(&item);
+    }
+  }
+  return groups;
+}
+
+void AvoidCaptionObstacles(const CaptionPaintContext& context,
+                           const CaptionAreas& areas,
+                           std::span<CaptionItem> items,
+                           std::span<const umbra::text::CaptionRect> occupied) {
+  if (!context.input->caption_layout.avoid_controls) {
+    return;
+  }
+  auto groups = GroupCaptions(context, areas, items);
+  const auto clear = [occupied](const CueGroup& group) {
+    return std::ranges::none_of(occupied, [&](const auto& obstacle) {
+      return !group.home.Intersected(AsRect(obstacle)).Empty();
+    });
+  };
+  std::ranges::stable_partition(groups, clear);
+  std::vector<std::pair<Rect, Rect>> settled;
+  std::vector<umbra::text::CaptionRect> obstacles(occupied.begin(),
+                                                  occupied.end());
+  for (const CueGroup& group : groups) {
+    obstacles.resize(occupied.size());
+    for (const auto& [original, target] : settled) {
+      if (original.Intersected(group.home).Empty()) {
+        obstacles.push_back(AsCaptionRect(target));
+      }
+    }
+    const auto [delta, target] = MoveCaption(*context.input, group.key,
+                                             group.home, group.safe, obstacles);
+    settled.emplace_back(group.home, target);
+    for (CaptionItem* item : group.members) {
+      item->box = item->box.Translated(delta);
+      if (item->clip.has_value()) {
+        item->clip = item->clip->Translated(delta);
+      }
+      if (item->region_fill.has_value()) {
+        item->region_fill = item->region_fill->Translated(delta);
+      }
+    }
+  }
+}
+
+void PaintCaptions(DrawList* list, const FrameInput& input, const Style& style,
+                   std::span<const umbra::text::CaptionRect> occupied) {
   const auto& preferences = input.caption_preferences;
   if (!preferences.enabled.value_or(true) || input.captions == nullptr ||
       input.captions->empty()) {
@@ -1325,17 +1446,11 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
   const CaptionPaintContext context{
       .input = &input, .style = &style, .scale = scale, .max_size = max_size};
   const double media_time = static_cast<double>(input.media_time_us) / 1.0e6;
-  const umbra::text::CaptionInsets insets = CaptionInsetsOf(input, viewport);
-  const float safe_width =
-      std::max(0.0F, viewport.width - insets.left - insets.right);
-  const float safe_height =
-      std::max(0.0F, viewport.height - insets.top - insets.bottom);
   const float padding = style.small * scale;
-  const Rect safe_area{viewport.x + insets.left, viewport.y + insets.top,
-                       safe_width, safe_height};
-  CaptionCollection collection = CollectCaptionItems(
-      active_cues, context, CaptionAreas{.safe = safe_area, .ass = ass_area},
-      media_time);
+  const Rect safe_area = SafeCaptionArea(input, viewport);
+  const CaptionAreas areas{.safe = safe_area, .ass = ass_area};
+  CaptionCollection collection =
+      CollectCaptionItems(active_cues, context, areas, media_time);
   std::vector<CaptionItem>& items = collection.items;
   CaptionGroup& plain = collection.plain;
   CaptionGroup& ass = collection.ass;
@@ -1354,17 +1469,13 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
     if (item.clip.has_value()) {
       item.clip->y += delta;
     }
-  }
-  if (std::ranges::any_of(to_paint, [](const CaptionItem* item) {
-        return HasRegionFill(*item->cue);
-      })) {
-    std::vector<std::optional<Rect>> homes(items.size());
-    for (const PlacedBox& home :
-         PlaceBoxes(viewport, input, false, plain.layouts, plain.indices)) {
-      homes[home.item] = home.box;
+    if (HasRegionFill(*item.cue)) {
+      item.region_fill =
+          RegionFlowRect(*item.cue, safe_area).Translated(Point{0, delta});
     }
-    PaintRegionBackgrounds(list, input, to_paint, homes, items, safe_area);
   }
+  AvoidCaptionObstacles(context, areas, items, occupied);
+  PaintRegionBackgrounds(list, input, to_paint);
   for (const CaptionItem* item : to_paint) {
     const ClipScope clip(list, *item);
     PaintCaptionWindow(list, *item, context);
@@ -1415,20 +1526,16 @@ Rect BitmapRegionOf(const umbra::player::BitmapCue& cue, const Rect& area,
               width, height};
 }
 
-Rect KeepInside(Rect rect, const Rect& safe, float bottom_limit) {
-  const float limit = std::max(safe.y, std::min(safe.Bottom(), bottom_limit));
-  if (rect.Bottom() > limit) {
-    rect.y = limit - rect.height;
-  }
-  rect.y = std::max(rect.y, safe.y);
-  if (rect.Right() > safe.Right()) {
-    rect.x = safe.Right() - rect.width;
-  }
-  rect.x = std::max(rect.x, safe.x);
+Rect KeepInside(Rect rect, const Rect& safe) {
+  rect.x =
+      std::clamp(rect.x, safe.x, std::max(safe.x, safe.Right() - rect.width));
+  rect.y =
+      std::clamp(rect.y, safe.y, std::max(safe.y, safe.Bottom() - rect.height));
   return rect;
 }
 
-void PaintBitmapCaptions(DrawList* list, const FrameInput& input) {
+void PaintBitmapCaptions(DrawList* list, const FrameInput& input,
+                         std::span<const umbra::text::CaptionRect> occupied) {
   if (!input.caption_preferences.enabled.value_or(true) ||
       input.caption_bitmaps == nullptr || input.caption_bitmaps->empty()) {
     return;
@@ -1439,11 +1546,7 @@ void PaintBitmapCaptions(DrawList* list, const FrameInput& input) {
           : 1.0F;
   const Rect viewport{0, 0, input.viewport.width, input.viewport.height};
   const Rect area = input.video_rect.Empty() ? viewport : input.video_rect;
-  const umbra::text::CaptionInsets insets = CaptionInsetsOf(input, area);
-  const Rect safe{area.x + insets.left, area.y + insets.top,
-                  std::max(0.0F, area.width - insets.left - insets.right),
-                  std::max(0.0F, area.height - insets.top - insets.bottom)};
-  const float bottom_limit = area.Bottom() - ControlsInset(input, area);
+  const Rect safe = SafeCaptionArea(input, area);
   const double media_time = static_cast<double>(input.media_time_us) / 1.0e6;
   std::vector<std::pair<Rect, std::shared_ptr<const umbra::player::BitmapCue>>>
       placements;
@@ -1455,7 +1558,17 @@ void PaintBitmapCaptions(DrawList* list, const FrameInput& input) {
     }
     const Rect placed = BitmapRegionOf(*cue, area, safe, density);
     if (!placed.Empty()) {
-      placements.emplace_back(KeepInside(placed, safe, bottom_limit), cue);
+      Rect home = KeepInside(placed, safe);
+      if (input.caption_layout.avoid_controls) {
+        const CaptionMotions::Key key{.track = {},
+                                      .region = {},
+                                      .cue = cue->id,
+                                      .start = cue->start_time,
+                                      .bitmap = cue.get()};
+        home = home.Translated(
+            MoveCaption(input, key, home, safe, occupied).displacement);
+      }
+      placements.emplace_back(home, cue);
     }
   }
   if (placements.empty()) {
@@ -1498,8 +1611,13 @@ class Painter {
                   : input.caption_fonts->Attachments()) {}
 
   DrawList Run() {
-    PaintBitmapCaptions(&list_, input_);
-    PaintCaptions(&list_, input_, style_);
+    const bool captions =
+        input_.caption_preferences.enabled.value_or(true) &&
+        ((input_.captions != nullptr && !input_.captions->empty()) ||
+         (input_.caption_bitmaps != nullptr &&
+          !input_.caption_bitmaps->empty()));
+    collect_occupied_ = captions && input_.caption_layout.avoid_controls;
+    clip_ = {0, 0, input_.viewport.width, input_.viewport.height};
     if (layout_->error.has_value()) {
       PaintError(*layout_->error);
     }
@@ -1513,22 +1631,56 @@ class Painter {
                                 input_.animator->Active(input_.now_us);
       if (hold_to_band) {
         list_.PushClip(layout_->band);
+        clip_ = clip_.Intersected(layout_->band);
       }
       PaintChrome();
       if (hold_to_band) {
         list_.PopClip();
+        clip_ = {0, 0, input_.viewport.width, input_.viewport.height};
       }
       if (layout_->menu.has_value()) {
+        Occupy(layout_->menu->panel);
         PaintMenu(list_, *layout_->menu, style_, input_.interaction,
                   input_.chrome_alpha);
       }
     } else {
       PaintRestingTrack();
     }
+    if (input_.caption_motions != nullptr) {
+      input_.caption_motions->active = false;
+    }
+    if (captions) {
+      const auto first = list_.Size();
+      PaintBitmapCaptions(&list_, input_, occupied_);
+      PaintCaptions(&list_, input_, style_, occupied_);
+      list_.MoveToBack(first);
+    }
+    if (input_.caption_motions != nullptr) {
+      auto& entries = input_.caption_motions->entries;
+      std::erase_if(entries,
+                    [](const auto& item) { return !item.second.seen; });
+      for (auto& [key, entry] : entries) {
+        entry.seen = false;
+      }
+    }
     return std::move(list_);
   }
 
  private:
+  void Occupy(const Rect& rect, float alpha = 1.0F) {
+    if (!collect_occupied_ || alpha * opacity_ <= 0) {
+      return;
+    }
+    const Rect clipped = transform_.Bounds(rect).Intersected(clip_);
+    if (clipped.Empty() ||
+        std::ranges::any_of(occupied_, [&](const auto& other) {
+          return clipped.Intersected(AsRect(other)) == clipped;
+        })) {
+      return;
+    }
+    occupied_.push_back(AsCaptionRect(clipped));
+  }
+
   [[nodiscard]] bool Focused(ControlId id) const {
     return view_model_->focus.target.has_value() &&
            *view_model_->focus.target == id;
@@ -1571,16 +1723,24 @@ class Painter {
       paint();
       return;
     }
-    list_.PushMotion(pose.Over(box), pose.opacity);
+    const auto motion = pose.Over(box);
+    const Affine previous = transform_;
+    const float previous_opacity = opacity_;
+    transform_ = previous.After(motion);
+    opacity_ *= pose.opacity;
+    list_.PushMotion(motion, pose.opacity);
     ++moving_;
     paint();
     --moving_;
     list_.PopMotion();
+    transform_ = previous;
+    opacity_ = previous_opacity;
   }
 
   void PaintIcon(const Rect& rect, IconId icon, const Rgba& colour, float alpha,
                  const std::optional<IconMotion>& motion) {
     if (!motion.has_value()) {
+      Occupy(rect, colour.alpha);
       list_.DrawIcon(rect, icon, colour);
       return;
     }
@@ -1589,6 +1749,7 @@ class Painter {
                           : colour;
     for (const DecorationMotion& decoration : motion->decorations) {
       Moved(decoration.pose, rect, [&] {
+        Occupy(rect, decoration.pose.colour.value_or(colour).alpha * alpha);
         list_.DrawShape(rect, icon, decoration.shape,
                         decoration.pose.colour.has_value()
                             ? Scaled(*decoration.pose.colour, alpha)
@@ -1597,6 +1758,7 @@ class Painter {
       });
     }
     Moved(motion->pose, rect, [&] {
+      Occupy(rect, tint.alpha);
       if (motion->layers.empty()) {
         list_.DrawIcon(rect, icon, tint);
       }
@@ -1625,12 +1787,20 @@ class Painter {
       return;
     }
     const float gap = style_.tight / 2;
+    Occupy(around.Inflated(gap * 2), style_.focus_ring.alpha);
     list_.StrokeRoundedRect(around.Inflated(gap * 2), radius + (gap * 2), gap,
                             Scaled(style_.focus_ring, input_.chrome_alpha));
   }
 
   void PaintText(const ShapedText& shaped, Point origin, float size,
                  const Rgba& color) {
+    if (collect_occupied_) {
+      const auto metrics = input_.shaper->Metrics();
+      Occupy(Rect{origin.x, origin.y - (metrics.ascent * size),
+                  shaped.advance * size,
+                  (metrics.ascent + metrics.descent) * size},
+             color.alpha);
+    }
     float x = origin.x;
     for (const ShapedGlyph& glyph : shaped.glyphs) {
       list_.DrawGlyph(glyph.glyph,
@@ -1645,6 +1815,7 @@ class Painter {
     const float alpha = input_.chrome_alpha;
     const bool disabled = !view.enabled;
     const ButtonColours& colours = ColoursFor(control.id, disabled);
+    Occupy(control.hit, colours.background.alpha * alpha);
     list_.FillRoundedRect(control.hit, style_.button_radius,
                           Scaled(colours.background, alpha));
     const float icon_alpha = disabled ? alpha * style_.disabled_opacity : alpha;
@@ -1698,6 +1869,7 @@ class Painter {
                                 : FractionOf(window, Position());
     const float played_width = track.width * static_cast<float>(fraction);
     Moved(TrackPose(), track, [&] {
+      Occupy(track, alpha);
       list_.FillRoundedRect(track, radius, Scaled(style_.track, alpha));
       const bool buffered =
           !resting || progress.rest == umbra::ui::ProgressRest::kBuffered;
@@ -1732,6 +1904,7 @@ class Painter {
           track.FromStart(played_width, 0, control.rtl) - (diameter / 2),
           track.Centre().y - (diameter / 2), diameter, diameter};
       Moved(KnobPose(), knob, [&] {
+        Occupy(knob, style_.accent.alpha * alpha);
         list_.FillRoundedRect(knob, diameter / 2, Scaled(style_.accent, alpha));
       });
     }
@@ -1781,6 +1954,7 @@ class Painter {
     const float alpha = input_.chrome_alpha;
     const Rect& track = control.track;
     const float radius = track.height / 2;
+    Occupy(track, alpha);
     list_.FillRoundedRect(track, radius, Scaled(style_.track, alpha));
     const double span = view.value_max - view.value_min;
     const double fraction =
@@ -1794,10 +1968,10 @@ class Painter {
                             radius, Scaled(style_.played, alpha));
     }
     const float diameter = style_.medium;
-    list_.FillRoundedRect(
-        Rect{track.FromStart(filled, 0, control.rtl) - (diameter / 2),
-             track.Centre().y - (diameter / 2), diameter, diameter},
-        diameter / 2, Scaled(style_.accent, alpha));
+    const Rect knob{track.FromStart(filled, 0, control.rtl) - (diameter / 2),
+                    track.Centre().y - (diameter / 2), diameter, diameter};
+    Occupy(knob, style_.accent.alpha * alpha);
+    list_.FillRoundedRect(knob, diameter / 2, Scaled(style_.accent, alpha));
     if (Focused(control.id)) {
       PaintRing(track.Inflated(style_.small), style_.radius_pill);
     }
@@ -1905,6 +2079,7 @@ class Painter {
     for (std::size_t i = 0; i < layout_->surfaces.size(); ++i) {
       const Rect& surface = layout_->surfaces[i];
       InRegion(layout_->surface_regions[i], [&] {
+        Occupy(surface, style_.scrim.alpha);
         list_.FillRoundedRect(surface, 0,
                               Scaled(style_.scrim, input_.chrome_alpha));
       });
@@ -1972,6 +2147,10 @@ class Painter {
         return;
       }
     }
+    const float radius = spinner.radius + (spinner.dot / 2);
+    Occupy(Rect{spinner.centre.x - radius, spinner.centre.y - radius,
+                2 * radius, 2 * radius},
+           style_.accent.alpha);
     const float phase = SpinnerPhase(input_.now_us, style_.spinner_period_us);
     const auto count = static_cast<float>(kSpinnerDots);
     const float head = phase * count;
@@ -1997,6 +2176,7 @@ class Painter {
   }
 
   void PaintErrorPanel(const ErrorLayout& error) {
+    Occupy(error.panel);
     list_.FillAndStrokeRoundedRect(error.panel, style_.radius_large,
                                    style_.elevated, 1, style_.border);
     list_.PushClip(error.panel);
@@ -2019,6 +2199,11 @@ class Painter {
   const umbra::ui::ViewModel* view_model_;
   const Layout* layout_;
   DrawList list_;
+  std::vector<umbra::text::CaptionRect> occupied_;
+  Rect clip_;
+  Affine transform_;
+  float opacity_ = 1;
+  bool collect_occupied_ = false;
   int moving_ = 0;
   std::vector<std::pair<Rect, float>> rings_;
 };

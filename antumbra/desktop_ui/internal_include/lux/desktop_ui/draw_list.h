@@ -111,6 +111,7 @@ class DrawList {
                  float opacity = 1.0F);
   void PushClip(const Rect& rect);
   void PopClip();
+  void MoveToBack(std::size_t first);
 
   [[nodiscard]] const std::vector<DrawCommand>& Commands() const {
     return commands_;

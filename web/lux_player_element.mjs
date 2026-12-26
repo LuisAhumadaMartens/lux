@@ -149,6 +149,16 @@ const PART_NAMES = Object.freeze({
   ad_learn_more: "ad-learn-more-button",
 });
 
+function visibleColour(colour) {
+  return colour !== "transparent" && !/^(?:rgba|hsla)\(.*?,\s*0(?:\.0+)?\)$|\/\s*0(?:\.0+)?%?\)$/.test(colour);
+}
+
+function paintsSurface(style) {
+  return visibleColour(style.backgroundColor) || style.backgroundImage !== "none" ||
+    style.boxShadow !== "none" || ["Top", "Right", "Bottom", "Left"].some((side) =>
+      Number.parseFloat(style[`border${side}Width`]) > 0 && visibleColour(style[`border${side}Color`]));
+}
+
 const ARROW_DIRECTIONS = new Map([["ArrowUp", 0], ["ArrowDown", 1], ["ArrowLeft", 2], ["ArrowRight", 3]]);
 const SCRUB_THRESHOLD_PX = 3;
 const ACTIVITY_INTERVAL_MS = 100;
@@ -1978,7 +1988,9 @@ export class LuxPlayerElement extends HTMLElement {
     if (source === null || source === undefined) {
       return;
     }
-    this.#captionLayer = new CaptionLayer(this.#parts.captions, { source });
+    this.#captionLayer = new CaptionLayer(this.#parts.captions, {
+      source, occupiedRects: () => this.#captionObstacles(), reduceMotion: () => this.#reducesMotion(),
+    });
     this.#syncCaptions();
     this.#syncCaptionMirror();
   }
@@ -2023,14 +2035,71 @@ export class LuxPlayerElement extends HTMLElement {
     const suspended = modes !== undefined && modes.pip.suspended;
     const showing = this.#connected && !suspended && this.#textTracks().some(isShowing);
     layer.setShowing(showing);
-    if (!showing) {
-      return;
+  }
+
+  #captionObstacles() {
+    const parts = this.#parts;
+    const frame = parts.captions.getBoundingClientRect();
+    if (frame.width <= 0 || frame.height <= 0) return [];
+    const sx = parts.captions.clientWidth / frame.width;
+    const sy = parts.captions.clientHeight / frame.height;
+    const rectangles = [];
+    const view = this.ownerDocument.defaultView;
+    const addBox = (box) => {
+      if (box.width > 0 && box.height > 0) {
+        rectangles.push({ x: (box.left - frame.left) * sx, y: (box.top - frame.top) * sy,
+          width: box.width * sx, height: box.height * sy });
+      }
+    };
+    const visible = (node) => {
+      if (node.hidden) return false;
+      if (node.checkVisibility) return node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      if (view.getComputedStyle(node).visibility !== "visible") return false;
+      for (let parent = node; parent; parent = parent.assignedSlot ?? parent.parentElement) {
+        if (view.getComputedStyle(parent).opacity === "0") return false;
+      }
+      return true;
+    };
+    const publish = (node) => {
+      if (visible(node)) addBox(node.getBoundingClientRect());
+    };
+    for (const node of [parts.adBand, parts.spinner, parts.stats, parts.error, parts.menu, parts.rotateHint]) {
+      publish(node);
     }
-    const chrome = modes !== undefined && modes.chrome_visible && !this.#parts.controls.hidden;
-    const top = chrome
-      ? this.#parts.controls.getBoundingClientRect().top - this.#parts.captions.getBoundingClientRect().top
-      : null;
-    layer.setControlsTop(top);
+    if (!this.#themeLayout.active) {
+      if (paintsSurface(view.getComputedStyle(parts.controls))) publish(parts.controls);
+      for (const node of parts.controls.querySelectorAll("button, .seekbar, .volume, .time")) publish(node);
+    } else {
+      for (const region of this.#root.querySelectorAll(".region")) {
+        if (paintsSurface(view.getComputedStyle(region))) publish(region);
+        for (const node of region.querySelectorAll(
+          ".glass, .decoration svg, button, .seekbar, .volume, .time, .title",
+        )) publish(node);
+        const backdrop = region.querySelector(".region-backdrop");
+        if (backdrop && paintsSurface(view.getComputedStyle(backdrop))) publish(backdrop);
+      }
+    }
+    for (const node of this.#root.querySelectorAll(".seek-feedback > svg, .decoration-layer > svg")) publish(node);
+    const publishOverlay = (node) => {
+      const css = view.getComputedStyle(node);
+      if (css.display === "none" || css.opacity === "0") return;
+      const replaced = node.matches("img,svg,video,canvas,iframe,object,embed,input,select,textarea,meter,progress");
+      if (replaced || paintsSurface(css)) {
+        publish(node);
+      } else if (css.visibility === "visible") {
+        for (const child of node.childNodes) {
+          if (child.nodeType !== 3 || !child.textContent.trim()) continue;
+          const range = this.ownerDocument.createRange();
+          range.selectNodeContents(child);
+          for (const box of range.getClientRects()) addBox(box);
+        }
+      }
+      if (!replaced) {
+        for (const child of node.children) publishOverlay(child);
+      }
+    };
+    for (const node of parts.overlaySlot.assignedElements({ flatten: true })) publishOverlay(node);
+    return rectangles;
   }
 
   #disposeUi() {
@@ -2135,7 +2204,8 @@ export class LuxPlayerElement extends HTMLElement {
     const poster = element("img", { part: "poster", class: "poster", alt: "", hidden: "" });
     const surface = element("div", { part: "surface", class: "surface" }, [video, canvas, poster]);
     const captions = element("div", { part: "captions", class: "captions" }, [element("slot", { name: "captions" })]);
-    const overlay = element("div", { part: "overlay", class: "overlay" }, [element("slot", { name: "overlay" })]);
+    const overlaySlot = element("slot", { name: "overlay" });
+    const overlay = element("div", { part: "overlay", class: "overlay" }, [overlaySlot]);
     const spinnerIcon = element("div", { part: "spinner", class: "spinner", role: "status", hidden: "" });
     const errorTitle = element("div", { class: "error-title" });
     const errorMessage = element("div", { class: "error-message" });
@@ -2192,7 +2262,7 @@ export class LuxPlayerElement extends HTMLElement {
     });
     root.append(this.#timeProbe, this.#inheritedFontProbe);
     this.#parts = {
-      video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, adContainer, stats, statsButton,
+      video, canvas, poster, captions, overlaySlot, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, adContainer, stats, statsButton,
       rotateHint, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, politeLive,
       assertiveLive, bar, progress, leading, trailing, time, timeSecondary, custom, spacer, topRegions, centreRegions,
     };

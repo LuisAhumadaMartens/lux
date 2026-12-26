@@ -1,4 +1,4 @@
-add_library(umbra_caption_layout STATIC caption_layout.cc)
+add_library(umbra_caption_layout STATIC caption_avoidance.cc caption_layout.cc)
 add_library(umbra::caption_layout ALIAS umbra_caption_layout)
 set_target_properties(umbra_caption_layout PROPERTIES
   EXPORT_NAME "umbra::caption_layout")

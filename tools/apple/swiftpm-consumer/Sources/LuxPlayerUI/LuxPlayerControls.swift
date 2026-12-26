@@ -53,6 +53,7 @@ public struct LuxPlayerControls: View {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     LuxUIControlBar(model: model, icons: icons, theme: theme.onScrim, remote: remote, focus: $focused)
+                        .luxCaptionObstacle()
                         .modifier(LuxUIControlBarHeight(model: model))
                 }
             }
@@ -60,11 +61,13 @@ public struct LuxPlayerControls: View {
                 ProgressView()
                     .progressViewStyle(.circular)
                     .tint(theme.onScrim.tokens.lux_token_color_stext_sprimary.luxColor)
+                    .luxCaptionObstacle()
                     .accessibilityIdentifier("lux.spinner")
                     .allowsHitTesting(false)
             }
             if let error = modes.error {
                 LuxUIErrorPanel(error: error, model: model, theme: theme)
+                    .luxCaptionObstacle()
             }
             if model.viewModel.menu.open {
                 LuxUIMenuView(model: model, theme: theme)
@@ -356,6 +359,7 @@ struct LuxUIMenuView: View {
         .background(
             tokens.lux_token_color_ssurface_selevated.luxColor,
             in: RoundedRectangle(cornerRadius: tokens.lux_token_radius_smedium))
+        .luxCaptionObstacle()
         .padding(tokens.lux_token_spacing_smedium)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lux.menu")

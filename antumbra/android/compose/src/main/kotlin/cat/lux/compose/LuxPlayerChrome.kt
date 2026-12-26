@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -78,6 +80,18 @@ private const val FULL_TURN_DEGREES = 360f
 private const val NETWORK_ERROR_GROUP = 1
 private const val DECODE_ERROR_GROUP = 4
 private const val ERROR_GROUP_SIZE = 1000
+
+@Composable
+public fun LuxPlayerChrome(
+    state: LuxChromeState,
+    captionLayout: LuxCaptionLayoutState,
+    modifier: Modifier = Modifier,
+    tokens: Tokens? = null,
+) {
+    CompositionLocalProvider(LocalCaptionBounds provides captionLayout) {
+        LuxPlayerChrome(state, modifier, tokens)
+    }
+}
 
 @Composable
 public fun LuxPlayerChrome(
@@ -120,12 +134,21 @@ public fun LuxPlayerChrome(
         }
     }
 
+    val bounds = LocalCaptionBounds.current
+    val viewport =
+        if (bounds == null) {
+            Modifier
+        } else {
+            DisposableEffect(bounds) { onDispose { bounds.viewport(null) } }
+            Modifier.onGloballyPositioned { bounds.viewport(it) }
+        }
     CompositionLocalProvider(LocalLayoutDirection provides direction(modes.rightToLeft)) {
         Box(
             modifier =
                 modifier
                     .fillMaxSize()
                     .testTag("player")
+                    .then(viewport)
                     .focusRequester(focusRequester)
                     .onPreviewKeyEvent { event ->
                         keys.handle(event) { name ->
@@ -151,10 +174,10 @@ public fun LuxPlayerChrome(
             )
             if (!suspended) {
                 if (modes.spinner) {
-                    LuxSpinner(style, strings, Modifier.align(Alignment.Center))
+                    LuxSpinner(style, strings, Modifier.align(Alignment.Center).captionObstacle())
                 }
                 modes.error?.let { error ->
-                    LuxErrorPanel(style, strings, error.code, Modifier.align(Alignment.Center))
+                    LuxErrorPanel(style, strings, error.code, Modifier.align(Alignment.Center).captionObstacle())
                 }
                 Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
                     if (menuOpen) {
@@ -222,6 +245,7 @@ private fun LuxControlBar(
             Modifier
                 .fillMaxWidth()
                 .testTag("control_bar")
+                .captionObstacle()
                 .background(style.scrim)
                 .pointerInput(Unit) { detectTapGestures {} }
                 .padding(horizontal = style.medium, vertical = style.small),
@@ -338,11 +362,11 @@ private fun LuxAdBand(
         horizontalArrangement = Arrangement.spacedBy(style.small),
     ) {
         for (entry in entries) {
-            BasicText(text = entry, style = style.body)
+            BasicText(text = entry, style = style.body, modifier = Modifier.captionObstacle())
         }
         Spacer(modifier = Modifier.weight(1f))
         for (control in controls) {
-            LuxControlButton(state, style, strings, control, target == control.name)
+            LuxControlButton(state, style, strings, control, target == control.name, Modifier.captionObstacle())
         }
     }
 }

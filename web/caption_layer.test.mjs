@@ -354,6 +354,110 @@ test("captions rise above the controls while the chrome is visible and return wh
   assert.equal(rectOf(node).y, resting.y);
 });
 
+function displayedRect(node) {
+  const rect = rectOf(node);
+  const [dx = 0, dy = 0] = node.style.getPropertyValue("translate").split(" ")
+    .filter(Boolean).map(Number.parseFloat);
+  return { ...rect, x: rect.x + dx, y: rect.y + dy };
+}
+
+test("a fixed cue takes the nearest clear corner and stays at home beside a badge", () => {
+  const { layer } = makeLayer();
+  const sign = cue("sign", "AB", { placement: "fixed", box: {
+    horizontal: axis({ offset: 10 }), vertical: axis({ offset: 20 }),
+  } });
+  const obstacles = [
+    { x: 116, y: 0, width: 4, height: 500 },
+    { x: 0, y: 116, width: 1000, height: 4 },
+  ];
+  layer.setOccupiedRects(obstacles);
+  layer.paint(documentOf([sign]));
+  const node = cueNodes(layer)[0];
+  assert.deepEqual(displayedRect(node), { x: 96, y: 96, width: 20, height: 20 });
+  layer.paint(documentOf([sign], { avoid_controls: false }));
+  assert.deepEqual(displayedRect(node), { x: 100, y: 100, width: 20, height: 20 });
+  layer.setOccupiedRects([{ x: 120, y: 100, width: 20, height: 20 }]);
+  layer.paint(documentOf([sign]));
+  assert.deepEqual(displayedRect(node), { x: 100, y: 100, width: 20, height: 20 });
+});
+
+test("touching stacked captions keep distinct targets above a full width bar", () => {
+  const { layer } = makeLayer();
+  layer.setOccupiedRects([{ x: 0, y: 450, width: 1000, height: 50 }]);
+  layer.paint(documentOf([cue("a", "AA"), cue("b", "BB")]));
+  assert.deepEqual([...cueNodes(layer)].map(displayedRect), [
+    { x: 490, y: 430, width: 20, height: 20 },
+    { x: 490, y: 410, width: 20, height: 20 },
+  ]);
+});
+
+test("a displaced cue leaves the clear home of another authored cue available", () => {
+  const sign = (id, y) => cue(id, "AB", { placement: "fixed", box: {
+    horizontal: axis({ offset: 10 }), vertical: axis({ offset: y }),
+  } });
+  const { layer } = makeLayer();
+  layer.setOccupiedRects([{ x: 100, y: 100, width: 20, height: 20 }]);
+  layer.paint(documentOf([sign("covered", 20), sign("clear", 16)]));
+  assert.deepEqual([...cueNodes(layer)].map(displayedRect), [
+    { x: 80, y: 100, width: 20, height: 20 }, { x: 100, y: 80, width: 20, height: 20 },
+  ]);
+});
+
+test("the cue and its authored region background clear an intersecting badge together", () => {
+  const { layer } = makeLayer();
+  const bg = regionBackground({ x: 10, y: 20, width: 10, height: 10 });
+  layer.setOccupiedRects([{ x: 100, y: 146, width: 100, height: 10 }]);
+  layer.paint(documentOf([cue("a", "AB", { region: "r", placement: "fixed", box: {
+    horizontal: axis({ offset: 10 }), vertical: axis({ offset: 20 }),
+  } })], { region_backgrounds: [bg] }));
+  assert.equal(displayedRect(cueNodes(layer)[0]).y, 96);
+  assert.equal(regionNodes(layer)[0].style.getPropertyValue("translate"), "0px -4px");
+});
+
+test("avoidance eases, holds through flicker, and starts its return from the displayed position", () => {
+  let now = 0;
+  const { layer } = makeLayer({ layer: { now: () => now, requestFrame: () => 1 } });
+  const badge = { x: 360, y: 460, width: 280, height: 40 };
+  layer.paint(documentOf([cue("a", "AB")]));
+  const node = cueNodes(layer)[0];
+  layer.setOccupiedRects([badge]);
+  const step = (time) => { now = time; layer.refresh(); return displayedRect(node).y; };
+  assert.equal(step(0), 480);
+  assert.equal(step(67.5), 445);
+  assert.equal(step(135), 440);
+  layer.setOccupiedRects([{ ...badge, y: 460.75 }]);
+  assert.equal(step(150), 440);
+  layer.setOccupiedRects([]);
+  assert.equal(step(249), 440);
+  layer.setOccupiedRects([badge]);
+  assert.equal(step(260), 440);
+  layer.setOccupiedRects([]);
+  assert.equal(step(360), 440);
+  assert.equal(step(427.5), 475);
+  layer.setOccupiedRects([badge]);
+  assert.equal(step(427.5), 475);
+  assert.equal(step(562.5), 440);
+  layer.setOccupiedRects([]);
+  assert.equal(step(662.5), 440);
+  assert.equal(step(797.5), 480);
+});
+
+test("shrinking the safe area during motion keeps the displayed cue inside it", () => {
+  let now = 0;
+  const { layer, size } = makeLayer({ layer: { now: () => now, requestFrame: () => 1 } });
+  layer.paint(documentOf([cue("a", "AB")]));
+  layer.setOccupiedRects([{ x: 0, y: 450, width: 1000, height: 50 }]);
+  now = 67.5;
+  layer.refresh();
+  assert.equal(displayedRect(cueNodes(layer)[0]).y, 436.25);
+  size.height = 30;
+  layer.relayout();
+  assert.equal(displayedRect(cueNodes(layer)[0]).y, 0);
+  now += 135;
+  layer.refresh();
+  assert.equal(displayedRect(cueNodes(layer)[0]).y, 10);
+});
+
 test("controls do not move captions when the setting is off or the cue is fixed", () => {
   const { layer } = makeLayer();
   layer.paint(documentOf([cue("1", "Caption")], { avoid_controls: false }));

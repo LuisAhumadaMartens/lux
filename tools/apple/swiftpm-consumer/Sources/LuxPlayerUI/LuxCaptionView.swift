@@ -52,7 +52,21 @@ final class LuxCaptionOverlayView: UIView {
     }
 
     private var entries: [String: Entry] = [:]
+    private enum Group: Hashable {
+        case cue(String)
+        case region(String)
+    }
+
     private var regionViews: [String: UIView] = [:]
+    private var baseFrames: [String: CGRect] = [:]
+    private var groupOrder: [Group] = []
+    private var groupFrames: [Group: CGRect] = [:]
+    private var motions: [Group: LuxCaptionMotion] = [:]
+    var occupied: [CGRect] = [] {
+        didSet {
+            if occupied != oldValue { moveCaptions(at: CACurrentMediaTime()) }
+        }
+    }
     private(set) var document: LuxCaptionDocument?
     private(set) var cueFrames: [String: CGRect] = [:]
     private var tokens: DesignTokens.Tokens
@@ -61,9 +75,7 @@ final class LuxCaptionOverlayView: UIView {
     private(set) var overrides: DesignTokens.Overrides
     var bottomInset: CGFloat = 0 {
         didSet {
-            if bottomInset != oldValue {
-                relayout()
-            }
+            if bottomInset != oldValue { moveCaptions(at: CACurrentMediaTime()) }
         }
     }
 
@@ -132,11 +144,8 @@ final class LuxCaptionOverlayView: UIView {
         let cues = preferences.enabled == false ? [] : document.cues
         let style = style
         let safe = LuxCaptionLayout.safeArea(in: bounds, insetPercent: document.safeArea.insetPercent)
-        let limit: CGFloat? =
-            document.avoidControls && bottomInset > 0 ? bounds.height - bottomInset - safe.minY : nil
         let layout = LuxCaptionLayout(
             area: safe.size,
-            controlsLimit: limit,
             lineHeight: style.fontSize * CGFloat(preferences.fontSizeScale ?? 1) * 1.3,
             offsetPercent: preferences.positionOffsetPercent ?? 0)
         var flows: [String: LuxCaptionDocument.RegionFlow] = [:]
@@ -162,6 +171,7 @@ final class LuxCaptionOverlayView: UIView {
             {
                 view.text = text
             }
+            view.transform = .identity
             let scrolls = cue.regionKey.flatMap { flows[$0] }?.scroll == true && existing != nil
             if scrolls {
                 UIView.animate(withDuration: Self.regionScrollDuration, delay: 0, options: .curveLinear) {
@@ -191,10 +201,78 @@ final class LuxCaptionOverlayView: UIView {
             entry.view.removeFromSuperview()
         }
         entries = next
-        cueFrames = frames
+        baseFrames = frames
         showRegions(
             preferences.enabled == false ? [] : document.regionBackgrounds,
             preferences: preferences, safe: safe, shifts: shifts)
+        groupFrames.removeAll(keepingCapacity: true)
+        groupOrder.removeAll(keepingCapacity: true)
+        for cue in cues {
+            if let rect = frames[cue.key] { add(rect, to: group(for: cue)) }
+        }
+        for background in document.regionBackgrounds {
+            if let view = regionViews[background.key], (view.backgroundColor?.cgColor.alpha ?? 0) > 0 {
+                add(view.frame, to: .region(background.key))
+            }
+        }
+        motions = motions.filter { groupFrames[$0.key] != nil }
+        moveCaptions(at: CACurrentMediaTime())
+    }
+
+    private func group(for cue: LuxCaptionDocument.Cue) -> Group {
+        cue.regionKey.map(Group.region) ?? .cue(cue.key)
+    }
+
+    private func add(_ rect: CGRect, to key: Group) {
+        guard !rect.isEmpty else { return }
+        if groupFrames[key] == nil { groupOrder.append(key) }
+        groupFrames[key] = (groupFrames[key] ?? .null).union(rect)
+    }
+
+    func tick(at now: TimeInterval) {
+        if motions.values.contains(where: \.active) { moveCaptions(at: now) }
+    }
+
+    private func moveCaptions(at now: TimeInterval) {
+        guard let document else { return }
+        cueFrames = baseFrames
+        let safe = LuxCaptionLayout.safeArea(in: bounds, insetPercent: document.safeArea.insetPercent)
+        var ui = occupied.map { $0.intersection(bounds) }.filter { !$0.isEmpty }
+        if bottomInset.isFinite && bottomInset > 0 {
+            let height = min(bounds.height, bottomInset)
+            ui.append(CGRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height))
+        }
+        var settled = groupFrames.filter { entry in
+            !ui.contains { LuxCaptionMotion.overlaps(entry.value, $0) }
+        }
+        var translations: [Group: CGAffineTransform] = [:]
+        for key in groupOrder {
+            guard let home = groupFrames[key] else { continue }
+            guard document.avoidControls else {
+                motions.removeValue(forKey: key)
+                continue
+            }
+            let neighbours = settled.compactMap { other, rect -> CGRect? in
+                guard other != key, let original = groupFrames[other],
+                      !LuxCaptionMotion.overlaps(home, original)
+                else { return nil }
+                return rect
+            }
+            let offset = motions[key, default: LuxCaptionMotion()].update(
+                home: home, safe: safe, occupied: ui + neighbours, now: now, reducedMotion: context.motion == .reduced)
+            if let target = motions[key]?.target {
+                settled[key] = home.offsetBy(dx: target.dx, dy: target.dy)
+            }
+            translations[key] = CGAffineTransform(translationX: offset.dx, y: offset.dy)
+        }
+        for (key, entry) in entries {
+            let transform = translations[group(for: entry.cue)] ?? .identity
+            entry.view.transform = transform
+            cueFrames[key] = baseFrames[key]?.applying(transform)
+        }
+        for (key, view) in regionViews {
+            view.transform = translations[.region(key)] ?? .identity
+        }
     }
 
     private func showRegions(
@@ -215,6 +293,7 @@ final class LuxCaptionOverlayView: UIView {
             }
             let view = regionViews[background.key] ?? UIView()
             let shift = shifts[background.key] ?? .zero
+            view.transform = .identity
             view.backgroundColor = UIColor(cgColor: colour.color)
             view.frame = CGRect(
                 x: safe.minX + safe.width * CGFloat(background.x / 100) + shift.dx,
@@ -252,6 +331,9 @@ final class LuxCaptionDriver {
     private var observer: UUID?
     private var link: CADisplayLink?
     private var paintedVersion: UInt64?
+    var occupied: [CGRect] = [] {
+        didSet { overlay?.occupied = occupied }
+    }
     var bottomInset: CGFloat = 0 {
         didSet { overlay?.bottomInset = bottomInset }
     }
@@ -285,6 +367,7 @@ final class LuxCaptionDriver {
 
     func windowChanged() {
         link?.isPaused = host?.window == nil
+        if host?.window == nil { clear() }
     }
 
     func invalidate() {
@@ -321,7 +404,10 @@ final class LuxCaptionDriver {
                 overlay.frame = host.bounds
             }
             overlay.restyle(context: context(for: host))
-            guard frame.version != paintedVersion else { return }
+            guard frame.version != paintedVersion else {
+                overlay.tick(at: CACurrentMediaTime())
+                return
+            }
             overlay.show(try LuxCaptionDocument.decode(player.readCaptionFrame()))
             paintedVersion = frame.version
         } catch LuxError.invalidHandle {
@@ -355,6 +441,7 @@ final class LuxCaptionDriver {
 
     private func makeOverlay(in host: UIView) -> LuxCaptionOverlayView {
         let view = LuxCaptionOverlayView(context: context(for: host), overrides: overrides)
+        view.occupied = occupied
         view.bottomInset = bottomInset
         view.frame = host.bounds
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

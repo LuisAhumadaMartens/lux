@@ -1322,8 +1322,28 @@ test("the captions layer paints cues only while a text track is showing and keep
     await page.waitForFunction(() => {
       const root = globalThis.fixture.element.shadowRoot;
       const cue = root.querySelector("[data-caption-cue]").getBoundingClientRect().bottom;
-      return Math.abs(cue - root.querySelector("[part=captions]").getBoundingClientRect().bottom) <= 1;
+      return Math.abs(cue - root.querySelector("[part=captions]").getBoundingClientRect().bottom) < 0.02;
     });
+    const resting = await fixture(page, ({ element }) => {
+      const root = element.shadowRoot;
+      const frame = root.querySelector("[part=captions]").getBoundingClientRect();
+      const cue = root.querySelector("[data-caption-cue]").getBoundingClientRect();
+      const overlay = document.createElement("div");
+      overlay.slot = "overlay";
+      Object.assign(overlay.style, { position: "absolute", inset: "0" });
+      const empty = document.createElement("div");
+      Object.assign(empty.style, { position: "absolute", inset: "0", backgroundColor: "rgb(255 0 0 / 0)" });
+      const badge = document.createElement("span");
+      Object.assign(badge.style, { position: "absolute", border: "1px solid currentColor", width: "36px", left: `${cue.right - frame.left - 4}px`,
+        top: `${cue.top - frame.top}px`, height: `${cue.height}px` });
+      overlay.append(empty, badge);
+      element.append(overlay);
+      return { x: cue.x, y: cue.y };
+    });
+    await page.waitForFunction(({ x, y }) => {
+      const cue = globalThis.fixture.element.shadowRoot.querySelector("[data-caption-cue]").getBoundingClientRect();
+      return Math.abs(cue.x - (x - 4)) < 0.1 && Math.abs(cue.y - y) < 0.1;
+    }, resting);
     await fixture(page, ({ player }) => { player.tracks[0].mode = 0; });
     await update(page, { menu: {} });
     await cue.waitFor({ state: "detached" });

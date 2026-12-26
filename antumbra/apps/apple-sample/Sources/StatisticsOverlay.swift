@@ -1,4 +1,5 @@
 import LuxConsumer
+import LuxPlayerUI
 import SwiftUI
 
 struct StatisticsOverlay: View {
@@ -16,6 +17,7 @@ struct StatisticsOverlay: View {
                 .padding()
                 .background(.black.opacity(0.7))
                 .foregroundStyle(.white)
+                .luxCaptionObstacle()
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("sample.statistics.overlay")
                 Spacer()

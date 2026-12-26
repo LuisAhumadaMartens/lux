@@ -1705,13 +1705,14 @@ class ComposeTest : public LayoutTest {
     return RunCaptions(cues, media_time_us, Size{480, 270});
   }
 
-  DrawList RunCaptions(const std::vector<umbra::player::TextCue>& cues,
-                       std::int64_t media_time_us, Size viewport,
-                       penumbra::CaptionPreferences preferences = {},
-                       Rect video_rect = {}, float chrome_alpha = 0,
-                       CaptionLayoutOptions caption_layout = {},
-                       const CaptionFonts* fonts = nullptr) {
-    layout_ = Compute(testing::Playing, viewport);
+  DrawList RunCaptions(
+      const std::vector<umbra::player::TextCue>& cues,
+      std::int64_t media_time_us, Size viewport,
+      penumbra::CaptionPreferences preferences = {}, Rect video_rect = {},
+      float chrome_alpha = 0, CaptionLayoutOptions caption_layout = {},
+      const CaptionFonts* fonts = nullptr,
+      void (*scenario)(umbra::ui::Harness&) = testing::Playing) {
+    layout_ = Compute(scenario, viewport);
     FrameInput input;
     input.view_model = snapshot_.get();
     input.layout = &layout_;
@@ -2185,6 +2186,7 @@ TEST_F(ComposeTest, SkipsRegionBackgroundsWithoutARegionRectangle) {
 
 TEST_F(ComposeTest, KeepsTheRegionBackgroundWithItsCueWhenTheControlsMoveIt) {
   auto cue = RegionCue("Region");
+  cue.region_y_percent = 75;
   cue.snap_to_lines = false;
   cue.line_auto = false;
   cue.line = 95;
@@ -3590,15 +3592,47 @@ TEST_F(CaptionControlsTest, VisibleControlsMoveBottomCaptionsAboveTheBand) {
   EXPECT_LT(shown.y, hidden.y);
 }
 
-TEST_F(CaptionControlsTest, HidingTheControlsRestoresTheOriginalPosition) {
+TEST_F(CaptionControlsTest, TheBandRemainsOccupiedUntilItsFadeFinishes) {
   const std::vector cues = {BottomCue("A")};
   const Rect hidden = OnlyBox(cues, 0);
   const Rect shown = OnlyBox(cues, 1);
   const Rect hiding = OnlyBox(cues, 0.5F);
-  EXPECT_GT(hiding.y, shown.y);
-  EXPECT_LT(hiding.y, hidden.y);
+  EXPECT_EQ(hiding, shown);
   EXPECT_EQ(OnlyBox(cues, 0), hidden);
   EXPECT_EQ(OnlyBox(cues, 1), shown);
+}
+
+TEST_F(CaptionControlsTest, AMenuMovesOnlyTheAuthoredCueItCovers) {
+  const Layout menu = Compute(testing::MenuOpened, kViewport);
+  ASSERT_TRUE(menu.menu.has_value());
+  auto cue =
+      PercentLineCue("A", menu.menu->panel.Centre().y * 100 / kViewport.height);
+  cue.position = menu.menu->panel.Centre().x * 100 / kViewport.width;
+  const auto with_menu = [&](const umbra::player::TextCue& caption) {
+    return CaptionBoxes(RunCaptions({caption}, 500000, kViewport, {}, {}, 1, {},
+                                    nullptr, testing::MenuOpened))
+        .front();
+  };
+  const Rect home = OnlyBox({cue}, 1);
+  ASSERT_FALSE(home.Intersected(menu.menu->panel).Empty());
+  EXPECT_TRUE(with_menu(cue).Intersected(menu.menu->panel).Empty());
+  cue.position = 0;
+  cue.position_alignment = "line-left";
+  const Rect clear = OnlyBox({cue}, 1);
+  ASSERT_TRUE(clear.Intersected(menu.menu->panel).Empty());
+  EXPECT_EQ(with_menu(cue), clear);
+}
+
+TEST_F(CaptionControlsTest, AdjacentFlowCaptionsKeepTheirStackAboveTheBand) {
+  const std::vector cues{BottomCue("First"), BottomCue("Second")};
+  const auto hidden = CaptionBoxes(RunCaptions(cues, 500000, kViewport));
+  const auto shown =
+      CaptionBoxes(RunCaptions(cues, 500000, kViewport, {}, {}, 1));
+  ASSERT_GE(hidden.size(), 2U);
+  ASSERT_GE(shown.size(), 2U);
+  EXPECT_LE(shown[0].Bottom(), layout_.band.y);
+  EXPECT_GE(shown[0].y, shown[1].Bottom());
+  EXPECT_FLOAT_EQ(shown[0].y - shown[1].y, hidden[0].y - hidden[1].y);
 }
 
 TEST_F(CaptionControlsTest, MovingForTheControlsOnlyTranslatesTheGlyphs) {

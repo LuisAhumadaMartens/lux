@@ -22,14 +22,19 @@ struct PlayerScreen: View {
             if let session {
                 LuxPlayerView(
                     player: session.player, model: session.model, icons: icons, density: session.density,
-                    remote: session.remote, allowsPictureInPicture: true)
+                    remote: session.remote, allowsPictureInPicture: true
+                ) {
+                    ZStack {
+                        if showsStatistics, let statistics = session.statistics {
+                            StatisticsOverlay(statistics: statistics)
+                        }
+                        if options.report {
+                            reportLabel(session)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
                 .ignoresSafeArea()
-                if showsStatistics, let statistics = session.statistics {
-                    StatisticsOverlay(statistics: statistics)
-                }
-                if options.report {
-                    reportLabel(session)
-                }
             } else if !failure.isEmpty {
                 Text(failure)
                     .foregroundStyle(.white)
@@ -69,6 +74,7 @@ struct PlayerScreen: View {
                 .font(.caption2)
                 .foregroundStyle(.white)
                 .lineLimit(3)
+                .luxCaptionObstacle()
                 .accessibilityIdentifier("sample.report")
                 .allowsHitTesting(false)
             Spacer()

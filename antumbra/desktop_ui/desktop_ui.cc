@@ -15,6 +15,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "caption_motion.h"
 #include "lux/desktop_ui/accessibility_bridge.h"
 #include "lux/desktop_ui/accessibility_publisher.h"
 #include "lux/desktop_ui/animation.h"
@@ -155,7 +156,8 @@ DesktopUi::DesktopUi(penumbra::desktop::WindowPresenter& presenter,
     : presenter_(presenter),
       driver_(driver),
       options_(options),
-      catalogue_(options.locale) {}
+      catalogue_(options.locale),
+      caption_motions_(std::make_unique<CaptionMotions>()) {}
 
 DesktopUi::~DesktopUi() {
   if (overlay_ != nullptr) {
@@ -332,7 +334,9 @@ void DesktopUi::SetCaptionFonts(CaptionFontAttachments attachments) {
 
 void DesktopUi::SetCaptionCues(std::vector<umbra::player::TextCue> cues,
                                std::int64_t media_time_us,
-                               std::vector<std::string> languages) {
+                               std::vector<std::string> languages,
+                               std::vector<std::string> tracks) {
+  caption_tracks_ = std::move(tracks);
   caption_cues_ = std::move(cues);
   caption_languages_ = std::move(languages);
   caption_media_time_us_ = media_time_us;
@@ -406,8 +410,8 @@ bool DesktopUi::Frame(std::int64_t now_us) {
   }
   const umbra::ui::SeekBarSection& seek = snapshot_->seek_bar;
   animating_ =
-      snapshot_->modes.spinner || !fade_.Settled() ||
-      animator_.Active(now_us) || seek.scrub.has_value() ||
+      caption_motions_->active || snapshot_->modes.spinner ||
+      !fade_.Settled() || animator_.Active(now_us) || seek.scrub.has_value() ||
       ((snapshot_->modes.chrome_visible || snapshot_->progress.visible) &&
        seek.playhead.rate != 0);
   return animating_;
@@ -465,6 +469,9 @@ bool DesktopUi::ComposeFrame(const PresentationGeometry& geometry) {
                           static_cast<float>(video.height) / density};
   input.pixel_density = density;
   input.caption_fonts = caption_fonts_.get();
+  input.caption_motions = caption_motions_.get();
+  input.reduced_motion = options_.contexts.reduced_motion;
+  input.caption_tracks = caption_tracks_;
   input.caption_languages = caption_languages_;
   input.captions = &caption_cues_;
   input.caption_bitmaps = &caption_bitmaps_;
