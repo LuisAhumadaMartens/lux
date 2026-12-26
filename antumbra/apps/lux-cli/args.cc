@@ -26,14 +26,51 @@ struct Setting {
   std::string default_value;
 };
 
+std::string ReadDefaultValue(const std::string& line) {
+  std::string value = line.substr(17);
+  if (!value.empty() && value.back() == ',') {
+    value.pop_back();
+  }
+  if (line.find(R"("default": ")") != std::string::npos) {
+    const std::size_t start = line.find('\"', 15) + 1;
+    const std::size_t end = line.rfind('\"');
+    value = line.substr(start, end - start);
+  }
+  return value;
+}
+
+bool AppendListItem(const std::string& line, std::string& items) {
+  const std::size_t first = line.find_first_not_of(' ');
+  std::string item =
+      first == std::string::npos ? std::string() : line.substr(first);
+  if (item.starts_with("]")) {
+    return true;
+  }
+  if (item.ends_with(",")) {
+    item.pop_back();
+  }
+  if (!items.empty()) {
+    items.append(", ");
+  }
+  items.append(item);
+  return false;
+}
+
 std::map<std::string, Setting> ReadSettings() {
   std::istringstream input{std::string(kSettingsIndex)};
   std::map<std::string, Setting> settings;
   std::string line;
   std::string key;
+  std::string list_items;
+  bool in_list = false;
   while (std::getline(input, line)) {
-    if (line.size() > 6 && line.starts_with("    \"") &&
-        line.find("\": {") != std::string::npos) {
+    if (in_list) {
+      if (AppendListItem(line, list_items)) {
+        settings[key].default_value = "[" + list_items + "]";
+        in_list = false;
+      }
+    } else if (line.size() > 6 && line.starts_with("    \"") &&
+               line.find("\": {") != std::string::npos) {
       const std::size_t start = line.find('\"') + 1;
       key = line.substr(start, line.find('\"', start) - start);
       settings[key] = {};
@@ -41,16 +78,9 @@ std::map<std::string, Setting> ReadSettings() {
       const std::size_t start = line.find('\"', 12) + 1;
       settings[key].type = line.substr(start, line.find('\"', start) - start);
     } else if (!key.empty() && line.starts_with("      \"default\": ")) {
-      settings[key].default_value = line.substr(17);
-      if (!settings[key].default_value.empty() &&
-          settings[key].default_value.back() == ',') {
-        settings[key].default_value.pop_back();
-      }
-      if (line.find(R"("default": ")") != std::string::npos) {
-        const std::size_t start = line.find('\"', 15) + 1;
-        const std::size_t end = line.rfind('\"');
-        settings[key].default_value = line.substr(start, end - start);
-      }
+      settings[key].default_value = ReadDefaultValue(line);
+      in_list = settings[key].default_value == "[";
+      list_items.clear();
     } else if (line.starts_with("    },")) {
       key.clear();
     }

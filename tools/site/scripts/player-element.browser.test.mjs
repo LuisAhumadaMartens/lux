@@ -1633,6 +1633,119 @@ test("a click on the surface toggles playback with a fine pointer and the contro
   });
 });
 
+for (const [device, pointer, width, height, setting, input, expected] of [
+  ["phone", "coarse", 390, 844, ["phone"], "touch", -1],
+  ["tablet", "coarse", 820, 1180, ["tablet"], "touch", -1],
+  ["tablet with phone-only setting", "coarse", 820, 1180, ["phone"], "touch", null],
+  ["desktop", "fine", 1440, 900, ["desktop"], "mouse", -1],
+  ["TV", "none", 1920, 1080, ["tv"], "mouse", -1],
+  ["touchscreen laptop with default settings", "fine", 1440, 900, undefined, "touch", -1],
+  ["touchscreen laptop using its mouse", "fine", 1440, 900, undefined, "mouse", null],
+  ["phone with seeking disabled", "coarse", 390, 844, [], "touch", null],
+]) {
+  test(`surface double tap uses the configured device classes on a ${device}`, async () => {
+    await withPlayer({}, {
+      settings: { ...defaults, "ui.double_tap_seek.devices": setting },
+      state: playing,
+    }, async (page) => {
+      await page.evaluate(({ pointer, width, height }) => {
+        const matchMedia = window.matchMedia.bind(window);
+        window.matchMedia = (query) => {
+          if (query === "(pointer: coarse)") {
+            return { matches: pointer === "coarse" };
+          }
+          if (query === "(any-pointer: none)") {
+            return { matches: pointer === "none" };
+          }
+          return matchMedia(query);
+        };
+        Object.defineProperties(screen, { width: { value: width }, height: { value: height } });
+        const { element, player } = globalThis.fixture;
+        element.player = null;
+        element.player = player;
+      }, { pointer, width, height });
+      await page.evaluate((pointerType) => {
+        const surface = globalThis.fixture.element.shadowRoot.querySelector("[part=surface]");
+        const rect = surface.getBoundingClientRect();
+        for (const timeStamp of [100, 200]) {
+          const tap = new PointerEvent("click", {
+            bubbles: true, pointerType, detail: 1, clientX: rect.x + 16, clientY: rect.y + 16,
+          });
+          Object.defineProperty(tap, "timeStamp", { value: timeStamp });
+          surface.dispatchEvent(tap);
+        }
+      }, input);
+      assert.deepEqual((await intents(page)).filter(([kind]) => kind === "SEEK_STEPS"),
+        expected === null ? [] : [["SEEK_STEPS", { argument: expected }]]);
+    });
+  });
+}
+
+test("touchscreen double tap on the right seeks forward with real pointer events", async () => {
+  await withPlayer({ viewport: { width: 390, height: 844 }, hasTouch: true }, { settings: defaults, state: playing }, async (page) => {
+    const node = page.locator("lux-player [part=surface]");
+    await node.evaluate((surface) => {
+      globalThis.surfaceEvents = [];
+      for (const kind of ["pointerup", "touchend", "click"]) {
+        surface.addEventListener(kind, (event) => globalThis.surfaceEvents.push({
+          kind, pointerType: event.pointerType, detail: event.detail, time: event.timeStamp,
+        }));
+      }
+    });
+    const surface = await node.boundingBox();
+    await page.touchscreen.tap(surface.x + surface.width * 0.75, surface.y + 24);
+    await page.touchscreen.tap(surface.x + surface.width * 0.75, surface.y + 24);
+    assert.deepEqual(await intents(page), [["TOGGLE_CONTROLS", {}], ["SEEK_STEPS", { argument: 1 }]],
+      JSON.stringify(await page.evaluate(() => globalThis.surfaceEvents)));
+  });
+});
+
+for (const eventType of ["loadstart", "emptied"]) {
+  test(`surface seeking starts a new tap pair after ${eventType}`, async () => {
+    await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+      await fixture(page, ({ element, player }, type) => {
+        const surface = element.shadowRoot.querySelector("[part=surface]");
+        const rect = surface.getBoundingClientRect();
+        const tap = (timeStamp) => {
+          const event = new PointerEvent("click", {
+            bubbles: true, pointerType: "touch", detail: 1, clientX: rect.x + 16, clientY: rect.y + 16,
+          });
+          Object.defineProperty(event, "timeStamp", { value: timeStamp });
+          surface.dispatchEvent(event);
+        };
+        tap(100);
+        player.emit(type);
+        tap(200);
+        tap(250);
+      }, eventType);
+      assert.deepEqual(await intents(page), [
+        ["TOGGLE_CONTROLS", {}], ["TOGGLE_CONTROLS", {}], ["SEEK_STEPS", { argument: -1 }],
+      ]);
+    });
+  });
+}
+
+test("surface seeking drops a tap pair when a press is cancelled or settings change", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.locator("lux-player [part=surface]").evaluate((surface) => {
+      const rect = surface.getBoundingClientRect();
+      const tap = (timeStamp) => {
+        const event = new PointerEvent("click", {
+          bubbles: true, pointerType: "touch", detail: 1, clientX: rect.x + 16, clientY: rect.y + 16,
+        });
+        Object.defineProperty(event, "timeStamp", { value: timeStamp });
+        surface.dispatchEvent(event);
+      };
+      tap(100);
+      surface.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch" }));
+      tap(200);
+      globalThis.fixture.player.settings["ui.double_tap_seek.devices"] = [];
+      tap(250);
+    });
+    assert.deepEqual(await intents(page), Array.from({ length: 3 }, () => ["TOGGLE_CONTROLS", {}]));
+  });
+});
+
 test("a presentation request enters fullscreen from the gesture and the change is reported", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     await fixture(page, ({ element }) => {
