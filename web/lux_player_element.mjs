@@ -187,11 +187,17 @@ const STYLE = `
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100svh;
   height: 100dvh;
   box-sizing: border-box;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--lux-color-surface-base);
   overflow: hidden;
+}
+:host(:is(:fullscreen, :-webkit-full-screen)) {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--lux-player-video-backdrop);
 }
 .frame::backdrop {
   background: var(--lux-color-surface-base);
@@ -1391,7 +1397,9 @@ export class LuxPlayerElement extends HTMLElement {
 
   reportAdEvent(event) {
     this.#rememberAdEvent(event);
-    return this.#forwardAdEvent(this.#ui, event);
+    const forwarded = this.#forwardAdEvent(this.#ui, event);
+    this.#presentationController.updateAdBreak();
+    return forwarded;
   }
 
   setAdRestrictionListener(listener) {
@@ -2241,7 +2249,7 @@ export class LuxPlayerElement extends HTMLElement {
       video,
       canvas,
       setting: (key) => this.#setting(key),
-      adActive: () => this.#sections.modes?.ad.active === true,
+      adActive: () => this.#adBreak !== null || this.#sections.modes?.ad.active === true,
       videoVisible: () => !video.hidden,
       requestElement: (options) => this.#requestNativeFullscreen(options),
       report: (presentation) => this.#reportPresentation(presentation),
@@ -2249,8 +2257,9 @@ export class LuxPlayerElement extends HTMLElement {
       intent: (kind) => this.#send(kind),
       phone: () => isPhone(),
       hint: (visible) => {
-        rotateHint.hidden = !visible;
-        rotateHint.textContent = visible ? this.#labels.rotateHint : "";
+        const show = visible && error.hidden;
+        rotateHint.hidden = !show;
+        rotateHint.textContent = show ? this.#labels.rotateHint : "";
       },
     });
     this.#ambient = new AmbientFill({
@@ -2443,6 +2452,7 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   #renderModes() {
+    this.#presentationController.updateAdBreak();
     const parts = this.#parts;
     const modes = this.#sections.modes;
     if (modes === undefined || this.#fault !== null) {
@@ -2534,6 +2544,7 @@ export class LuxPlayerElement extends HTMLElement {
     const parts = this.#parts;
     parts.error.hidden = failure === null;
     if (failure !== null) {
+      this.#presentationController.dismissHint();
       parts.errorTitle.textContent = this.#text("error.title");
       parts.errorMessage.textContent = this.#text("error.message", {
         category: errorCategory(failure.code), code: failure.code,
@@ -3011,7 +3022,8 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   #requestNativeFullscreen(options) {
-    const request = super.requestFullscreen ?? super.webkitRequestFullscreen;
+    const request = this.ownerDocument.fullscreenEnabled && super.requestFullscreen
+      ? super.requestFullscreen : super.webkitRequestFullscreen;
     if (request === undefined) {
       return Promise.reject(new DOMException("Fullscreen is not available", "NotSupportedError"));
     }

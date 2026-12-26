@@ -4394,7 +4394,7 @@ export const settingsPanelDescriptors = [
         "description": "Prefer native video fullscreen where allowed."
       }
     ],
-    "description": "Fullscreen presentation preference. Auto selects pseudo-fullscreen on iPhone and element fullscreen where supported. Native video fullscreen is not permitted during an ad break.",
+    "description": "Fullscreen presentation preference. Auto prefers element fullscreen, then native video on phones, then pseudo-fullscreen where supported. Client-side ad controls require a page-owned surface.",
     "apply": "live",
     "audience": "integrator",
     "stability": "experimental",

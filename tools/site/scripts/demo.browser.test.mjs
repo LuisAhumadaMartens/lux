@@ -490,6 +490,12 @@ test("the statistics overlay shows the output path, the WASM variant and isolati
     assert.equal(rows["Output path"], "mse (mse_supports_rendition)");
     assert.equal(rows["WASM variant"], "single-threaded");
     assert.equal(rows.Isolation, "not isolated");
+    const methods = await page.evaluate(() => [
+      String(document.fullscreenEnabled), typeof Element.prototype.requestFullscreen,
+      typeof Element.prototype.webkitRequestFullscreen, typeof HTMLVideoElement.prototype.webkitEnterFullscreen,
+    ]);
+    assert.deepEqual([rows["document.fullscreenEnabled"], rows["Element.requestFullscreen"],
+      rows["Element.webkitRequestFullscreen"], rows["video.webkitEnterFullscreen"]], methods);
   });
 });
 

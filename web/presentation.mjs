@@ -33,9 +33,12 @@ export function orientationLockFor(preference, videoWidth, videoHeight) {
   return null;
 }
 
-export function resolveFullscreenMode({ preference = "auto", element, pseudo, nativeVideo, adActive = false }) {
+export function resolveFullscreenMode({
+  preference = "auto", element, pseudo, nativeVideo, videoPresentable = true, phone = false, adActive = false,
+}) {
   const wanted = PREFERENCES[preference] ?? "auto";
-  if (wanted === FullscreenMode.NATIVE_VIDEO && nativeVideo && !adActive) {
+  const canPresentVideo = nativeVideo && videoPresentable && !adActive;
+  if (wanted === FullscreenMode.NATIVE_VIDEO && canPresentVideo) {
     return FullscreenMode.NATIVE_VIDEO;
   }
   if (wanted === FullscreenMode.PSEUDO && pseudo) {
@@ -47,7 +50,10 @@ export function resolveFullscreenMode({ preference = "auto", element, pseudo, na
   if (element) {
     return FullscreenMode.ELEMENT;
   }
-  if (pseudo && nativeVideo) {
+  if (phone && canPresentVideo) {
+    return FullscreenMode.NATIVE_VIDEO;
+  }
+  if (pseudo && (phone || nativeVideo)) {
     return FullscreenMode.PSEUDO;
   }
   return null;
@@ -77,6 +83,11 @@ export class PresentationController {
   #presentation = "inline";
   #pseudo = false;
   #nativeVideo = false;
+  #overlayBreak = false;
+  #leavingNativeForAd = false;
+  #awaitingNativeRestore = false;
+  #hintTimer = null;
+  #hintEligible = false;
   #pictureInPicture = false;
   #documentWindow = null;
   #canvasHome = null;
@@ -146,6 +157,9 @@ export class PresentationController {
     this.#leavePseudo();
     this.#closeDocumentWindow();
     this.#nativeVideo = false;
+    this.#overlayBreak = false;
+    this.#leavingNativeForAd = false;
+    this.#awaitingNativeRestore = false;
     this.#pictureInPicture = false;
   }
 
@@ -205,7 +219,8 @@ export class PresentationController {
     if (this.fullscreen) {
       return;
     }
-    const mode = this.#resolve();
+    this.#awaitingNativeRestore = false;
+    let mode = this.#resolve();
     if (mode === null) {
       throw unsupported("Fullscreen is not available");
     }
@@ -214,12 +229,31 @@ export class PresentationController {
     }
     const token = this.#begin();
     if (mode === FullscreenMode.ELEMENT) {
-      await this.#requestElement(options);
+      try {
+        await this.#requestElement(options);
+      } catch (error) {
+        if (!this.#phone() || token !== this.#transition) {
+          throw error;
+        }
+        mode = this.#resolve(false);
+        if (mode === null) {
+          throw error;
+        }
+      }
+    }
+    if (mode === FullscreenMode.ELEMENT) {
       this.#lockOrientation();
     } else if (mode === FullscreenMode.PSEUDO) {
       this.#enterPseudo();
     } else {
-      this.#video.webkitEnterFullscreen();
+      try {
+        this.#video.webkitEnterFullscreen();
+      } catch (error) {
+        if (!this.#phone() || typeof this.#frame.showModal !== "function") {
+          throw error;
+        }
+        this.#enterPseudo();
+      }
     }
     this.#settle(token);
   }
@@ -273,14 +307,19 @@ export class PresentationController {
     this.#listeners.push([target, type, listener]);
   }
 
-  #resolve() {
+  #resolve(allowElement = true) {
     const doc = this.#document;
     const video = this.#video;
+    const prototype = this.#window.Element?.prototype;
+    const element = (doc.fullscreenEnabled === true && typeof prototype?.requestFullscreen === "function")
+      || (doc.webkitFullscreenEnabled === true && typeof prototype?.webkitRequestFullscreen === "function");
     return resolveFullscreenMode({
       preference: this.#setting("ui.fullscreen.mode"),
-      element: (doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled) === true,
+      element: allowElement && element,
       pseudo: typeof this.#frame.showModal === "function",
+      phone: this.#phone(),
       nativeVideo: typeof video.webkitEnterFullscreen === "function",
+      videoPresentable: this.#videoVisible() && video.webkitSupportsFullscreen !== false,
       adActive: this.#adActive(),
     });
   }
@@ -446,13 +485,73 @@ export class PresentationController {
     this.#publish(this.presentation, true);
   }
 
+  updateAdBreak() {
+    const active = this.#adActive();
+    if (active === this.#overlayBreak) {
+      return;
+    }
+    this.#overlayBreak = active;
+    if (active && this.#nativeVideo) {
+      this.#leaveNativeForAd();
+    } else if (!active && !this.#leavingNativeForAd) {
+      this.#restoreContentFullscreen();
+    }
+  }
+
+  #leaveNativeForAd() {
+    if (this.#leavingNativeForAd) {
+      return;
+    }
+    this.#leavingNativeForAd = true;
+    try {
+      if (!this.#pseudo && typeof this.#frame.showModal === "function") {
+        this.#enterPseudo();
+      }
+    } finally {
+      this.#video.webkitExitFullscreen();
+    }
+  }
+
+  #restoreContentFullscreen() {
+    if (this.#pictureInPicture || !this.#frame.open || !this.#pseudo || this.#resolve() !== FullscreenMode.NATIVE_VIDEO) {
+      return;
+    }
+    this.#awaitingNativeRestore = true;
+    try {
+      this.#video.webkitEnterFullscreen();
+    } catch {
+      this.#awaitingNativeRestore = false;
+    }
+  }
+
   #onNativeVideo(entered) {
     this.#nativeVideo = entered;
+    if (entered && this.#awaitingNativeRestore) {
+      this.#awaitingNativeRestore = false;
+      if (!this.#frame.open || this.#pictureInPicture) {
+        this.#video.webkitExitFullscreen();
+        return;
+      }
+    }
+    if (entered && this.#adActive()) {
+      this.#leaveNativeForAd();
+      return;
+    }
+    if (entered && this.#pseudo) {
+      this.#leavePseudo();
+    }
+    if (!entered && this.#leavingNativeForAd) {
+      this.#leavingNativeForAd = false;
+      if (!this.#adActive()) {
+        this.#restoreContentFullscreen();
+      }
+    }
+    this.#settle(this.#begin());
     this.#notifyHostFullscreenChange();
   }
 
   #onFrameClose() {
-    if (!this.#pseudo) {
+    if (!this.#pseudo || this.#frame.open) {
       return;
     }
     this.#leavePseudo();
@@ -532,7 +631,7 @@ export class PresentationController {
         style.setProperty(property, value, priority);
       }
     }
-    this.#hint(false);
+    this.#updateHint();
   }
 
   #orientation() {
@@ -605,13 +704,23 @@ export class PresentationController {
   }
 
   #updateHint() {
-    if (!this.#pseudo) {
-      this.#hint(false);
-      return;
+    const eligible = this.#pseudo && this.#portrait?.query.matches === true
+      && this.#video.videoWidth >= this.#video.videoHeight && !this.#orientationLocked;
+    if (!eligible) {
+      this.dismissHint();
+    } else if (!this.#hintEligible) {
+      this.#hint(true);
+      this.#hintTimer = this.#window.setTimeout(() => this.dismissHint(), 3500);
     }
-    const portrait = this.#portrait?.query.matches === true;
-    const landscapeVideo = this.#video.videoWidth >= this.#video.videoHeight;
-    this.#hint(portrait && landscapeVideo && !this.#orientationLocked);
+    this.#hintEligible = eligible;
+  }
+
+  dismissHint() {
+    if (this.#hintTimer !== null) {
+      this.#window.clearTimeout(this.#hintTimer);
+      this.#hintTimer = null;
+    }
+    this.#hint(false);
   }
 
   #begin() {

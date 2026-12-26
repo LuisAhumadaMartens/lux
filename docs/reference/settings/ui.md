@@ -207,7 +207,7 @@ Orientation lock requested in fullscreen on phones, following the maintainer dec
 
 ## `ui.fullscreen.mode`
 
-Fullscreen presentation preference. Auto selects pseudo-fullscreen on iPhone and element fullscreen where supported. Native video fullscreen is not permitted during an ad break.
+Fullscreen presentation preference. Auto prefers element fullscreen, then native video on phones, then pseudo-fullscreen where supported. Client-side ad controls require a page-owned surface.
 
 | Field | Value |
 |-------|-------|

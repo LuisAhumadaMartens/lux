@@ -2040,9 +2040,11 @@ test("a playback error keeps the exit control reachable in pseudo-fullscreen", a
   await withPlayer({ viewport: { width: 402, height: 874 } }, config, async (page) => {
     await emitPresentation(page, 1, 1);
     await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".frame").open);
+    assert.equal(await page.locator("lux-player [part=rotate-hint]").isVisible(), true);
     const error = { code: 4001, retryable: false };
     await update(page, { modes: { phase: "error", error, presentation: "fullscreen", chrome_visible: true } });
     assert.equal(await page.getByRole("alert").isVisible(), true);
+    assert.equal(await page.locator("lux-player [part=rotate-hint]").isHidden(), true);
     await page.getByRole("button", { name: "Full screen" }).click();
     assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 6 }]]);
     await emitPresentation(page, 0, 2);
@@ -2067,8 +2069,8 @@ test("the playing video keeps its state while the player enters and leaves pseud
   });
 });
 
-test("an iPhone without element fullscreen gets pseudo-fullscreen and a rotate hint in portrait", async () => {
-  await withPlayer(iphone, { settings: defaults, state: playing, init: iphoneSafari }, async (page) => {
+test("an iPhone using pseudo-fullscreen gets a rotate hint in portrait", async () => {
+  await withPlayer(iphone, { settings: { ...defaults, "ui.fullscreen.mode": "pseudo" }, state: playing, init: iphoneSafari }, async (page) => {
     assert.equal(await fixture(page, ({ element }) => element.fullscreenMode), "pseudo");
     assert.equal(await page.getByRole("button", { name: "Full screen" }).isVisible(), true);
     assert.equal(await page.locator("lux-player [part=rotate-hint]").isHidden(), true);
@@ -2089,7 +2091,7 @@ test("an iPhone without element fullscreen gets pseudo-fullscreen and a rotate h
 });
 
 test("the rotate hint text can be replaced", async () => {
-  await withPlayer(iphone, { settings: defaults, state: playing, init: iphoneSafari }, async (page) => {
+  await withPlayer(iphone, { settings: { ...defaults, "ui.fullscreen.mode": "pseudo" }, state: playing, init: iphoneSafari }, async (page) => {
     await fixture(page, ({ element }) => { element.labels = { rotateHint: "Turn the phone" }; });
     await emitPresentation(page, 1, 1);
     await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "FULLSCREEN"));
@@ -2097,8 +2099,8 @@ test("the rotate hint text can be replaced", async () => {
   });
 });
 
-test("native video fullscreen is opt in and an ad break falls back to the automatic mode", async () => {
-  const config = { settings: { ...defaults, "ui.fullscreen.mode": "native_video" }, state: playing, init: iphoneSafari };
+test("iPhone auto uses native video fullscreen and an ad break keeps the page controls", async () => {
+  const config = { settings: defaults, state: playing, init: iphoneSafari };
   await withPlayer(iphone, config, async (page) => {
     assert.equal(await fixture(page, ({ element }) => element.fullscreenMode), "native-video");
     await fixture(page, ({ element }) => {
