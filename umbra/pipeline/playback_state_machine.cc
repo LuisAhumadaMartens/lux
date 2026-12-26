@@ -3481,9 +3481,23 @@ bool PlaybackStateMachine::AppendReplacement(
     SampleRenditions renditions) {
   RefreshPosition();
   const SwitchPolicy policy = CurrentSwitchPolicy();
-  const absl::StatusOr<SampleStore::Splice> splice =
-      store_.AppendReplacement(track.track_id, std::move(samples),
-                               RecallFloor(position_, policy), renditions);
+  std::optional<absl::Status> truncation;
+  const SampleStore::SpliceGate truncate =
+      [this, &track, &truncation](penumbra::MediaTime at, bool recalled) {
+        if (player_ == nullptr || !(recalled || track.eos_written)) {
+          return true;
+        }
+        absl::Status status =
+            player_->TruncateTrack(ticket_, track.track_id, at);
+        if (recalled && absl::IsOutOfRange(status)) {
+          return false;
+        }
+        truncation = std::move(status);
+        return true;
+      };
+  const absl::StatusOr<SampleStore::Splice> splice = store_.AppendReplacement(
+      track.track_id, std::move(samples), RecallFloor(position_, policy),
+      renditions, truncate);
   if (!splice.ok()) {
     FailFatal(
         MakeDetail(base::ErrorCode::kPlayerInternal,
@@ -3498,14 +3512,12 @@ bool PlaybackStateMachine::AppendReplacement(
   if (splice->recalled && track.type == penumbra::StreamType::kVideo) {
     DropPendingPicturesFrom(splice->at);
   }
-  if (player_ != nullptr && (splice->recalled || track.eos_written)) {
-    const absl::Status status =
-        player_->TruncateTrack(ticket_, track.track_id, splice->at);
+  if (truncation.has_value()) {
     track.grant = 0;
     track.eos_written = false;
     track.refused = nullptr;
-    if (!status.ok()) {
-      HandlePortFailure({.status = status,
+    if (!truncation->ok()) {
+      HandlePortFailure({.status = *truncation,
                          .category = penumbra::PortErrorCategory::kPlatform,
                          .recovery = penumbra::RecoveryHint::kRecreate});
       return false;

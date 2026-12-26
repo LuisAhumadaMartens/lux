@@ -414,6 +414,57 @@ TEST_F(SampleStoreSpliceTest, RecallNeverReachesBehindItsFloor) {
   EXPECT_EQ(store_.Level(kVideo)->unread_samples, 0U);
 }
 
+TEST_F(SampleStoreSpliceTest, ARefusedSpliceMovesToTheNextAccessPoint) {
+  AppendAudioSeconds(4);
+  ASSERT_EQ(store_.Read(kAudio, 8).size(), 8U);
+  ASSERT_TRUE(store_.BeginReplacement(kAudio).ok());
+  std::vector<penumbra::EncodedSample> samples{Sample(kAudio, 1500, 500, true),
+                                               Sample(kAudio, 2000, 500, true),
+                                               Sample(kAudio, 2500, 500, true)};
+  samples.front().config_change = Announce(AudioConfiguration(44100));
+  std::vector<MediaTime> offered;
+  const absl::StatusOr<SampleStore::Splice> splice = store_.AppendReplacement(
+      kAudio, std::move(samples), MediaTime::FromMilliseconds(1500), {},
+      [&offered](MediaTime at, bool recalled) {
+        EXPECT_TRUE(recalled);
+        offered.push_back(at);
+        return at >= MediaTime::FromMilliseconds(2000);
+      });
+  ASSERT_TRUE(splice.ok()) << splice.status();
+  EXPECT_TRUE(splice->joined);
+  EXPECT_EQ(splice->at, MediaTime::FromMilliseconds(2000));
+  EXPECT_EQ(splice->dropped, 1U);
+  EXPECT_EQ(offered,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(1500),
+                                    MediaTime::FromMilliseconds(2000)}));
+  const std::vector<penumbra::EncodedSample> read = store_.Read(kAudio, 8);
+  ASSERT_EQ(StartsMs(read), (std::vector<std::int64_t>{2000, 2500}));
+  ASSERT_NE(read[0].config_change, nullptr);
+  EXPECT_EQ(
+      std::get<penumbra::AudioInfo>(read[0].config_change->format).sample_rate,
+      44100);
+}
+
+TEST_F(SampleStoreSpliceTest, ASpliceRefusedEverywhereChangesNothing) {
+  AppendVideoSeconds(6);
+  ASSERT_EQ(store_.Read(kVideo, 8).size(), 8U);
+  ASSERT_TRUE(store_.BeginReplacement(kVideo).ok());
+  const SampleStore::TrackLevel before = *store_.Level(kVideo);
+  const absl::StatusOr<SampleStore::Splice> refused = store_.AppendReplacement(
+      kVideo, Replacement(3000, kHighWidth), std::nullopt, {},
+      [](MediaTime, bool) { return false; });
+  ASSERT_TRUE(refused.ok()) << refused.status();
+  EXPECT_FALSE(refused->joined);
+  EXPECT_TRUE(store_.Replacing(kVideo));
+  const SampleStore::TrackLevel after = *store_.Level(kVideo);
+  EXPECT_EQ(after.retained_samples, before.retained_samples);
+  EXPECT_EQ(after.unread_samples, before.unread_samples);
+  EXPECT_EQ(after.buffered_end, before.buffered_end);
+  const SampleStore::Splice joined = Replace(kVideo, Gop(4000));
+  EXPECT_TRUE(joined.joined);
+  EXPECT_EQ(joined.at, MediaTime::FromMilliseconds(4000));
+}
+
 TEST_F(SampleStoreSpliceTest, AnInfiniteRecallFloorIsRejected) {
   AppendVideoSeconds(2);
   ASSERT_TRUE(store_.BeginReplacement(kVideo).ok());

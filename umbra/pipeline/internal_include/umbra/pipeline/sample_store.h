@@ -22,6 +22,7 @@ namespace umbra::pipeline {
 class SampleStore {
  public:
   using SampleGate = std::function<bool(const penumbra::EncodedSample&)>;
+  using SpliceGate = std::function<bool(penumbra::MediaTime at, bool recalled)>;
 
   struct TrackLevel {
     penumbra::MediaTime buffered_start = penumbra::MediaTime::Unknown();
@@ -78,7 +79,7 @@ class SampleStore {
   [[nodiscard]] absl::StatusOr<Splice> AppendReplacement(
       std::uint32_t track_id, std::vector<penumbra::EncodedSample> samples,
       std::optional<penumbra::MediaTime> recall_from,
-      SampleRenditions renditions = {});
+      SampleRenditions renditions = {}, const SpliceGate& accept = {});
   void ResetDeliveredConfigurations(
       const std::vector<penumbra::StreamConfig>& opened);
 

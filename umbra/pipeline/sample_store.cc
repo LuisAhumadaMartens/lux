@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -21,6 +22,26 @@
 
 namespace umbra::pipeline {
 namespace {
+
+absl::Status CheckReplacement(std::uint32_t track_id,
+                              std::span<const penumbra::EncodedSample> samples,
+                              std::optional<penumbra::MediaTime> recall_from,
+                              std::size_t renditions) {
+  if (recall_from.has_value() && !recall_from->is_finite()) {
+    return absl::InvalidArgumentError("recall position is not finite");
+  }
+  if (renditions != 0 && renditions != samples.size()) {
+    return absl::InvalidArgumentError(
+        "rendition provenance must match samples");
+  }
+  if (std::ranges::any_of(samples,
+                          [track_id](const penumbra::EncodedSample& sample) {
+                            return sample.track_id != track_id;
+                          })) {
+    return absl::InvalidArgumentError("sample belongs to another track");
+  }
+  return absl::OkStatus();
+}
 
 std::shared_ptr<const SampleRendition> RenditionAt(SampleRenditions renditions,
                                                    std::size_t index) {
@@ -238,8 +259,8 @@ bool SampleStore::Replacing(std::uint32_t track_id) const {
 
 absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
     std::uint32_t track_id, std::vector<penumbra::EncodedSample> samples,
-    std::optional<penumbra::MediaTime> recall_from,
-    SampleRenditions renditions) {
+    std::optional<penumbra::MediaTime> recall_from, SampleRenditions renditions,
+    const SpliceGate& accept) {
   Track* track = Find(track_id);
   if (track == nullptr) {
     return absl::InvalidArgumentError("unknown track");
@@ -247,18 +268,10 @@ absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
   if (!track->replacing) {
     return absl::FailedPreconditionError("track is not being replaced");
   }
-  if (recall_from.has_value() && !recall_from->is_finite()) {
-    return absl::InvalidArgumentError("recall position is not finite");
-  }
-  if (!renditions.empty() && renditions.size() != samples.size()) {
-    return absl::InvalidArgumentError(
-        "rendition provenance must match samples");
-  }
-  if (std::ranges::any_of(samples,
-                          [track_id](const penumbra::EncodedSample& sample) {
-                            return sample.track_id != track_id;
-                          })) {
-    return absl::InvalidArgumentError("sample belongs to another track");
+  if (absl::Status status =
+          CheckReplacement(track_id, samples, recall_from, renditions.size());
+      !status.ok()) {
+    return status;
   }
   const std::size_t limit =
       recall_from.has_value()
@@ -282,6 +295,9 @@ absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
       return absl::InvalidArgumentError("replacement carries no configuration");
     }
     const bool recalled = cut < track->cursor;
+    if (accept && !accept(start, recalled)) {
+      continue;
+    }
     while (track->entries.size() > cut) {
       track->bytes -= track->entries.back().sample.data.size();
       track->entries.pop_back();
