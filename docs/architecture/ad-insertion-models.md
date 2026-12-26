@@ -1,13 +1,12 @@
 # Ad insertion models
 
 Lux plays ads under three insertion models. They differ in who puts the ad into the playback, in what the player
-receives and in what `currentTime` reports, so they are not interchangeable and a load uses one of them. This page is
-the glossary for the three models and for the words that are often mistaken for them: providers, formats and
+receives and in what `currentTime` reports. This glossary defines the three models, providers, formats and
 presentation strategies. It also fixes how the names are written in code, settings, errors, labels and documents.
 
 [ADR-0048](../adr/0048-map-ad-timelines-explicitly-and-split-current-time-by-ad-model.md) defines the time rule of
-each model. [ADR-0086](../adr/0086-commit-one-ad-model-per-load-from-explicit-offers.md) decides how a load chooses
-its model, which fallbacks it may take and how the choice is reported.
+each model. [ADR-0086](../adr/0086-commit-one-ad-model-per-load-from-explicit-offers.md) defines the planned
+one-model-per-load rule, its fallbacks and how the choice will be reported.
 
 ## The three models
 
@@ -104,8 +103,8 @@ ADR-0086 holds the matrix of which output can present which model. The table bel
 | Model | State |
 |---|---|
 | CSAI | The built-in provider plays inline VAST and VMAP in the desktop window. IMA HTML5 plays on the web when the output is Media Source Extensions, including `ManagedMediaSource`. The IMA providers for Android, iOS and tvOS are planned |
-| SSAI | Every output plays a stitched stream as ordinary content. The break table, `contentTime`, the seek policy and the break restrictions work through `SetStitchedAdBreaks()` or a provider mapping. The web helper for IMA DAI requests the stream; it is not joined to the ad manager yet |
-| SGAI | Lux parses and schedules HLS Interstitials and DASH Alternative MPD events, and the splicer plays assets in place in its own tests. The player does not feed the schedule to the splicer yet ([#256](https://github.com/LuisAhumadaMartens/Lux/issues/256)), and the `AVPlayer` URL player does not declare interstitials, so no output plays a server-guided break today |
+| SSAI | Every output plays a stitched stream as ordinary content. A provider mapping supplies the conversion between stream and content time. Use `SetStitchedAdBreaks()` to supply the break table and the skip and jump restrictions. The web helper for IMA DAI requests the stream; it is not joined to the ad manager yet |
+| SGAI | Lux parses and schedules HLS Interstitials and DASH Alternative MPD `ReplacePresentation` events, and the splicer plays assets in place in its own tests. The player does not feed the schedule to the splicer yet ([#256](https://github.com/LuisAhumadaMartens/Lux/issues/256)), and the `AVPlayer` URL player does not declare interstitials, so no output plays a server-guided break today |
 
 The [ads guide](../guides/ads.md) describes what an integrator can use, and the [ad timeline](ad-timeline.md)
 describes the time mapping.

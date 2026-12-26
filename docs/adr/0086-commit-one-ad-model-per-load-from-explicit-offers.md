@@ -131,9 +131,9 @@ An offer names one model and, optionally, the URL and type of the stream that ca
 
 ### The commitment
 
-Each load commits its model **at most once**, at the *commitment point*: the playback path is decided, the manifest
-is parsed and the output is committed (ADR-0061, or the port's own choice for a source with one configuration). No
-media segment has been requested by then.
+Each load commits its model **at most once**. The *commitment point* is the earliest time it can commit: the
+playback path is decided, the manifest is parsed and the output is committed (ADR-0061, or the port's own choice
+for a source with one configuration). No media segment has been requested by then.
 
 With offers, the load takes them in order:
 
