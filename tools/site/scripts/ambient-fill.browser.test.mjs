@@ -84,14 +84,19 @@ async function start(page, { output, filter = "", filters }) {
     const { AmbientFill } = await import("/ambient_fill.mjs");
     const { CanvasPresenter } = await import("/canvas_presenter.mjs");
     const source = document.createElement("canvas");
-    source.width = 160;
-    source.height = 120;
+    source.width = output === "video" ? 640 : 160;
+    source.height = output === "video" ? 480 : 120;
     const paint = source.getContext("2d");
     const stripes = () => {
       paint.fillStyle = "rgb(255,0,0)";
-      paint.fillRect(0, 0, 160, 60);
+      paint.fillRect(0, 0, source.width, source.height / 2);
       paint.fillStyle = "rgb(0,255,0)";
-      paint.fillRect(0, 60, 160, 60);
+      paint.fillRect(0, source.height / 2, source.width, source.height / 2);
+      if (output === "video") {
+        paint.fillStyle = "black";
+        paint.fillRect(0, 0, source.width, 60);
+        paint.fillRect(0, source.height - 60, source.width, 60);
+      }
     };
     stripes();
     const surface = document.getElementById("surface");
@@ -197,6 +202,11 @@ for (const output of ["canvas", "video"]) {
       }
       assert.equal(started, "ready");
       await assertCopy(page, output);
+      if (output === "video") {
+        const [top, bottom] = await pixels(page, [[8, 5], [312, 175]]);
+        near(top, [255, 0, 0], 24, "cropped top band");
+        near(bottom, [0, 255, 0], 24, "cropped bottom band");
+      }
       const [picture] = await pixels(page, [[160, 40]]);
       near(picture, [255, 0, 0], 24, "picture");
       const size = await page.evaluate(() => {
@@ -312,6 +322,54 @@ test("the WebGL colour pass matches every shared filter vector", async () => {
       const coverage = stack.length === 0 ? 1 : expected[3] / 255;
       near(actual, expected.map((value, channel) => (channel === 3 ? value : value * coverage)), tolerance, name);
     });
+  });
+});
+
+test("oversized video frames retain the cover crop and replace transparent pixels", async () => {
+  await withPage(async (page) => {
+    const samples = await page.evaluate(async () => {
+      const { AmbientRenderer, ambientCrop } = await import("/ambient_fill.mjs");
+      const source = document.createElement("canvas");
+      source.width = 512;
+      source.height = 128;
+      const paint = source.getContext("2d");
+      paint.fillStyle = "blue";
+      paint.fillRect(0, 0, 512, 128);
+      paint.fillStyle = "red";
+      paint.fillRect(192, 0, 128, 64);
+      paint.fillStyle = "lime";
+      paint.fillRect(192, 64, 128, 64);
+      const canvas = document.createElement("canvas");
+      const renderer = new AmbientRenderer(canvas);
+      const gl = canvas.getContext("webgl2");
+      const working = { width: 64, height: 64 };
+      const crop = ambientCrop(working, source);
+      const draw = (timestamp) => {
+        const frame = new VideoFrame(source, { timestamp });
+        try {
+          if (!renderer.sample(0, frame, { working, crop, radius: { x: 0, y: 0 } })) throw new Error("sample failed");
+          if (!renderer.composite({ working, under: null, over: 0, overOpacity: 1 })) throw new Error("composite failed");
+          return [[8, 8], [56, 56]].map(([x, y]) => {
+            const pixel = new Uint8Array(4);
+            gl.readPixels(x, working.height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+            return [...pixel];
+          });
+        } finally {
+          frame.close();
+        }
+      };
+      try {
+        const first = draw(0);
+        paint.clearRect(192, 0, 128, 64);
+        return [first, draw(1)];
+      } finally {
+        renderer.dispose();
+      }
+    });
+    near(samples[0][0], [255, 0, 0, 255], 6, "top of the cropped frame");
+    near(samples[0][1], [0, 255, 0, 255], 6, "bottom of the cropped frame");
+    near(samples[1][0], [0, 0, 0, 0], 6, "transparent area of the replacement frame");
+    near(samples[1][1], [0, 255, 0, 255], 6, "opaque area of the replacement frame");
   });
 });
 
