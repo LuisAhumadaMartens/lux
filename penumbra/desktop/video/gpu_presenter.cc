@@ -1309,6 +1309,7 @@ absl::Status GpuPresenter::RecordAmbientSample(SDL_GPUCommandBuffer* commands,
   if (placement.visible.width > 0 && placement.visible.height > 0) {
     DrawVideo(pass, commands, frame, setup->params, setup->tone_map,
               setup->pipeline, placement);
+    ++stats_.picture_samples;
   }
   SDL_EndGPURenderPass(pass);
   if (filter.empty()) {
@@ -1413,6 +1414,7 @@ absl::Status GpuPresenter::RecordGlassSample(
   if (placement.visible.width > 0 && placement.visible.height > 0) {
     DrawVideo(pass, commands, frame, setup->params, setup->tone_map,
               setup->pipeline, placement);
+    ++stats_.picture_samples;
   }
   SDL_EndGPURenderPass(pass);
   if (passes.empty()) {
@@ -1456,9 +1458,10 @@ std::vector<GpuPresenter::GlassDraw> GpuPresenter::PrepareGlass(
     const PresentRequest& request, const OverlayFrame& overlay,
     const AmbientDraw& ambient, bool linear_scene) {
   std::vector<GlassDraw> draws;
-  const bool can_sample = !overlay.glass.empty() && current_.has_value() &&
-                          current_->source == request.source &&
-                          GlassMaySample(ambient_.Conditions());
+  const bool can_sample =
+      !overlay.glass.empty() && current_.has_value() &&
+      current_->source == request.source && !request.protected_content &&
+      !ambient_.SourceProtected() && GlassMaySample(ambient_.Conditions());
   const SDL_GPUTextureFormat format =
       linear_scene ? kExtendedLinearFormat : target.format;
   const auto prepare = [&](std::unique_ptr<GpuOverlayRenderer>& renderer,
@@ -1532,6 +1535,7 @@ GpuPresenter::AmbientDraw GpuPresenter::PrepareAmbient(
   AmbientPresentation presentation;
   presentation.requested = request.fill.mode == VideoFillMode::kAmbient;
   presentation.source = request.source;
+  presentation.protected_content = request.protected_content;
   presentation.new_frame = request.frame != nullptr;
   if (request.frame != nullptr) {
     presentation.media_time = request.frame->presentation_time;

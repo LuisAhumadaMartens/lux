@@ -50,7 +50,8 @@ class DesktopWindowControl {
 
 [[nodiscard]] absl::Status PresentDesktopWindowFrame(Port& port,
                                                      SDL_Window* window,
-                                                     MediaTime media_time);
+                                                     MediaTime media_time,
+                                                     bool protected_content);
 
 }
 

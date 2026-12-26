@@ -169,6 +169,42 @@ TEST(DesktopVideoSinkContract, EachSinkPresentsAsItsOwnSource) {
   EXPECT_NE(second.presenter->LastSource(), source);
 }
 
+TEST(DesktopVideoSinkContract, AProtectedPictureMarksEveryLaterRequest) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  ASSERT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(5)).ok());
+  EXPECT_FALSE(fixture.presenter->LastProtectedContent());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(10), true).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(20), false).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+  ASSERT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(30)).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+}
+
+TEST(DesktopVideoSinkContract, TheMarkIsKeptFromBeforeTheSinkCanPresent) {
+  Fixture fixture;
+  EXPECT_EQ(fixture.sink.RunFrame(MediaTime::Zero(), true).code(),
+            absl::StatusCode::kFailedPrecondition);
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(10), false).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+}
+
+TEST(DesktopVideoSinkContract, TheNextSinkStartsWithoutTheMark) {
+  Fixture first;
+  Fixture second;
+  ASSERT_TRUE(first.sink.Start(first.source).ok());
+  ASSERT_TRUE(second.sink.Start(second.source).ok());
+  ASSERT_TRUE(first.sink.RunFrame(MediaTime::FromMilliseconds(10), true).ok());
+  ASSERT_TRUE(second.sink.RunFrame(MediaTime::FromMilliseconds(10)).ok());
+  EXPECT_TRUE(first.presenter->LastProtectedContent());
+  EXPECT_FALSE(second.presenter->LastProtectedContent());
+}
+
 TEST(DesktopVideoSinkContract, FrameSamplingIsWhatThePresenterDeclares) {
   const Fixture fixture;
   EXPECT_EQ(fixture.sink.GetFrameSampling(), FrameSampling::kEveryFrame);

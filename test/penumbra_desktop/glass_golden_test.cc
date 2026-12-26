@@ -38,6 +38,7 @@ constexpr int32_t kEdge = 160;
 constexpr PixelRect kDock{.x = 0, .y = 120, .width = 320, .height = 60};
 constexpr int32_t kPictureRow = 130;
 constexpr int32_t kLetterboxRow = 170;
+constexpr int32_t kTopLetterboxRow = 10;
 constexpr int32_t kAboveRow = 90;
 constexpr int32_t kLeftColumn = 60;
 constexpr int32_t kRightColumn = 260;
@@ -136,11 +137,22 @@ class GlassGoldenTest : public ::testing::TestWithParam<PresenterBackend> {
 
   void Present(const TestFrame* frame,
                VideoFillMode mode = VideoFillMode::kSolid) {
+    PresentFrom(1, frame, false, mode);
+  }
+
+  void PresentFrom(uint64_t source, const TestFrame* frame,
+                   bool protected_content,
+                   VideoFillMode mode = VideoFillMode::kSolid) {
     PresentRequest request;
     request.frame = frame == nullptr ? nullptr : &frame->Frame();
     request.fill = {.mode = mode, .colour = kFill};
-    request.source = 1;
+    request.source = source;
+    request.protected_content = protected_content;
     ASSERT_TRUE(presenter_->Get().Present(request).ok());
+  }
+
+  [[nodiscard]] uint64_t PictureSamples() const {
+    return presenter_->Get().Stats().picture_samples;
   }
 
   Pixel At(int32_t x, int32_t y) {
@@ -174,6 +186,11 @@ class GlassGoldenTest : public ::testing::TestWithParam<PresenterBackend> {
   void ExpectDimmedGlass(const char* what) {
     ExpectPixel(kLeftColumn, kPictureRow, 128, 128, 128, what);
     ExpectPixel(kRightColumn, kPictureRow, 0, 0, 0, what);
+  }
+
+  void ExpectMirroredGlass(const char* what) {
+    ExpectPixel(kLeftColumn, kPictureRow, 0, 0, 0, what);
+    ExpectPixel(kRightColumn, kPictureRow, 128, 128, 128, what);
   }
 
   AmbientConditions conditions_;
@@ -266,6 +283,111 @@ TEST_P(GlassGoldenTest, AccessibilityAndMemoryConditionsAreSolidAtOnce) {
     Present(nullptr);
     ExpectDimmedGlass("eligible again");
   }
+}
+
+TEST_P(GlassGoldenTest, AProtectedPictureIsSolidFromItsFirstFrame) {
+  const TestFrame frame = MakeSplitFrame(kWhiteCode, kBlackCode);
+  source_->surfaces = {Dock(Halved())};
+  PresentFrom(1, &frame, true);
+  ExpectFallback("the first protected frame");
+  ExpectPixel(kLeftColumn, kAboveRow, 255, 255, 255, "the picture");
+  PresentFrom(1, nullptr, true);
+  ExpectFallback("the repeated frame");
+  EXPECT_EQ(PictureSamples(), 0U);
+}
+
+TEST_P(GlassGoldenTest, AClearLeadGivesUpItsBackdropAtTheFirstProtectedFrame) {
+  const TestFrame clear = MakeSplitFrame(kWhiteCode, kBlackCode);
+  const TestFrame encrypted = MakeSplitFrame(kBlackCode, kWhiteCode);
+  source_->surfaces = {Dock(Halved())};
+  PresentFrom(1, &clear, false);
+  ExpectDimmedGlass("the clear lead");
+  conditions_.reduced_transparency = true;
+  PresentFrom(1, nullptr, false);
+  ExpectFallback("reduced transparency");
+  const int64_t released = presenter_->LiveObjects()();
+  conditions_ = AmbientConditions{};
+  PresentFrom(1, nullptr, false);
+  ExpectDimmedGlass("the clear lead again");
+  EXPECT_GT(presenter_->LiveObjects()(), released);
+  const uint64_t sampled = PictureSamples();
+  EXPECT_GT(sampled, 0U);
+  PresentFrom(1, &encrypted, true);
+  ExpectFallback("the first protected frame");
+  EXPECT_EQ(PictureSamples(), sampled);
+  EXPECT_EQ(presenter_->LiveObjects()(), released);
+}
+
+TEST_P(GlassGoldenTest, AProtectedSourceStaysSolidWithoutTheMark) {
+  const TestFrame frame = MakeSplitFrame(kWhiteCode, kBlackCode);
+  source_->surfaces = {Dock(Halved())};
+  PresentFrom(1, &frame, true);
+  PresentFrom(1, nullptr, false);
+  ExpectFallback("the same picture without the mark");
+  PresentFrom(1, &frame, false);
+  ExpectFallback("a later frame of the same source");
+  EXPECT_EQ(PictureSamples(), 0U);
+}
+
+TEST_P(GlassGoldenTest, ALoadAfterAProtectedOneNeverShowsItsPicture) {
+  const TestFrame clear = MakeSplitFrame(kWhiteCode, kBlackCode);
+  const TestFrame encrypted = MakeSplitFrame(kBlackCode, kWhiteCode);
+  source_->surfaces = {Dock(Halved())};
+  PresentFrom(1, &clear, false);
+  ExpectDimmedGlass("the first clear load");
+  const uint64_t first = PictureSamples();
+  EXPECT_GT(first, 0U);
+
+  PresentFrom(2, &encrypted, true);
+  ExpectFallback("the protected load");
+  PresentFrom(2, nullptr, true);
+  ExpectFallback("the protected load, repeated");
+  EXPECT_EQ(PictureSamples(), first);
+
+  PresentFrom(3, nullptr, false);
+  ExpectFallback("the next load before its first frame");
+  EXPECT_EQ(PictureSamples(), first);
+
+  PresentFrom(3, &clear, false);
+  ExpectDimmedGlass("the next clear load");
+  EXPECT_GT(PictureSamples(), first);
+}
+
+TEST_P(GlassGoldenTest, AStaleProtectedSinkIsNotSampledAfterTheNextLoadBegins) {
+  const TestFrame encrypted = MakeSplitFrame(kBlackCode, kWhiteCode);
+  source_->surfaces = {Dock(Halved())};
+  PresentFrom(2, &encrypted, true);
+  ExpectFallback("the protected load");
+  for (int refresh = 0; refresh < 3; ++refresh) {
+    PresentFrom(2, nullptr, false);
+    ExpectFallback("the old sink after the pipeline forgot the load");
+  }
+  EXPECT_EQ(PictureSamples(), 0U);
+  const TestFrame clear = MakeSplitFrame(kBlackCode, kWhiteCode);
+  PresentFrom(3, &clear, false);
+  ExpectMirroredGlass("the next clear load");
+}
+
+TEST_P(GlassGoldenTest, AProtectedPictureGetsNoAmbientFill) {
+  const TestFrame frame = MakeSplitFrame(kWhiteCode, kWhiteCode);
+  source_->surfaces = {Dock(Halved())};
+  PresentFrom(1, &frame, true, VideoFillMode::kAmbient);
+  for (int refresh = 0; refresh < 3; ++refresh) {
+    now_ns_ += kAmbientFadeInNs;
+    PresentFrom(1, nullptr, refresh == 0, VideoFillMode::kAmbient);
+    ExpectPixel(kLeftColumn, kAboveRow, 255, 255, 255, "the picture");
+    ExpectPixel(kLeftColumn, kTopLetterboxRow, kFill.red, kFill.green,
+                kFill.blue, "the solid fill");
+    ExpectFallback("the glass");
+  }
+  EXPECT_EQ(PictureSamples(), 0U);
+
+  PresentFrom(2, &frame, false, VideoFillMode::kAmbient);
+  now_ns_ += kAmbientFadeInNs;
+  PresentFrom(2, nullptr, false, VideoFillMode::kAmbient);
+  ExpectPixel(kLeftColumn, kTopLetterboxRow, 255, 255, 255,
+              "the ambient fill of the next clear load");
+  EXPECT_GT(PictureSamples(), 0U);
 }
 
 TEST_P(GlassGoldenTest, ShowsTheAmbientFillThroughTheGlass) {

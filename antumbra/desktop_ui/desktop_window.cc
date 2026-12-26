@@ -844,15 +844,15 @@ class DesktopWindow::Impl final
                      umbra::player::internal::ReadPlaybackPressure(player_));
     ui_->SetGlassSurfaces(
         snapshot.Get(umbra::settings::kUiSurfaceGlassEnabled) &&
-        !driver_->State().environment.low_memory &&
-        !umbra::player::internal::ShowsProtectedContent(player_));
+        !driver_->State().environment.low_memory);
   }
 
   void PresentFrame(std::int64_t lead_us) {
     const auto time = umbra::player::internal::PresentationTime(player_);
     const auto status = penumbra::desktop::PresentDesktopWindowFrame(
         *port_, window_->window->get(),
-        time + penumbra::TimeDelta::FromMicroseconds(lead_us));
+        time + penumbra::TimeDelta::FromMicroseconds(lead_us),
+        umbra::player::internal::ShowsProtectedContent(player_));
     if (!status.ok() && !absl::IsFailedPrecondition(status)) {
       LUX_LOG_EVERY_MS(kRender, kWarning, kCaptionDiagnosticIntervalMs)
           << "Cannot present desktop frame: " << status.message();

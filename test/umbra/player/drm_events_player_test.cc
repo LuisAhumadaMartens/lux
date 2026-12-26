@@ -13,13 +13,18 @@
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "fake_network.h"
+#include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/crypto_provider.h"
 #include "penumbra/interface/encryption_info.h"
+#include "penumbra/interface/media_time.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "player_fixture.h"
+#include "umbra/pipeline/sample_source.h"
 #include "umbra/player/events.h"
+#include "umbra/player/linear_ad_playback.h"
 #include "umbra/player/player.h"
+#include "umbra/player/port_access.h"
 
 namespace umbra::player::test {
 namespace {
@@ -80,7 +85,7 @@ bool HasUsableKey(const DrmSessionInfo& session) {
 
 class DrmEventsPlayerTest : public PlayerFixture {
  protected:
-  void StartEncrypted() {
+  void StartEncrypted(bool seekable_on_resume = false) {
     port_.SetCryptoProvider(std::make_shared<CopyProvider>());
     const std::string licence = Licence();
     penumbra::test::HttpScript script;
@@ -105,6 +110,7 @@ class DrmEventsPlayerTest : public PlayerFixture {
           });
     });
     SetSrc("https://example.test/encrypted.mp4");
+    source_->description.seekable_on_resume = seekable_on_resume;
     source_->encryption =
         penumbra::EncryptionInfo{.scheme = penumbra::EncryptionScheme::kCenc,
                                  .key_id = kKeyId,
@@ -128,6 +134,29 @@ class DrmEventsPlayerTest : public PlayerFixture {
   std::vector<DrmSessionInfo> statuses_;
   std::vector<DrmSessionInfo> updates_;
 };
+
+TEST_F(DrmEventsPlayerTest, AClearCreativeDoesNotHideThatTheLoadIsProtected) {
+  StartEncrypted(true);
+  Do([this] { EXPECT_FALSE(internal::ShowsProtectedContent(*player_)); });
+  ExchangeLicence();
+  Do([this] { EXPECT_TRUE(internal::ShowsProtectedContent(*player_)); });
+  auto creative = std::make_shared<pipeline::test::SourceControl>();
+  creative->description = source_->description;
+  creative->description.duration = penumbra::MediaTime::FromSeconds(10);
+  source_factory_ = [creative](std::string_view) {
+    return std::make_unique<pipeline::test::FakeSampleSource>(creative);
+  };
+  Do([this] { ASSERT_TRUE(internal::StartLinearAd(*player_, "ad.mp4")); });
+  Do([&creative] { creative->CompleteOpen(); });
+  Preroll();
+  Do([this] {
+    EXPECT_TRUE(internal::ShowsProtectedContent(*player_));
+    internal::EndLinearAd(*player_);
+    EXPECT_TRUE(internal::ShowsProtectedContent(*player_));
+  });
+  SetSrc("https://example.test/clear.mp4");
+  Do([this] { EXPECT_FALSE(internal::ShowsProtectedContent(*player_)); });
+}
 
 TEST_F(DrmEventsPlayerTest, ReportsTheSessionUpdateAndKeyStatuses) {
   StartEncrypted();

@@ -2842,8 +2842,8 @@ class Player::Impl {
   std::shared_ptr<penumbra::Port> GetPort() const { return port_; }
 
   bool ShowsProtectedContent() const {
-    return ad_machine_ ? ad_machine_->HoldsProtectedSamples()
-                       : machine_.HoldsProtectedSamples();
+    return machine_.HoldsProtectedSamples() ||
+           (ad_machine_ && ad_machine_->HoldsProtectedSamples());
   }
 
   internal::PlaybackPressure ReadPlaybackPressure() const {

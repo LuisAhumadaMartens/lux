@@ -1997,6 +1997,7 @@ absl::Status MetalPresenter::Impl::EncodeAmbientSample(id<MTLCommandBuffer> comm
       PixelSize{.width = ambient.box.width, .height = ambient.box.height}, working);
   if (placement.visible.width > 0 && placement.visible.height > 0) {
     DrawVideo(encoder, *current_, conversion->params, conversion->tone_map, placement, working);
+    ++stats_.picture_samples;
   }
   [encoder endEncoding];
   if (filter.empty()) {
@@ -2094,6 +2095,7 @@ absl::Status MetalPresenter::Impl::EncodeGlassSample(
                        box, working);
   if (placement.visible.width > 0 && placement.visible.height > 0) {
     DrawVideo(encoder, *current_, conversion->params, conversion->tone_map, placement, working);
+    ++stats_.picture_samples;
   }
   [encoder endEncoding];
   if (passes.empty()) {
@@ -2135,8 +2137,8 @@ std::vector<MetalPresenter::Impl::GlassDraw> MetalPresenter::Impl::PrepareGlass(
     const AmbientDraw& ambient) {
   std::vector<GlassDraw> draws;
   const bool can_sample = !overlay.glass.empty() && current_.has_value() &&
-                          current_source_ == request.source &&
-                          GlassMaySample(ambient_.Conditions());
+                          current_source_ == request.source && !request.protected_content &&
+                          !ambient_.SourceProtected() && GlassMaySample(ambient_.Conditions());
   for (size_t index = 0; index < glass_slots_.size(); ++index) {
     GlassSlot& slot = glass_slots_.at(index);
     if (index >= overlay.glass.size()) {
@@ -2192,6 +2194,7 @@ MetalPresenter::Impl::AmbientDraw MetalPresenter::Impl::PrepareAmbient(
   AmbientPresentation presentation;
   presentation.requested = request.fill.mode == VideoFillMode::kAmbient;
   presentation.source = request.source;
+  presentation.protected_content = request.protected_content;
   presentation.new_frame = request.frame != nullptr;
   if (request.frame != nullptr) {
     presentation.media_time = request.frame->presentation_time;

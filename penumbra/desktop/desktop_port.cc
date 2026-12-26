@@ -931,12 +931,13 @@ class DesktopPort final : public Port,
     }
   }
 
-  absl::Status PresentWindowFrame(SDL_Window* window, MediaTime media_time) {
+  absl::Status PresentWindowFrame(SDL_Window* window, MediaTime media_time,
+                                  bool protected_content) {
     if (binding_ == nullptr || binding_->window != window ||
         binding_->sink == nullptr) {
       return absl::FailedPreconditionError("desktop video sink is unavailable");
     }
-    return binding_->sink->RunFrame(media_time);
+    return binding_->sink->RunFrame(media_time, protected_content);
   }
 
   absl::Status SetControlTaskRunner(
@@ -1111,7 +1112,8 @@ class DesktopPort final : public Port,
     absl::StatusOr<CreatedPresenter> created = CreateDesktopPresenter(
         {.window = binding_->window,
          .preference = options_.presenter_preference,
-         .offscreen_logical_size = {.width = 640, .height = 360}});
+         .offscreen_logical_size = {.width = 640, .height = 360},
+         .ambient = options_.ambient});
     if (!created.ok()) {
       return created.status();
     }
@@ -1589,12 +1591,13 @@ DesktopWindowControl* GetDesktopWindowControl(Port& port) {
 }
 
 absl::Status PresentDesktopWindowFrame(Port& port, SDL_Window* window,
-                                       MediaTime media_time) {
+                                       MediaTime media_time,
+                                       bool protected_content) {
   auto* desktop = dynamic_cast<DesktopPort*>(&port);
   if (desktop == nullptr) {
     return absl::FailedPreconditionError("not a desktop port");
   }
-  return desktop->PresentWindowFrame(window, media_time);
+  return desktop->PresentWindowFrame(window, media_time, protected_content);
 }
 
 }

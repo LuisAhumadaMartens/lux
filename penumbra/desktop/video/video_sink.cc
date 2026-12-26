@@ -128,7 +128,9 @@ void DesktopVideoSink::SetDisplaySettings(const DisplaySettings& display) {
   presenter_->SetDisplayRateMatch(display.rate_match);
 }
 
-absl::Status DesktopVideoSink::RunFrame(MediaTime media_time) {
+absl::Status DesktopVideoSink::RunFrame(MediaTime media_time,
+                                        bool protected_content) {
+  protected_content_ = protected_content_ || protected_content;
   if (frames_ == nullptr) {
     return absl::FailedPreconditionError("The video sink is not started");
   }
@@ -147,6 +149,7 @@ absl::Status DesktopVideoSink::RunFrame(MediaTime media_time) {
   request.fit = fit_;
   request.fill = fill_;
   request.source = source_;
+  request.protected_content = protected_content_;
   if (!due.has_value()) {
     return presenter_->Present(request);
   }

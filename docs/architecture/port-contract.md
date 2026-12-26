@@ -393,6 +393,9 @@ and a glass surface over the picture need ([ADR-0070](../adr/0070-size-the-playe
 - A load is protected when any of its streams declares an `encryption_scheme`. The reference player then reports
   `kNone` whatever its video sink says, from the first protected frame, so no port can make protected pictures
   sampleable by accident.
+- A stream that Umbra decrypts itself, which is how the desktop port plays ClearKey, reaches the port clear and
+  declares no scheme, so this value does not cover it. The desktop presenters refuse to sample such a picture
+  through a mark of their own ([protected pictures](desktop-video.md#protected-pictures)).
 - The reference player takes the value from the first video sink, through `VideoSink::GetFrameSampling`. The
   desktop sink answers with `PresenterCapabilities::frame_sampling`, which every presenter sets to `kEveryFrame`
   unless it cannot read back the target. The web canvas sink answers `kEveryFrame`.

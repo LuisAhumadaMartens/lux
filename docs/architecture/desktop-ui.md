@@ -209,7 +209,9 @@ every theme layout:
 - A region that names a surface is painted as the theme's surface says: `solid` and `scrim` in the surface's colour,
   `none` not at all and `glass` as [glass](desktop-video.md#glass-surfaces). Glass is off, and the surface takes its
   solid fallback colour, unless `ui.surface.glass.enabled` is `true`. It also takes it under the low-memory profile or
-  memory pressure, in the high-contrast context, and from the first encrypted sample of a load until the next load.
+  memory pressure and in the high-contrast context. Over a
+  [protected picture](desktop-video.md#protected-pictures) the UI still sends the glass and the presenter draws its
+  fallback, from the first encrypted sample that the player holds.
   A region that names no surface the theme defines is painted with the scrim.
 - During an ad break, the rectangle above the band is reserved for provider UI. The layout exposes that rectangle,
   pointer input there is not translated into player input, and its overlap check verifies that each visible control
