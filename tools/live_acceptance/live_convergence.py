@@ -10,6 +10,10 @@ from live_acceptance import (Case, CheckFailed, expect_exit, live_samples, media
                              read_evidence, require, run_case)
 
 PLAY_SECONDS = 120
+LL_DASH_PLAY_SECONDS = 150
+LL_DASH_EDGE_LEAD_MS = round(
+    (live_frame_latency.SEGMENT_SECONDS - live_frame_latency.LL_DASH_CHUNK_SECONDS) * 1000)
+LL_DASH_TOLERANCE_MS = 500
 SETTLED_NS = 10_000_000_000
 JOIN_NS = 1_000_000_000
 MIN_RATE = 970_000
@@ -28,17 +32,26 @@ class Scenario:
     protocol: str
     target_ms: int
     start_ms: int
+    edge_lead_ms: int = 0
+    tolerance_ms: int | None = None
+    play_seconds: int = PLAY_SECONDS
 
     @property
     def behind(self):
-        return self.start_ms > self.target_ms
+        return self.start_ms - self.edge_lead_ms > self.target_ms
 
 
 SCENARIOS = {
     "hls-behind": Scenario("hls", target_ms=4000, start_ms=5000),
     "hls-ahead": Scenario("hls", target_ms=5000, start_ms=3000),
-    "ll-dash-behind": Scenario("ll-dash", target_ms=3000, start_ms=4200),
-    "ll-dash-ahead": Scenario("ll-dash", target_ms=4000, start_ms=2000),
+    "ll-dash-behind": Scenario("ll-dash", target_ms=3000, start_ms=5300,
+                               edge_lead_ms=LL_DASH_EDGE_LEAD_MS,
+                               tolerance_ms=LL_DASH_TOLERANCE_MS,
+                               play_seconds=LL_DASH_PLAY_SECONDS),
+    "ll-dash-ahead": Scenario("ll-dash", target_ms=4000, start_ms=3300,
+                              edge_lead_ms=LL_DASH_EDGE_LEAD_MS,
+                              tolerance_ms=LL_DASH_TOLERANCE_MS,
+                              play_seconds=LL_DASH_PLAY_SECONDS),
 }
 
 
@@ -95,6 +108,11 @@ def check_convergence(scenario, records, samples):
     require(abs(final - earlier) <= MAX_DRIFT_NS,
             f"the frame latency still drifts at normal speed: {earlier / 1e9:.3f} s "
             f"then {final / 1e9:.3f} s")
+    if scenario.tolerance_ms is not None:
+        error_ms = (final / 1e6) - scenario.target_ms
+        require(abs(error_ms) <= scenario.tolerance_ms,
+                f"the frame latency settled at {final / 1e9:.3f} s, which is not within "
+                f"{scenario.tolerance_ms} ms of the {scenario.target_ms} ms target")
     return {"join_ns": join, "final_ns": final,
             "converged_after_ns": settled_ns - start_ns}
 
@@ -107,9 +125,9 @@ def run(lux_cli, directory, name):
     origin = live_frame_latency.PROTOCOLS[scenario.protocol][0]
     with origin(directory) as url:
         case = Case(
-            name=name, url=url, timeout_s=PLAY_SECONDS + 30,
+            name=name, url=url, timeout_s=scenario.play_seconds + 30,
             steps=[{"do": "play"},
-                   {"after": {"ms": PLAY_SECONDS * 1000}, "do": "quit"}],
+                   {"after": {"ms": scenario.play_seconds * 1000}, "do": "quit"}],
             settings=settings(scenario),
             check=lambda result, records: expect_exit(result, 0),
         )

@@ -101,13 +101,15 @@ runs only on the control sequence, and a platform callback only posts a task to 
 | Grants | Sized from the missing time and the duration of the last sample, at most 30 video or 48 audio samples, and withheld while a full grant waits in the staging list. |
 | Back-pressure | A renderer that is not ready leaves samples in a staging list. A one-shot ready request wakes the player, and only while the list is not empty. |
 | Ticks | Every quarter of `enqueue_ahead` (at least 10 ms) while the clock runs, plus a boundary observer at the last presentation time for the end of the stream. |
-| Seeks | A new ticket flushes both renderers and the feed, drops staged samples, grants and wake-ups, and holds the clock at the target. Samples before the target are not shown and not counted as drops. |
+| Seeks | A new ticket flushes both renderers and the feed, drops staged samples, grants and wake-ups, and holds the clock at the target. Samples before the target are not shown and not counted as drops. A frame's end is rounded to the microsecond, the precision of a seek position, before the two are compared. |
 | Failures | One `PortError` per generation: `DataLoss` is decode and recreate, `Unavailable` is platform and transient, anything else is output and fatal. A renderer that needs a flush after the background is re-fed without an error. |
 | Resumption | The session reports when a held or flushed video renderer can take data again, and the player updates even when it is paused. A `Stop` removes the observer. |
 | Counters | Enqueued samples are decoded, `DoNotDisplay` samples are dropped, and delta frames before the first key frame are corrupted. |
 
-`SampleBufferPlayerOptions` holds `enqueue_ahead` (500 ms by default, 100 to 5000 ms), the audio preroll, and the grant
-sizes. The `enqueue_ahead` setting key waits for the maintainer to name it (decision 120).
+`enqueue_ahead` is the media time queued ahead of the clock. Umbra passes `playback.enqueue_ahead_ms` (500 ms by
+default, 100 to 5000 ms) in `PlayerConfig::enqueue_ahead`, and the value applies from the next load. A direct user of
+the port who leaves that field unset gets `SampleBufferPlayerOptions::enqueue_ahead`, which also holds the audio preroll
+and the grant sizes. A value outside the range is refused when the player is created.
 
 `CreateSystemSampleBufferSession(has_video, has_audio)` builds the real session. It joins the display layer to the audio
 output's synchroniser, or creates its own for a video-only stream, and exposes `DisplayLayer` for the UI to host.
@@ -222,7 +224,7 @@ than one booted, pass the identifier of the one to use when configuring, as
 
 ## Not covered yet
 
-The `file` scheme, the software fallback for AV1, the settings key for `enqueue_ahead` and the runs on the
+The `file` scheme, the software fallback for AV1 and the runs on the
 reference devices (including a real background and foreground cycle) remain in
 [#204](https://github.com/LuisAhumadaMartens/Lux/issues/204). The port activates the audio session through
 `ApplePortOptions::audio_session_factory`; it does not yet hand the display layer to a UI, which belongs to the

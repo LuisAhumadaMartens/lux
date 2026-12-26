@@ -1,6 +1,9 @@
 #include "penumbra/apple/sample_buffer_player.h"
 
+#include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFDictionary.h>
+#include <CoreFoundation/CFNumber.h>
 #include <CoreMedia/CMSampleBuffer.h>
 
 #include <algorithm>
@@ -334,7 +337,8 @@ struct Fixture {
                    SampleBufferPlayerOptions options = {},
                    bool with_video = true,
                    const AudioSessionFactory& audio_session = nullptr,
-                   const AudioSessionSettings& audio_settings = {})
+                   const AudioSessionSettings& audio_settings = {},
+                   std::optional<TimeDelta> enqueue_ahead = std::nullopt)
       : video(LoadClip("h264_high_bframes.mp4", StreamType::kVideo)),
         audio(with_audio ? LoadClip("aac_lc.m4a", StreamType::kAudio)
                          : Clip{}) {
@@ -349,6 +353,7 @@ struct Fixture {
     PlayerConfig config;
     config.allow_preroll = allow_preroll;
     config.audio_session = audio_settings;
+    config.enqueue_ahead = enqueue_ahead;
     if (with_video) {
       config.streams.push_back({.info = video.info,
                                 .encryption_scheme = std::nullopt,
@@ -506,6 +511,19 @@ TEST(SampleBufferPlayerCreateTest, AcceptsACommittedTextureModeWithoutVideo) {
        .options = {},
        .audio_session = nullptr});
   EXPECT_TRUE(player.ok()) << player.status();
+}
+
+TEST(SampleBufferPlayerCreateTest, RefusesAnEnqueueAheadOutsideItsRange) {
+  const CreateHarness harness;
+  const auto create = [&harness](int milliseconds) {
+    PlayerConfig config = harness.config;
+    config.enqueue_ahead = TimeDelta::FromMilliseconds(milliseconds);
+    return harness.Create(config, harness.recorder).status().code();
+  };
+  EXPECT_EQ(create(100), absl::StatusCode::kOk);
+  EXPECT_EQ(create(5000), absl::StatusCode::kOk);
+  EXPECT_EQ(create(99), absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(create(5001), absl::StatusCode::kInvalidArgument);
 }
 
 TEST(SampleBufferPlayerCreateTest, RejectsInvalidOptions) {
@@ -714,6 +732,27 @@ TEST(SampleBufferPlayerFlowTest, ARateChangeWhilePresentingReachesTheClock) {
   EXPECT_EQ(fixture.session->starts, 1);
 }
 
+TEST(SampleBufferPlayerFlowTest, TheConfiguredEnqueueAheadReplacesTheOption) {
+  SampleBufferPlayerOptions options;
+  options.enqueue_ahead = TimeDelta::FromSeconds(5);
+  Fixture fixture(false, false, options, true, nullptr, {},
+                  TimeDelta::FromMilliseconds(100));
+  ASSERT_TRUE(fixture.player->SetPlaybackRate(1.0).ok());
+  fixture.Run();
+  size_t next = 0;
+  while (next < fixture.video.samples.size()) {
+    const size_t seen = fixture.recorder->Grants(kVideo).size();
+    const size_t grant = fixture.GrantMax(kVideo);
+    ASSERT_GT(grant, 0U);
+    ASSERT_TRUE(fixture.Write(kVideo, next, grant).ok());
+    next += grant;
+    if (fixture.recorder->Grants(kVideo).size() == seen) {
+      break;
+    }
+  }
+  EXPECT_LT(next, fixture.video.samples.size() / 2);
+}
+
 TEST(SampleBufferPlayerFlowTest, GrantsStopAtTheEnqueueAheadLimit) {
   SampleBufferPlayerOptions options;
   options.enqueue_ahead = TimeDelta::FromMilliseconds(100);
@@ -887,6 +926,27 @@ TEST(SampleBufferPlayerSeekTest,
 
 uint32_t SeekSeed() { return 7; }
 
+bool IsHidden(CMSampleBufferRef buffer) {
+  CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, 0U);
+  if (attachments == nullptr || CFArrayGetCount(attachments) == 0) {
+    return false;
+  }
+  const auto* first =
+      static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(attachments, 0));
+  return CFDictionaryGetValue(first, kCMSampleAttachmentKey_DoNotDisplay) ==
+         kCFBooleanTrue;
+}
+
+size_t KeyFrameFor(const Clip& clip, MediaTime target) {
+  size_t key = 0;
+  for (size_t i = 0; i < clip.samples.size(); ++i) {
+    if (clip.samples[i].key_frame && StartOf(clip.samples[i]) <= target) {
+      key = i;
+    }
+  }
+  return key;
+}
+
 TEST(SampleBufferPlayerSeekTest, HundredRandomSeeksKeepThePlayerAlive) {
   Fixture fixture;
   ASSERT_TRUE(fixture.player->SetPlaybackRate(1.0).ok());
@@ -901,6 +961,26 @@ TEST(SampleBufferPlayerSeekTest, HundredRandomSeeksKeepThePlayerAlive) {
     EXPECT_LE(fixture.session->video.enqueued.size(), 4U);
   }
   EXPECT_TRUE(fixture.recorder->Errors().empty());
+}
+
+TEST(SampleBufferPlayerSeekTest, AFrameEndingOnTheRoundedTargetIsNotShown) {
+  Fixture fixture;
+  const MediaTime target = StartOf(fixture.video.samples[2]);
+  fixture.Seek(target);
+  ASSERT_TRUE(fixture.player->SetPlaybackRate(1.0).ok());
+  fixture.Run();
+  size_t next = 0;
+  while (next < 3) {
+    const size_t grant = std::min(fixture.GrantMax(kVideo), 3 - next);
+    ASSERT_GT(grant, 0U);
+    ASSERT_TRUE(fixture.Write(kVideo, next, grant).ok());
+    next += grant;
+  }
+  const auto& enqueued = fixture.session->video.enqueued;
+  ASSERT_EQ(enqueued.size(), 3U);
+  EXPECT_TRUE(IsHidden(enqueued[0].get()));
+  EXPECT_FALSE(IsHidden(enqueued[1].get()));
+  EXPECT_FALSE(IsHidden(enqueued[2].get()));
 }
 
 TEST(SampleBufferPlayerErrorTest,
@@ -1064,6 +1144,16 @@ void SeekAndExpectNothingStale(Fixture& fixture, MediaTime position) {
   ASSERT_EQ(fixture.session->now, position);
 }
 
+void ExpectHiddenBefore(const Fixture& fixture, size_t first,
+                        MediaTime position) {
+  const std::vector<SampleBuffer>& enqueued = fixture.session->video.enqueued;
+  for (size_t i = 0; i < enqueued.size(); ++i) {
+    EXPECT_EQ(IsHidden(enqueued[i].get()),
+              StartOf(fixture.video.samples[first + i]) < position)
+        << "sample " << first + i;
+  }
+}
+
 void SeekAndRefill(Fixture& fixture, size_t target, size_t count) {
   const std::vector<EncodedSample>& samples = fixture.video.samples;
   const MediaTime position =
@@ -1076,6 +1166,7 @@ void SeekAndRefill(Fixture& fixture, size_t target, size_t count) {
   ASSERT_TRUE(fixture.Write(kVideo, target, count).ok());
   ASSERT_EQ(fixture.session->video.enqueued.size(),
             std::min(count, samples.size() - target));
+  ExpectHiddenBefore(fixture, target, position);
 }
 
 TEST(SampleBufferPlayerStressTest,
@@ -1184,6 +1275,20 @@ TEST(SampleBufferPlayerAudioTest, AudioBeforeTheSeekTargetIsNotEnqueued) {
   const size_t grant = fixture.GrantMax(kAudio);
   ASSERT_GT(grant, 0U);
   ASSERT_TRUE(fixture.Write(kAudio, 0, std::min<size_t>(grant, 10)).ok());
+  EXPECT_TRUE(fixture.session->audio.enqueued.empty());
+}
+
+TEST(SampleBufferPlayerAudioTest, SeekUsesTheEncodedAudioDuration) {
+  Fixture fixture(true);
+  ASSERT_FALSE(fixture.audio.samples.empty());
+  auto& sample = fixture.audio.samples.front();
+  sample.pts = {.value = 0, .time_base = Rational::Of(1, 1000)};
+  sample.duration = {.value = 1, .time_base = Rational::Of(1, 1000)};
+  fixture.Seek(MediaTime::FromMilliseconds(2));
+  ASSERT_TRUE(fixture.player->SetPlaybackRate(1.0).ok());
+  fixture.Run();
+  ASSERT_GT(fixture.GrantMax(kAudio), 0U);
+  ASSERT_TRUE(fixture.Write(kAudio, 0, 1).ok());
   EXPECT_TRUE(fixture.session->audio.enqueued.empty());
 }
 
@@ -1354,67 +1459,81 @@ class LiveFeeder {
         clip_(&clip),
         receiver_(std::move(receiver)) {}
 
+  void SeekTo(SeekTicket ticket, size_t from) {
+    ticket_ = ticket;
+    next_ = from;
+  }
+
   void Pump() {
-    std::vector<NeedsData> grants;
-    {
-      const std::scoped_lock lock(receiver_->mutex);
-      for (size_t i = seen_; i < receiver_->events.size(); ++i) {
-        if (const auto* needs =
-                std::get_if<NeedsData>(&receiver_->events[i].detail)) {
-          grants.push_back(*needs);
-        }
-      }
-      seen_ = receiver_->events.size();
-    }
-    for (const NeedsData& needs : grants) {
-      runner_->RunAndWait([&] {
-        if (next_ >= clip_->samples.size()) {
-          EXPECT_TRUE(player_->EndOfStream(1, needs.track_id).ok());
-          return;
-        }
-        const size_t count =
-            std::min(needs.max_samples, clip_->samples.size() - next_);
-        EXPECT_TRUE(
-            player_
-                ->WriteSamples(1, needs.track_id,
-                               std::span<const EncodedSample>(clip_->samples)
-                                   .subspan(next_, count))
-                .ok());
-        next_ += count;
-      });
+    for (const NeedsData& needs : NewGrants()) {
+      runner_->RunAndWait([&] { Answer(needs); });
     }
   }
 
  private:
+  std::vector<NeedsData> NewGrants() {
+    std::vector<NeedsData> grants;
+    const std::scoped_lock lock(receiver_->mutex);
+    for (size_t i = seen_; i < receiver_->events.size(); ++i) {
+      const PlayerEvent& event = receiver_->events[i];
+      if (const auto* needs = std::get_if<NeedsData>(&event.detail);
+          needs != nullptr && event.ticket == ticket_) {
+        grants.push_back(*needs);
+      }
+    }
+    seen_ = receiver_->events.size();
+    return grants;
+  }
+
+  void Answer(const NeedsData& needs) {
+    if (next_ >= clip_->samples.size()) {
+      EXPECT_TRUE(player_->EndOfStream(ticket_, needs.track_id).ok());
+      return;
+    }
+    const size_t count =
+        std::min(needs.max_samples, clip_->samples.size() - next_);
+    EXPECT_TRUE(
+        player_
+            ->WriteSamples(ticket_, needs.track_id,
+                           std::span<const EncodedSample>(clip_->samples)
+                               .subspan(next_, count))
+            .ok());
+    next_ += count;
+  }
+
   RealRunner* runner_;
   Player* player_;
   const Clip* clip_;
   std::shared_ptr<LiveReceiver> receiver_;
   size_t seen_ = 0;
   size_t next_ = 0;
+  SeekTicket ticket_ = 1;
 };
 
-bool Finished(const std::vector<PlayerEvent>& events) {
-  return std::ranges::any_of(events, [](const PlayerEvent& event) {
+bool Reached(const std::vector<PlayerEvent>& events, SeekTicket ticket,
+             PlayerState wanted) {
+  return std::ranges::any_of(events, [&](const PlayerEvent& event) {
     const auto* state = std::get_if<StateChanged>(&event.detail);
-    return state != nullptr && state->state == PlayerState::kEndOfStream &&
-           !state->track_id.has_value();
+    return event.ticket == ticket && state != nullptr &&
+           state->state == wanted && !state->track_id.has_value();
   });
 }
 
-void WaitForTheEnd(LiveFeeder& feeder, LiveReceiver& receiver) {
+bool WaitFor(LiveFeeder& feeder, LiveReceiver& receiver, SeekTicket ticket,
+             PlayerState wanted) {
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(20);
-  bool done = false;
-  while (!done && std::chrono::steady_clock::now() < deadline) {
+  while (std::chrono::steady_clock::now() < deadline) {
     feeder.Pump();
     {
       const std::scoped_lock lock(receiver.mutex);
-      done = Finished(receiver.events);
+      if (Reached(receiver.events, ticket, wanted)) {
+        return true;
+      }
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  EXPECT_TRUE(done);
+  return false;
 }
 
 void ExpectNoPortError(LiveReceiver& receiver) {
@@ -1432,30 +1551,105 @@ void ExpectPlayedThrough(Player& player, const Clip& clip) {
   EXPECT_TRUE(player.Stop().ok());
 }
 
-void PlayToTheEndThroughTheRenderers(const Clip& clip) {
-  auto session = CreateSystemSampleBufferSession(true, false);
-  ASSERT_TRUE(session.ok()) << session.status();
-  const auto runner = std::make_shared<RealRunner>();
-  const auto receiver = std::make_shared<LiveReceiver>();
-  PlayerConfig config;
-  config.streams.push_back({.info = clip.info,
-                            .encryption_scheme = std::nullopt,
-                            .output_mode = OutputMode::kPunchOut});
+struct RendererPlayback {
+  void Create(const Clip& clip, double rate) {
+    auto session = CreateSystemSampleBufferSession(true, false);
+    ASSERT_TRUE(session.ok()) << session.status();
+    PlayerConfig config;
+    config.streams.push_back({.info = clip.info,
+                              .encryption_scheme = std::nullopt,
+                              .output_mode = OutputMode::kPunchOut});
+    runner->RunAndWait([&] {
+      auto created = CreateSampleBufferPlayer(config, receiver,
+                                              {.session = *std::move(session),
+                                               .control = runner,
+                                               .options = {},
+                                               .audio_session = nullptr});
+      ASSERT_TRUE(created.ok()) << created.status();
+      player = *std::move(created);
+      ASSERT_TRUE(player->SetPlaybackRate(rate).ok());
+    });
+    ASSERT_NE(player, nullptr);
+  }
+
+  std::shared_ptr<RealRunner> runner = std::make_shared<RealRunner>();
+  std::shared_ptr<LiveReceiver> receiver = std::make_shared<LiveReceiver>();
   std::unique_ptr<Player> player;
-  runner->RunAndWait([&] {
-    auto created = CreateSampleBufferPlayer(config, receiver,
-                                            {.session = *std::move(session),
-                                             .control = runner,
-                                             .options = {},
-                                             .audio_session = nullptr});
-    ASSERT_TRUE(created.ok()) << created.status();
-    player = *std::move(created);
-    ASSERT_TRUE(player->SetPlaybackRate(4.0).ok());
+};
+
+bool SeekAndExpectPresentation(RendererPlayback& playback, LiveFeeder& feeder,
+                               const Clip& clip, SeekTicket ticket,
+                               MediaTime target) {
+  feeder.SeekTo(ticket, KeyFrameFor(clip, target));
+  playback.runner->RunAndWait(
+      [&] { EXPECT_TRUE(playback.player->Seek(ticket, target).ok()); });
+  const bool presented =
+      WaitFor(feeder, *playback.receiver, ticket, PlayerState::kPresenting);
+  playback.runner->RunAndWait([&] {
+    const auto snapshot = playback.player->GetSnapshot();
+    ASSERT_TRUE(snapshot.ok());
+    EXPECT_GE(snapshot->media_time, target);
   });
-  LiveFeeder feeder(*runner, *player, clip, receiver);
-  WaitForTheEnd(feeder, *receiver);
-  ExpectNoPortError(*receiver);
-  runner->RunAndWait([&] { ExpectPlayedThrough(*player, clip); });
+  EXPECT_TRUE(presented) << "seek " << ticket << " to "
+                         << target.InMicroseconds();
+  return presented;
+}
+
+std::vector<MediaTime> RandomTargetsThenTheStart(const Clip& clip) {
+  std::mt19937 random(SeekSeed());
+  std::vector<MediaTime> targets(100);
+  std::ranges::generate(targets, [&] {
+    return StartOf(clip.samples[random() % clip.samples.size()]);
+  });
+  targets.push_back(MediaTime::Zero());
+  return targets;
+}
+
+void ExpectStoppedAtTheEnd(Player& player, const Clip& clip) {
+  const auto snapshot = player.GetSnapshot();
+  ASSERT_TRUE(snapshot.ok());
+  EXPECT_GE(snapshot->media_time, LastEnd(clip));
+  EXPECT_TRUE(player.Stop().ok());
+}
+
+void ExpectPlaysFromTheStartToTheEnd(RendererPlayback& playback,
+                                     LiveFeeder& feeder, const Clip& clip,
+                                     SeekTicket ticket) {
+  playback.runner->RunAndWait(
+      [&] { EXPECT_TRUE(playback.player->SetPlaybackRate(4.0).ok()); });
+  EXPECT_TRUE(
+      WaitFor(feeder, *playback.receiver, ticket, PlayerState::kEndOfStream));
+  ExpectNoPortError(*playback.receiver);
+  playback.runner->RunAndWait(
+      [&] { ExpectStoppedAtTheEnd(*playback.player, clip); });
+}
+
+void SeekAtRandomThroughTheRenderers(const Clip& clip) {
+  RendererPlayback playback;
+  ASSERT_NO_FATAL_FAILURE(playback.Create(clip, 1.0));
+  LiveFeeder feeder(*playback.runner, *playback.player, clip,
+                    playback.receiver);
+  SeekTicket ticket = 1;
+  const bool every_seek_presented = std::ranges::all_of(
+      RandomTargetsThenTheStart(clip), [&](MediaTime target) {
+        return SeekAndExpectPresentation(playback, feeder, clip, ++ticket,
+                                         target);
+      });
+  if (every_seek_presented) {
+    ExpectPlaysFromTheStartToTheEnd(playback, feeder, clip, ticket);
+  }
+}
+
+void PlayToTheEndThroughTheRenderers(const Clip& clip) {
+  RendererPlayback playback;
+  ASSERT_NO_FATAL_FAILURE(playback.Create(clip, 4.0));
+  LiveFeeder feeder(*playback.runner, *playback.player, clip,
+                    playback.receiver);
+  EXPECT_TRUE(
+      WaitFor(feeder, *playback.receiver, 1, PlayerState::kEndOfStream));
+  ExpectNoPortError(*playback.receiver);
+  playback.runner->RunAndWait(
+      [&] { ExpectPlayedThrough(*playback.player, clip); });
 }
 
 Clip VideoClip(const std::string& name) {
@@ -1491,6 +1685,10 @@ class SampleBufferPlayerSystemTest
 
 TEST_P(SampleBufferPlayerSystemTest, PlaysTheClipToTheEndThroughTheRenderers) {
   PlayToTheEndThroughTheRenderers(VideoClip(GetParam()));
+}
+
+TEST_P(SampleBufferPlayerSystemTest, SurvivesAHundredRandomSeeks) {
+  SeekAtRandomThroughTheRenderers(VideoClip(GetParam()));
 }
 
 class SampleBufferPlayerCodecChangeTest
