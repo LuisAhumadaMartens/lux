@@ -63,6 +63,16 @@ Facts the decision rests on:
   `SetStitchedAdBreaks()` and `SetServerGuidedAdBreaks()` change the time mapping and play nothing. Only markers in
   a manifest ask the player to fetch and play assets itself.
 - A load clears the breaks and the time mapping of the load before it.
+- On the URL-player path Umbra never reads the manifest. It chooses the path from the settings, the type hint and
+  the URL, and the platform fetches and parses the stream. `UrlMediaDescription` carries no marker, so a marker in
+  such a stream does not reach Umbra.
+- A platform player can present markers on its own initiative. `AVPlayer` plays the HLS Interstitials of its item
+  unless it is told not to (`automaticallyHandlesInterstitialEvents` is on by default), and the Apple port neither
+  tells it nor reports them.
+- `SetServerGuidedAdBreaks()` describes ad media inside the sample stream: the player converts content time to a
+  stream time that contains the breaks (ADR-0048). A URL player has no such stream time, because its clock is that
+  of the primary content.
+- `SetAdTimeMapping()` returns nothing, while the three break setters return whether the breaks were accepted.
 
 ## Decision drivers
 
@@ -131,9 +141,13 @@ An offer names one model and, optionally, the URL and type of the stream that ca
 
 ### The commitment
 
-Each load commits its model **at most once**. The *commitment point* is the earliest time it can commit: the
-playback path is decided, the manifest is parsed and the output is committed (ADR-0061, or the port's own choice
-for a source with one configuration). No media segment has been requested by then.
+Each load commits its model **at most once**. The *commitment point* is the earliest time it can commit:
+
+- **On the pipeline,** the playback path is decided, the manifest is parsed and the output is committed (ADR-0061,
+  or the port's own choice for a source with one configuration). No media segment has been requested by then.
+- **On the URL-player path,** the playback path is decided and the URL player has not been created. Umbra parses
+  no manifest there and the URL player is the output, so nothing more is known later. Nothing has been requested
+  by then.
 
 With offers, the load takes them in order:
 
@@ -156,12 +170,12 @@ Without offers, the load starts uncommitted and reports `none`. The first ad sig
 |---|---|
 | `SetStitchedAdBreaks()` with at least one break, or `SetAdTimeMapping()` with a mapping | `stitched` |
 | `SetClientSideAdBreaks()` with at least one break, which is how the schedule of an integration's provider reaches the player; or the declaration of an integration that has ads for every load, as [Support](#support) defines | `client_side` |
-| `SetServerGuidedAdBreaks()` with at least one break, or the first HLS Interstitial or DASH Alternative MPD event in the manifest while its setting is on | `server_guided` |
+| `SetServerGuidedAdBreaks()` with at least one break, or, on the pipeline, the first HLS Interstitial or DASH Alternative MPD event in the manifest while its setting is on | `server_guided` |
 
 - An empty list and a null mapping clear what was set. They are not signals.
 - A signal that arrives before the commitment point waits for it: the setter checks its breaks and returns true,
-  and the breaks are held. A signal on a live stream may arrive long after playback started. It is still the load's
-  one commitment, and it is reported like any other.
+  and the breaks, or the mapping, are held. A signal on a live stream may arrive long after playback started. It
+  is still the load's one commitment, and it is reported like any other.
 - **The first signal decides, in a fixed order.** Signals that wait at the commitment point are taken in the order
   of their calls, and every call made before the manifest was parsed comes before the manifest's markers. A later
   signal of another model is refused like any break of another model. It is never a fallback: when the first
@@ -173,6 +187,38 @@ Without offers, the load starts uncommitted and reports `none`. The first ad sig
   `play_content` the load commits to `none`: the breaks are not scheduled and the content plays. Under `fail`
   playback ends with `AdModelUnavailable`.
 
+### Where signals come from
+
+The player handles every signal on its owner thread, so "first" is the order in which that thread handles them.
+Two components supply signals, and nothing else does:
+
+| Signal | Supplied by | Place in the order |
+|---|---|---|
+| A break setter, a mapping or a declaration | The caller: the application or its ad integration | The order of the calls |
+| Markers in a manifest, on the pipeline | Umbra's manifest parser, for the first manifest and for every live refresh | The moment the player handles the parsed manifest. Every call handled before it comes first |
+| Markers in the stream of a URL player | Nobody | They are not a signal |
+
+**The stream of a URL player supplies no signal.** Umbra does not parse the manifest on that path, the port
+reports no marker for the decision, and Umbra does not fetch the manifest a second time to look for one: that
+request would not be the platform's own (another token, another redirect, another moment of a live playlist), and
+it would bring back the transport that the path exists to leave to the platform. A marker there is therefore
+unobservable, and an unobservable marker changes nothing:
+
+- It does not commit the load and it is not reported. The load stays uncommitted, reports `none` with the reason
+  `default`, and can still commit to a signal from a setter.
+- Neither value of `ads.unsupported_model` acts on it. The setting guards the models that an application offered
+  or signalled, not what a stream might carry.
+- The platform does not act on it either. A URL player presents server-guided breaks only when Umbra asked for
+  them as it created the player, as [Support](#support) defines. Otherwise the port keeps the platform from
+  presenting them and the stream plays its primary content, which is what an unscheduled marker means on the
+  pipeline.
+
+Server-guided breaks on a URL player therefore take an offer. The offer is answered before the URL player exists:
+a URL player that cannot present the breaks abandons it with the cause `playback_path`, the next offer is taken,
+and under `fail` the load ends before anything is requested. An application that forces the URL player and wants
+the platform to present the stream's interstitials, or that must not play the content without them, declares the
+offer.
+
 ### After the commitment
 
 The model does not change until the next load. In particular:
@@ -180,6 +226,13 @@ The model does not change until the next load. In particular:
 - **Another model's breaks are refused.** A setter for a different model returns false and changes nothing. Markers
   of server-guided breaks in the manifest of a load that committed to another model stay in the metadata and are
   not scheduled, as when their setting is off.
+- **A mapping is refused in the same way.** `SetAdTimeMapping()` returns a `bool` from this decision on, as the
+  three break setters do. It returns false for a mapping when the load is committed to a model other than
+  `stitched`. A refused mapping is not kept and is never consulted, so `contentTime` and the current break keep
+  the answers of the committed model. Null removes the mapping and returns true under every model, because a
+  clear is not a signal. The return type is an intentional change to an experimental member: the C entry point
+  gains the `accepted` output that the break setters have and calls the `release` of a refused mapping before it
+  returns, and `setAdTimeMapping` returns a boolean in the SDKs that bind it.
 - **A failed break is not a fallback.** An asset list that times out, a VAST error or an asset that the output
   cannot decode skips that break under the existing rules. The model stays.
 - **A commitment to `none` is final too.** A load that could not present its ads does not start to play them later.
@@ -205,8 +258,8 @@ play the break:
 |---|---|---|---|
 | `none` | Any | Always | |
 | `stitched` | Any | Always. A stitched stream is ordinary content | |
-| `server_guided` | An offer, or markers in the manifest | The player can play the assets of the source's format. On the pipeline, the player feeds that format's schedule to the splicer (HLS Interstitials and DASH Alternative MPD events). On a URL player, the player declares `interstitials` and the source is HLS | `playback_path` |
-| `server_guided` | `SetServerGuidedAdBreaks()` | The path is the pipeline, where the caller's breaks are part of the sample stream, or a URL player that declares `interstitials` | `playback_path` |
+| `server_guided` | An offer, or markers in the manifest on the pipeline | The player can play the assets of the source's format. On the pipeline, the player feeds that format's schedule to the splicer (HLS Interstitials and DASH Alternative MPD events). On a URL player, where the candidate can only be an offer, the player declares `interstitials` and the source is HLS | `playback_path` |
+| `server_guided` | `SetServerGuidedAdBreaks()` | The path is the pipeline, where the caller's breaks are part of the sample stream | `playback_path` |
 | `client_side` | An offer | An integration has declared itself; the path is the pipeline; and the output is a media element when the integration declared `needs_content_video_element` | `no_provider`, `playback_path`, `output` |
 | `client_side` | `SetClientSideAdBreaks()`, or a declaration with ads for every load | The path is the pipeline; and the output is a media element when an integration declared `needs_content_video_element`. The caller is the integration, so `no_provider` does not apply | `playback_path`, `output` |
 
@@ -225,6 +278,29 @@ offers such a declaration is a `client_side` signal that waits at the commitment
 the load began would. The integration then reads the decision and requests its ads only when the model is
 `client_side`. The desktop ad session declares itself without that statement, because it plays ads only when the
 application passes it a response.
+
+**A URL player presents server-guided breaks on request, and reports them.** The port contract changes with the
+tasks that build this, in three parts:
+
+- **The request.** `UrlPlayerConfig` gains `present_interstitials`, off by default. Umbra sets it when it creates
+  a URL player: on when the load is committed to `server_guided`, and off otherwise, which includes a load that
+  has not committed. The value never changes during the life of a URL player. A URL player that is recreated, or
+  created for a hand-off during the load, receives the value of the load's commitment.
+- **Off means withheld,** on every port, whether or not it declares `interstitials`. The port keeps the platform
+  from presenting the stream's markers, the stream plays its primary content and the port reports no break.
+  `AVPlayer` allows this (`automaticallyHandlesInterstitialEvents`, or an empty schedule on an
+  `AVPlayerInterstitialEventController`).
+- **On means presented and reported.** `UrlPlayerFeatures::interstitials` promises both: the platform presents the
+  breaks, and the port lists them in the `UrlMediaDescription` (each break's identifier, its place in content
+  time and its length when known, and the break that plays with the time into it). The port issues `MediaChanged`
+  when any of that changes, and lists a break before the platform starts it. A port that cannot report does not
+  declare the feature. These reports are the break table of the load, in the place that
+  `SetServerGuidedAdBreaks()` has on the pipeline, so `ad_breaks()`, `current_ad_break()` and the ad events answer
+  from them, and `currentTime` stays content time (ADR-0048).
+
+`SetServerGuidedAdBreaks()` with breaks returns false on a URL player, whatever the load committed to, because it
+maps a sample stream that this path does not have. On a load without offers it is still a signal, of a model that
+the path cannot present, so `ads.unsupported_model` decides.
 
 Until #256 feeds the schedule to the splicer, the player schedules no marker on the pipeline. Markers there are
 not a signal until then, so a load without offers treats them as it did before this decision, and an offer of
@@ -251,7 +327,7 @@ is built.
 | Web, `ManagedMediaSource` (iPhone Safari) | Yes, as MSE, with the first-tap rule of ADR-0075 | Yes | Yes, as MSE |
 | Web, WebCodecs canvas | No (`output`): IMA HTML5 needs the media element | Yes | Yes, in place through the reference player |
 | Apple, sample-buffer pipeline | Yes: IMA iOS and tvOS (#214) | Yes | Yes, in place |
-| Apple, `AVPlayer` URL player | No (`playback_path`): the URL player does not hand its output to a break | Yes, for HLS | Yes for HLS Interstitials once the URL player declares `interstitials`; AVFoundation presents them. No for DASH |
+| Apple, `AVPlayer` URL player | No (`playback_path`): the URL player does not hand its output to a break | Yes, for HLS | Yes for HLS Interstitials when the load offers the model, once the URL player declares `interstitials`; AVFoundation presents them. No for DASH |
 | Android, pipeline | Yes: IMA Android through `VideoAdPlayer`, in the same pipeline (#196) | Yes | Yes, in place |
 
 - The stitched model is supported wherever the stream plays. A provider for it can still be missing: whether the
@@ -321,18 +397,25 @@ and a fake provider:
 7. No offer can be presented under `fail`: `AdModelUnavailable`, and no media segment is requested.
 8. An offer of `none` with its own URL is the last entry and is reached: `none`, `fallback`.
 9. No offers and a first signal, once per model: `signalled`. The breaks come from the setters, on the pipeline,
-   with no declared integration and no splicer.
-10. No offers and server-guided markers on a path that cannot present them (a URL player that does not declare
-    `interstitials`), in the first manifest and in a later live refresh: `none` and `unsupported` under
-    `play_content`, the error under `fail`.
-11. After the commitment: a setter of another model is refused, markers of another model are not scheduled, and
-    the model survives a seek, a failed break and a recreated player.
+   with no declared integration and no splicer. A mapping passed to `SetAdTimeMapping()` is the `stitched` signal
+   as well.
+10. No offers on a URL player, with `interstitials` declared and without: the URL player is created with
+    `present_interstitials` off, and nothing is committed under either value of `ads.unsupported_model` (`none`,
+    `default`, no event). `SetStitchedAdBreaks()` then commits `stitched`. In a second case
+    `SetServerGuidedAdBreaks()` is the first signal, called once the URL player exists: it returns false, with
+    `none` and `unsupported` (cause `playback_path`) under `play_content`, and the error under `fail`.
+11. After the commitment: a setter of another model is refused, `SetAdTimeMapping()` with a mapping returns false
+    on a load that is not `stitched` and the mapping is never consulted, a null mapping returns true, markers of
+    another model are not scheduled, and the model survives a seek, a failed break and a recreated player.
 12. No offers, breaks of one model set before the manifest is parsed and markers of another in the manifest: the
     setter's model is committed and the markers are not scheduled. With the setter's model unsupported, the markers
     are not tried. The same with the declaration of an integration that has ads for every load in place of the
     setter, on an output that is a media element and on one that is not (cause `output`).
 13. The load takes the offer list: a second load without a new list has no offers, loads the element's `src` and
     never the URL of an earlier offer.
+14. `server_guided` is offered on a URL player that declares `interstitials`: `offered`, the URL player is created
+    with `present_interstitials` on, and a recreated URL player has it on too. With a stitched offer committed on
+    that URL player it is off.
 
 Each SDK adds a conformance case for the event and the getter.
 
@@ -352,10 +435,16 @@ Each SDK adds a conformance case for the event and the getter.
 - An abandoned offer with its own URL costs one manifest request before the next offer is tried.
 - A live stream without offers can commit long after playback started, so "at load" means "once per load", not
   "before the first frame", for those streams. Applications that need the decision before playback declare offers.
-- On a load without offers, markers that the path cannot present commit the load to `none`, and breaks that the
-  application sets afterwards are refused. Before this decision those breaks were accepted. Once #256 is built this
-  is left to a URL player that does not declare `interstitials`. Breaks set before the manifest is parsed come
-  first, and so does a list of offers; `ads.interstitials.enabled` switches the markers off.
+- The markers of a stream on a URL player are invisible to the decision. Without an offer they are neither
+  presented nor reported, and `fail` does not act on them. An application that forces the URL player has to offer
+  the server-guided model to have the platform present them.
+- `AVPlayer` presents a stream's interstitials on its own today, outside Lux's clock, events and restrictions.
+  That stops when the Apple port withholds them, which changes what a forced URL-player load without an offer
+  shows.
+- `SetAdTimeMapping()` changes its return type and its C entry point gains a parameter. Both are experimental
+  members.
+- The port contract grows: one field of the URL player's configuration, the rule that a URL player withholds
+  markers unless asked, and break reports in its description.
 - The offer list is set again for each load, as breaks are.
 - More API surface: the offer list, the integration's declaration, the decision event and getter, one setting and
   one error code.
@@ -363,12 +452,15 @@ Each SDK adds a conformance case for the event and the getter.
 **Follow-ups**
 - An engine task builds `SelectAdModel`, the offer list, the integration's declaration, the commitment in the
   player, `ads.unsupported_model`, `AdModelUnavailable`, the statistics and the tests above, makes the desktop ad
-  session declare itself, and updates the ads guide and the glossary's state table.
+  session declare itself, and updates the ads guide and the glossary's state table. It adds
+  `UrlPlayerConfig::present_interstitials` to the port contract with the fake URL player, and gives
+  `SetAdTimeMapping()` its return value.
 - An SDK task carries the offers, the declaration and the decision through the C ABI and the JavaScript, Swift and
-  Kotlin SDKs, adds the rows to the statistics overlay and the conformance cases, and makes the web IMA session
-  declare itself and read the decision.
+  Kotlin SDKs, adds the rows to the statistics overlay and the conformance cases, makes the web IMA session
+  declare itself and read the decision, and carries the mapping setter's result.
 - #256 wires the splicer, which turns the pipeline rows of SGAI from target to built. A new task makes the `AVPlayer`
-  URL player declare and present `interstitials`, which does the same for its row.
+  URL player withhold interstitials unless asked, then present and report them and declare `interstitials`, which
+  does the same for its row.
 - #2250 verifies the iPhone fullscreen rows on a device, including seeks from the system controls.
 - A stream that needs two models in one load is not planned. It needs its own decision, because ADR-0048 gives each
   model a different `currentTime`.
@@ -401,6 +493,24 @@ Each SDK adds a conformance case for the event and the getter.
   can commit late.
 - Playing no ads until a model is declared is good for a strict "at load" rule, and bad because every existing
   integration would lose its ads until it adopted the new call.
+
+### Markers in the stream of a URL player
+- Treating them as no signal is good because the decision needs nothing that Umbra cannot see, the request is
+  fixed when the URL player is created, and no port has to order a report against a presentation. It is bad
+  because an application that forces the URL player gets native interstitials only with an offer.
+- Letting the port report markers as signals is good because a load without offers would behave as on the
+  pipeline. It is bad because a setter can commit another model between the creation of the URL player and the
+  first report, so the port would need a switch that takes effect during playback, and every port would have to
+  hold a break until Umbra had answered.
+- Fetching the manifest in Umbra to look for markers is bad because it is a second request that the platform did
+  not make, and it can see another playlist than the one that plays.
+
+### A mapping that the model refuses
+- Returning false is good because one rule covers every setter and the caller learns the outcome from the call.
+  It is bad because a public signature changes.
+- Keeping the `void` return and ignoring the mapping is good for source compatibility, and bad because the
+  player would hold state that it never uses and the caller could learn of the refusal only by reading the
+  decision.
 
 ### When nothing can be presented
 - Playing the content is good because an ad problem never costs the viewer the content, as ADR-0043 requires, and

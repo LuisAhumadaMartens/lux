@@ -141,6 +141,12 @@ and the declared capabilities, so a gap is never decided by the platform's name.
 - The video is presented in a platform layer. There is no texture output and no current frame.
 - Statistics are those of the snapshot. Bandwidth estimates and rendition history are absent.
 - DRM on this path is not designed here. FairPlay arrives with M9 ([ADR-0005](../adr/0005-drm-scope.md)).
+- Umbra does not read the manifest, so it does not see ad markers in the stream.
+  [ADR-0086](../adr/0086-commit-one-ad-model-per-load-from-explicit-offers.md) decides what follows from that: the
+  markers are not an ad signal on this path, and the platform is to present a stream's interstitials only for a
+  load that offers the server-guided model. Neither half is built yet, so `AVPlayer` can play a stream's
+  interstitials by itself today, outside Lux's clock and ad events
+  ([#2302](https://github.com/LuisAhumadaMartens/Lux/issues/2302)).
 
 ## Build order
 
