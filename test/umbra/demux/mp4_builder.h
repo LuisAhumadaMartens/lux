@@ -95,6 +95,9 @@ struct TrackSpec {
   bool quicktime_data_handler = false;
   std::vector<Bytes> more_sample_entries;
   uint32_t description_index = 1;
+  std::vector<uint32_t> chunk_descriptions;
+  uint32_t trex_description = 1;
+  std::optional<uint32_t> tfhd_description;
 };
 
 struct ExpectedSample {
@@ -153,6 +156,7 @@ struct FragmentedFile {
 
 Bytes SampleBytes(uint32_t track_id, size_t index, uint32_t size);
 Bytes AvcSampleEntryPayload();
+Bytes AacSampleEntryPayload();
 Bytes QuickTimeSampleEntryPayload(const std::vector<Bytes>& wave_boxes);
 Bytes QuickTimeAacSampleEntryPayload();
 Bytes Ftyp();

@@ -3,9 +3,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -173,6 +173,8 @@ class DemuxerOutput {
       const ProducerReferenceTime& reference) = 0;
 };
 
+using StreamAdmission = std::function<bool(const penumbra::StreamInfo&)>;
+
 class Demuxer {
  public:
   Demuxer() = default;
@@ -192,8 +194,8 @@ class Demuxer {
       const SeekPoint& point) = 0;
   virtual void Reset(uint64_t offset) = 0;
 
-  virtual void IgnoreTracks(std::span<const uint32_t> track_ids) {
-    static_cast<void>(track_ids);
+  virtual void SetStreamAdmission(const StreamAdmission& admission) {
+    static_cast<void>(admission);
   }
 
   [[nodiscard]] virtual penumbra::Timestamp ContainerTimestamp(

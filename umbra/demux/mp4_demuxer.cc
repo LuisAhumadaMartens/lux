@@ -68,12 +68,37 @@ uint16_t AnnouncedDescription(const TrackDef& def, const SampleList& samples) {
       return ref.description;
     }
   }
+  const uint32_t preferred = def.defaults.description_index;
+  if (preferred <= std::numeric_limits<uint16_t>::max() &&
+      IsPlayable(def, static_cast<uint16_t>(preferred))) {
+    return static_cast<uint16_t>(preferred);
+  }
   for (size_t index = 0; index < def.entries.size(); ++index) {
     if (def.entries[index].stream.has_value()) {
       return static_cast<uint16_t>(index + 1);
     }
   }
   return 0;
+}
+
+bool IsUnplayed(const TrackDef& def, uint16_t description) {
+  return description >= 1 && description <= def.entries.size() &&
+         !def.entries[description - 1].stream.has_value();
+}
+
+bool PlaysNoSample(const TrackDef& def, const SampleList& samples) {
+  return !samples.empty() &&
+         std::ranges::all_of(samples, [&def](const SampleRef& ref) {
+           return IsUnplayed(def, ref.description);
+         });
+}
+
+const penumbra::StreamInfo* AudioOrVideoStream(const SampleEntryInfo& entry) {
+  if (!entry.stream.has_value() ||
+      entry.stream->type() == penumbra::StreamType::kText) {
+    return nullptr;
+  }
+  return &*entry.stream;
 }
 
 absl::Status CheckEverySampleCanBeRead(const TrackDef& def,
@@ -114,6 +139,23 @@ void WarnSkippedTrack(const TrackDef& def, std::string_view reason) {
           .Field("format", PrintableFourCc(format))
           .Field("reason", reason)
       << "skipping a track that cannot be played";
+}
+
+void WarnRefused(const TrackDef& def, uint32_t format,
+                 const penumbra::StreamInfo& stream, bool whole_track) {
+  LUX_LOG(kDecode, kWarning)
+          .Field("track", def.track_id)
+          .Field("type", penumbra::StreamTypeName(stream.type()))
+          .Field("format", PrintableFourCc(format))
+          .Field("codec", penumbra::CodecName(stream.codec))
+          .Field("codec_string", stream.codec_string)
+      << (whole_track ? "skipping a track this device cannot decode"
+                      : "skipping the samples of a sample description this "
+                        "device cannot decode");
+}
+
+bool RefusedByDevice(const TrackDef& def) {
+  return std::ranges::any_of(def.entries, &SampleEntryInfo::refused_by_device);
 }
 
 std::string_view SkipReason(const TrackDef& def) {
@@ -398,7 +440,7 @@ size_t Mp4Demuxer::NextTrack() const {
   size_t best = tracks_.size();
   for (size_t index = 0; index < tracks_.size(); ++index) {
     const Track& track = tracks_[index];
-    if (track.ignored || track.cursor >= track.samples->size()) {
+    if (track.cursor >= track.samples->size()) {
       continue;
     }
     if (best == tracks_.size() ||
@@ -410,7 +452,18 @@ size_t Mp4Demuxer::NextTrack() const {
   return best;
 }
 
+void Mp4Demuxer::SkipUnplayedSamples() {
+  for (Track& track : tracks_) {
+    const TrackDef& def = movie_.tracks[track.def_index];
+    while (track.cursor < track.samples->size() &&
+           IsUnplayed(def, (*track.samples)[track.cursor].description)) {
+      ++track.cursor;
+    }
+  }
+}
+
 Mp4Demuxer::Advance Mp4Demuxer::AdvanceSamples() {
+  SkipUnplayedSamples();
   const size_t next = NextTrack();
   if (next == tracks_.size()) {
     if (progressive_) {
@@ -605,7 +658,66 @@ void Mp4Demuxer::RestoreMoovSamples() {
   }
 }
 
+void Mp4Demuxer::SetStreamAdmission(const StreamAdmission& admission) {
+  admission_ = admission;
+}
+
+bool Mp4Demuxer::Admits(uint32_t track_id, size_t entry,
+                        const penumbra::StreamInfo& stream) {
+  const auto [decision, asked] =
+      admitted_.try_emplace({track_id, entry, stream.codec});
+  if (asked) {
+    decision->second = admission_(stream);
+  }
+  return decision->second;
+}
+
+void Mp4Demuxer::RefuseUndecodable(Movie& movie) {
+  if (admission_ == nullptr) {
+    return;
+  }
+  bool any_admitted = false;
+  for (const TrackDef& def : movie.tracks) {
+    for (size_t index = 0; index < def.entries.size(); ++index) {
+      const penumbra::StreamInfo* stream =
+          AudioOrVideoStream(def.entries[index]);
+      any_admitted =
+          (stream != nullptr && Admits(def.track_id, index, *stream)) ||
+          any_admitted;
+    }
+  }
+  if (!any_admitted) {
+    return;
+  }
+  for (TrackDef& def : movie.tracks) {
+    std::vector<size_t> refused;
+    size_t kept = 0;
+    for (size_t index = 0; index < def.entries.size(); ++index) {
+      const SampleEntryInfo& entry = def.entries[index];
+      if (!entry.stream.has_value()) {
+        continue;
+      }
+      const penumbra::StreamInfo* stream = AudioOrVideoStream(entry);
+      if (stream != nullptr && !Admits(def.track_id, index, *stream)) {
+        refused.push_back(index);
+      } else {
+        ++kept;
+      }
+    }
+    for (const size_t index : refused) {
+      SampleEntryInfo& entry = def.entries[index];
+      const penumbra::StreamInfo* stream = AudioOrVideoStream(entry);
+      if (stream != nullptr && (kept != 0 || index == refused.front())) {
+        WarnRefused(def, entry.format, *stream, kept == 0);
+      }
+      entry.stream.reset();
+      entry.refused_by_device = true;
+    }
+  }
+}
+
 absl::Status Mp4Demuxer::BuildTracks(Movie movie) {
+  RefuseUndecodable(movie);
   std::vector<Track> built;
   std::vector<std::optional<int64_t>> expected(movie.tracks.size());
   uint64_t budget = kMaxSamplesPerMovie;
@@ -617,7 +729,9 @@ absl::Status Mp4Demuxer::BuildTracks(Movie movie) {
         [](const SampleEntryInfo& entry) { return entry.stream.has_value(); });
     if (!playable) {
       ++stats_.skipped_tracks;
-      WarnSkippedTrack(def, SkipReason(def));
+      if (!RefusedByDevice(def)) {
+        WarnSkippedTrack(def, SkipReason(def));
+      }
       continue;
     }
     const bool lossless_only = IsLosslessOnly(def);
@@ -641,10 +755,16 @@ absl::Status Mp4Demuxer::BuildTracks(Movie movie) {
     if (!samples.ok()) {
       return samples.status();
     }
+    if (!movie.has_mvex && PlaysNoSample(def, **samples)) {
+      ++stats_.skipped_tracks;
+      WarnSkippedTrack(def,
+                       "no sample uses a sample description that can be "
+                       "played");
+      continue;
+    }
     track.samples = *std::move(samples);
     track.announced_description = AnnouncedDescription(def, *track.samples);
     track.current_description = track.announced_description;
-    track.ignored = IsIgnored(def.track_id);
     budget -= track.samples->size();
     any_samples = any_samples || !track.samples->empty();
     track.timing =
@@ -670,22 +790,11 @@ absl::Status Mp4Demuxer::BuildTracks(Movie movie) {
   return absl::OkStatus();
 }
 
-bool Mp4Demuxer::IsIgnored(uint32_t track_id) const {
-  return std::ranges::find(ignored_tracks_, track_id) != ignored_tracks_.end();
-}
-
 const penumbra::StreamInfo* Mp4Demuxer::AnnouncedStream(
     const Track& track) const {
   const SampleEntryInfo* entry = EntryFor(track, track.announced_description);
   return entry != nullptr && entry->stream.has_value() ? &*entry->stream
                                                        : nullptr;
-}
-
-void Mp4Demuxer::IgnoreTracks(std::span<const uint32_t> track_ids) {
-  ignored_tracks_.assign(track_ids.begin(), track_ids.end());
-  for (Track& track : tracks_) {
-    track.ignored = IsIgnored(movie_.tracks[track.def_index].track_id);
-  }
 }
 
 void Mp4Demuxer::AnnounceMovie() {
@@ -701,7 +810,7 @@ void Mp4Demuxer::AnnounceMovie() {
   bool reference_set = false;
   for (const Track& track : tracks_) {
     const penumbra::StreamInfo* stream = AnnouncedStream(track);
-    if (stream == nullptr || track.ignored) {
+    if (stream == nullptr) {
       continue;
     }
     SeekTrack seek_track;
@@ -818,17 +927,10 @@ void Mp4Demuxer::IndexFragment(uint64_t start) {
   }
   const auto is_video = [this](const Track& track) {
     const penumbra::StreamInfo* stream = AnnouncedStream(track);
-    return !track.ignored && stream != nullptr &&
-           stream->type() == penumbra::StreamType::kVideo;
+    return stream != nullptr && stream->type() == penumbra::StreamType::kVideo;
   };
   const auto video = std::ranges::find_if(tracks_, is_video);
-  const auto chosen = video != tracks_.end()
-                          ? video
-                          : std::ranges::find_if_not(tracks_, &Track::ignored);
-  if (chosen == tracks_.end()) {
-    return;
-  }
-  const Track& reference = *chosen;
+  const Track& reference = video == tracks_.end() ? tracks_.front() : *video;
   const penumbra::StreamInfo* primary = AnnouncedStream(reference);
   if (primary == nullptr || reference.samples->empty() ||
       !reference.samples->front().sync) {
@@ -1110,9 +1212,6 @@ penumbra::Timestamp Mp4Demuxer::ContainerTimestamp(
 penumbra::TimeDelta Mp4Demuxer::SharedTrackDelay() const {
   std::optional<penumbra::MediaTime> shared;
   for (const Track& track : tracks_) {
-    if (track.ignored) {
-      continue;
-    }
     const std::optional<penumbra::Rational> base =
         TimeBaseOf(movie_.tracks[track.def_index].timescale);
     const std::optional<penumbra::MediaTime> time =
@@ -1148,7 +1247,7 @@ absl::StatusOr<uint64_t> Mp4Demuxer::Seek(const SeekPoint& point) {
     track.cursor = track.samples->size();
     const TrackDef& def = movie_.tracks[track.def_index];
     const std::optional<penumbra::Rational> base = TimeBaseOf(def.timescale);
-    if (!base.has_value() || track.samples->empty() || track.ignored) {
+    if (!base.has_value() || track.samples->empty()) {
       continue;
     }
     const std::optional<int64_t> ticks = penumbra::Rescale(

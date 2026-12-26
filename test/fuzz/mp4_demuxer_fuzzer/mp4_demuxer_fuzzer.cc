@@ -121,6 +121,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   CountingOutput output;
   umbra::demux::Mp4Demuxer demuxer(output, options);
   demuxer.SetSourceInfo(body.size(), true);
+  if ((body.size() & 1U) != 0) {
+    demuxer.SetStreamAdmission([selector](const penumbra::StreamInfo& stream) {
+      return (static_cast<std::size_t>(stream.codec) + selector) % 3 != 0;
+    });
+  }
   const bool finished = Drive(demuxer, body, chunk);
   if (finished && output.seek_map != nullptr && output.seek_map->IsSeekable()) {
     const auto seconds = static_cast<std::int64_t>(selector >> 5);

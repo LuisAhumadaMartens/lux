@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "absl/status/statusor.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
 #include "umbra/demux/byte_queue.h"
 #include "umbra/demux/caption_reorder.h"
 #include "umbra/demux/demuxer.h"
@@ -52,7 +54,7 @@ class Mp4Demuxer final : public Demuxer {
   [[nodiscard]] absl::StatusOr<StepResult> Step() override;
   [[nodiscard]] absl::StatusOr<uint64_t> Seek(const SeekPoint& point) override;
   void Reset(uint64_t offset) override;
-  void IgnoreTracks(std::span<const uint32_t> track_ids) override;
+  void SetStreamAdmission(const StreamAdmission& admission) override;
   [[nodiscard]] penumbra::Timestamp ContainerTimestamp(
       uint32_t track_id, penumbra::Timestamp stamped) const override;
   [[nodiscard]] penumbra::TimeDelta SharedTrackDelay() const override;
@@ -68,7 +70,6 @@ class Mp4Demuxer final : public Demuxer {
     size_t cursor = 0;
     uint16_t announced_description = 0;
     uint16_t current_description = 0;
-    bool ignored = false;
     bool discontinuity_pending = false;
     bool config_change_pending = false;
     uint32_t caption_stream_id = 0;
@@ -118,7 +119,10 @@ class Mp4Demuxer final : public Demuxer {
   void FinishSamplePhase();
   void ResetState(uint64_t offset);
   [[nodiscard]] size_t NextTrack() const;
-  [[nodiscard]] bool IsIgnored(uint32_t track_id) const;
+  void RefuseUndecodable(Movie& movie);
+  [[nodiscard]] bool Admits(uint32_t track_id, size_t entry,
+                            const penumbra::StreamInfo& stream);
+  void SkipUnplayedSamples();
   [[nodiscard]] const penumbra::StreamInfo* AnnouncedStream(
       const Track& track) const;
   [[nodiscard]] const SampleEntryInfo* EntryFor(const Track& track,
@@ -142,7 +146,8 @@ class Mp4Demuxer final : public Demuxer {
   uint64_t resume_box_ = 0;
   Movie movie_;
   std::vector<Track> tracks_;
-  std::vector<uint32_t> ignored_tracks_;
+  StreamAdmission admission_;
+  std::map<std::tuple<uint32_t, size_t, penumbra::CodecId>, bool> admitted_;
   std::vector<std::optional<int64_t>> expected_dts_;
   std::vector<PendingEmsg> pending_emsg_;
   std::map<std::pair<std::string, std::string>, uint32_t> emsg_streams_;

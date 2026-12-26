@@ -188,6 +188,14 @@ Bytes QuickTimeAacSampleEntryPayload() {
                                       Box("mp4a", Bytes(4, 0)), AacEsdsBox()});
 }
 
+Bytes AacSampleEntryPayload() {
+  Writer entry;
+  entry.Zeros(6).U16(1).U16(0).U16(0).U32(0).U16(2).U16(16).U16(0).U16(0).U32(
+      44100U << 16);
+  entry.Add(AacEsdsBox());
+  return entry.Data();
+}
+
 namespace {
 
 Bytes VisualSampleEntryPayload(std::string_view configuration_box,
@@ -229,14 +237,6 @@ Bytes DataFor(const TrackSpec& track, size_t index) {
     return found->second;
   }
   return SampleBytes(track.id, index, track.samples[index].size);
-}
-
-Bytes AacSampleEntryPayload() {
-  Writer entry;
-  entry.Zeros(6).U16(1).U16(0).U16(0).U32(0).U16(2).U16(16).U16(0).U16(0).U32(
-      44100U << 16);
-  entry.Add(AacEsdsBox());
-  return entry.Data();
 }
 
 Bytes SampleEntry(const TrackSpec& track) {
@@ -310,6 +310,19 @@ Bytes Stsc(const TrackSpec& track) {
                         track.samples_per_chunk;
   const size_t tail = track.samples.size() % track.samples_per_chunk;
   const bool has_tail = tail != 0 && chunks > 0;
+  if (!track.chunk_descriptions.empty()) {
+    writer.U32(static_cast<uint32_t>(chunks));
+    for (size_t chunk = 0; chunk < chunks; ++chunk) {
+      const bool last = chunk + 1 == chunks;
+      writer.U32(static_cast<uint32_t>(chunk + 1))
+          .U32(last && has_tail ? static_cast<uint32_t>(tail)
+                                : track.samples_per_chunk)
+          .U32(chunk < track.chunk_descriptions.size()
+                   ? track.chunk_descriptions[chunk]
+                   : track.description_index);
+    }
+    return FullBox("stsc", 0, 0, writer.Data());
+  }
   writer.U32(has_tail ? 2 : 1);
   writer.U32(1).U32(track.samples_per_chunk).U32(track.description_index);
   if (has_tail) {
@@ -581,7 +594,7 @@ Bytes Mvex(const std::vector<TrackSpec>& tracks,
   }
   for (const TrackSpec& track : tracks) {
     Writer writer;
-    writer.U32(track.id).U32(1).U32(0).U32(0).U32(0);
+    writer.U32(track.id).U32(track.trex_description).U32(0).U32(0).U32(0);
     parts.push_back(FullBox("trex", 0, 0, writer.Data()));
   }
   return Box("mvex", Concat(parts));
@@ -611,8 +624,12 @@ Bytes Traf(const FragmentedSpec& spec, const TrackSpec& track, size_t first,
            size_t count, int32_t data_offset, int64_t base_time) {
   Writer tfhd;
   tfhd.U32(track.id);
-  std::vector<Bytes> parts{FullBox(
-      "tfhd", 0, spec.default_base_is_moof ? 0x20000U : 0U, tfhd.Data())};
+  uint32_t tfhd_flags = spec.default_base_is_moof ? 0x20000U : 0U;
+  if (track.tfhd_description.has_value()) {
+    tfhd.U32(*track.tfhd_description);
+    tfhd_flags |= 0x2U;
+  }
+  std::vector<Bytes> parts{FullBox("tfhd", 0, tfhd_flags, tfhd.Data())};
   if (spec.with_tfdt) {
     parts.push_back(FullBox(
         "tfdt", 1, 0, Writer().U64(static_cast<uint64_t>(base_time)).Data()));

@@ -702,39 +702,27 @@ TEST(Mp4LosslessAudioTest, ALosslessSampleOverTheLimitSkipsItsTrack) {
             std::string::npos);
 }
 
-class IgnoringOutput final : public DemuxerOutput {
- public:
-  explicit IgnoringOutput(std::vector<uint32_t> ignored)
-      : ignored_(std::move(ignored)) {}
+StreamAdmission Refusing(penumbra::CodecId codec) {
+  return [codec](const penumbra::StreamInfo& stream) {
+    return stream.codec != codec;
+  };
+}
 
-  void Attach(Demuxer& demuxer) { demuxer_ = &demuxer; }
-
-  void OnStreams(std::vector<penumbra::StreamInfo> streams) override {
-    demuxer_->IgnoreTracks(ignored_);
-    recorded.OnStreams(std::move(streams));
+struct Admitted {
+  Admitted(const BuiltFile& file, const StreamAdmission& admission)
+      : demuxer(output) {
+    demuxer.SetStreamAdmission(admission);
+    result = Drive(demuxer, file, 4096);
   }
-  void OnMetadataStream(const MetadataStreamInfo& stream) override {
-    recorded.OnMetadataStream(stream);
-  }
-  void OnSeekMap(std::shared_ptr<const SeekMap> map) override {
-    recorded.OnSeekMap(std::move(map));
-  }
-  void OnSample(penumbra::EncodedSample sample) override {
-    recorded.OnSample(std::move(sample));
-  }
-  void OnTimedMetadata(TimedMetadataItem item) override {
-    recorded.OnTimedMetadata(std::move(item));
-  }
-  void OnProducerReferenceTime(
-      const ProducerReferenceTime& reference) override {
-    recorded.OnProducerReferenceTime(reference);
+  Admitted(const Bytes& bytes, const StreamAdmission& admission)
+      : demuxer(output) {
+    demuxer.SetStreamAdmission(admission);
+    result = DriveBytes(demuxer, bytes, 4096);
   }
 
-  RecordingOutput recorded;
-
- private:
-  std::vector<uint32_t> ignored_;
-  Demuxer* demuxer_ = nullptr;
+  RecordingOutput output;
+  Mp4Demuxer demuxer;
+  DriveResult result;
 };
 
 ProgressiveSpec VideoThenAudioWithAMissingDescription() {
@@ -753,7 +741,46 @@ ProgressiveSpec VideoThenAudioWithAMissingDescription() {
   return spec;
 }
 
-TEST(Mp4IgnoredTrackTest, AFaultInAnIgnoredTrackDoesNotFailTheFile) {
+constexpr uint32_t kPcmDescription = 1;
+constexpr uint32_t kAacDescription = 2;
+constexpr size_t kSamplesInAChunk = 4;
+
+TrackSpec PcmAndAacTrack(const std::vector<uint32_t>& chunk_descriptions) {
+  TrackSpec audio;
+  audio.id = kAudioId;
+  audio.timescale = 44100;
+  audio.sample_entry = QuickTimeEntry("sowt", 2, 16);
+  audio.more_sample_entries = {Box("mp4a", AacSampleEntryPayload())};
+  audio.samples_per_chunk = static_cast<uint32_t>(kSamplesInAChunk);
+  audio.chunk_descriptions = chunk_descriptions;
+  for (const uint32_t description : chunk_descriptions) {
+    for (size_t index = 0; index < kSamplesInAChunk; ++index) {
+      audio.samples.push_back(description == kPcmDescription
+                                  ? MakeSample(400, 100, 0, true)
+                                  : MakeSample(120, 1024, 0, true));
+    }
+  }
+  return audio;
+}
+
+ProgressiveSpec VideoWithPcmAndAac(
+    const std::vector<uint32_t>& chunk_descriptions) {
+  ProgressiveSpec spec;
+  TrackSpec video = VideoTrack(6);
+  video.samples_per_chunk = 6;
+  spec.tracks = {video, PcmAndAacTrack(chunk_descriptions)};
+  return spec;
+}
+
+size_t ConfigurationChanges(
+    const std::vector<penumbra::EncodedSample>& samples) {
+  return static_cast<size_t>(
+      std::ranges::count_if(samples, [](const penumbra::EncodedSample& sample) {
+        return sample.config_change != nullptr;
+      }));
+}
+
+TEST(Mp4AdmissionTest, AFaultInARefusedTrackDoesNotFailTheFile) {
   const BuiltFile file =
       BuildProgressive(VideoThenAudioWithAMissingDescription());
   RecordingOutput plain;
@@ -761,17 +788,21 @@ TEST(Mp4IgnoredTrackTest, AFaultInAnIgnoredTrackDoesNotFailTheFile) {
   EXPECT_EQ(Drive(reading, file, 4096).status.code(),
             absl::StatusCode::kDataLoss);
 
-  IgnoringOutput output({kAudioId});
-  Mp4Demuxer demuxer(output);
-  output.Attach(demuxer);
-  const DriveResult result = Drive(demuxer, file, 4096);
-  ASSERT_TRUE(result.status.ok()) << result.status;
-  EXPECT_EQ(output.recorded.streams.size(), 2U);
-  EXPECT_EQ(output.recorded.samples.size(), 6U);
-  EXPECT_TRUE(output.recorded.SamplesOf(kAudioId).empty());
+  const LogCapture log;
+  const Admitted admitted(file, Refusing(penumbra::CodecId::kAac));
+  ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+  ASSERT_EQ(admitted.output.streams.size(), 1U);
+  EXPECT_EQ(admitted.output.streams[0].track_id, kVideoId);
+  EXPECT_EQ(admitted.output.samples.size(), 6U);
+  EXPECT_EQ(admitted.demuxer.Stats().skipped_tracks, 1U);
+  const std::vector<observability::LogRecord> warnings = log.Warnings();
+  ASSERT_EQ(warnings.size(), 1U);
+  EXPECT_EQ(warnings[0].message, "skipping a track this device cannot decode");
+  EXPECT_EQ(FieldOf(warnings[0], "track"), "2");
+  EXPECT_EQ(FieldOf(warnings[0], "codec_string"), "mp4a.40.2");
 }
 
-TEST(Mp4IgnoredTrackTest, AnIgnoredTrackIsNeverFetched) {
+TEST(Mp4AdmissionTest, ARefusedTrackIsNeverFetched) {
   ProgressiveSpec spec;
   TrackSpec video = VideoTrack(6);
   video.samples_per_chunk = 6;
@@ -786,16 +817,13 @@ TEST(Mp4IgnoredTrackTest, AnIgnoredTrackIsNeverFetched) {
   ASSERT_TRUE(whole.status.ok()) << whole.status;
   EXPECT_EQ(plain.SamplesOf(kAudioId).size(), 100U);
 
-  IgnoringOutput output({kAudioId});
-  Mp4Demuxer demuxer(output);
-  output.Attach(demuxer);
-  const DriveResult result = Drive(demuxer, file, 4096);
-  ASSERT_TRUE(result.status.ok()) << result.status;
-  EXPECT_EQ(output.recorded.samples.size(), 6U);
-  EXPECT_LT(result.bytes_fetched + 300000, whole.bytes_fetched);
+  const Admitted admitted(file, Refusing(penumbra::CodecId::kAlac));
+  ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+  EXPECT_EQ(admitted.output.samples.size(), 6U);
+  EXPECT_LT(admitted.result.bytes_fetched + 300000, whole.bytes_fetched);
 }
 
-TEST(Mp4IgnoredTrackTest, SeeksByTheTracksThatAreRead) {
+TEST(Mp4AdmissionTest, SeeksByTheTracksThatArePlayed) {
   ProgressiveSpec spec;
   TrackSpec audio = PcmTrack(AlacEntry(AlacRecord(16, 2)), 200, 40, 1000);
   audio.constant_sample_size = 0;
@@ -816,18 +844,219 @@ TEST(Mp4IgnoredTrackTest, SeeksByTheTracksThatAreRead) {
       plain.seek_map->SeekPointFor(target);
   ASSERT_TRUE(with_audio.has_value());
 
-  IgnoringOutput output({kAudioId});
-  Mp4Demuxer demuxer(output);
-  output.Attach(demuxer);
-  ASSERT_TRUE(Drive(demuxer, file, 4096).status.ok());
-  ASSERT_NE(output.recorded.seek_map, nullptr);
+  Admitted admitted(file, Refusing(penumbra::CodecId::kAlac));
+  ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+  ASSERT_NE(admitted.output.seek_map, nullptr);
   const std::optional<SeekPoint> video_only =
-      output.recorded.seek_map->SeekPointFor(target);
+      admitted.output.seek_map->SeekPointFor(target);
   ASSERT_TRUE(video_only.has_value());
   EXPECT_GT(video_only->byte_offset, with_audio->byte_offset);
-  const absl::StatusOr<uint64_t> resumed = demuxer.Seek(*video_only);
+  const absl::StatusOr<uint64_t> resumed = admitted.demuxer.Seek(*video_only);
   ASSERT_TRUE(resumed.ok()) << resumed.status();
   EXPECT_EQ(*resumed, video_only->byte_offset);
+}
+
+TEST(Mp4AdmissionTest, KeepsTheDescriptionsTheDeviceDecodesInAnIndexedTrack) {
+  const std::vector<std::vector<uint32_t>> orders = {
+      {kPcmDescription, kPcmDescription, kAacDescription, kAacDescription},
+      {kAacDescription, kAacDescription, kPcmDescription, kPcmDescription},
+      {kAacDescription, kPcmDescription, kAacDescription, kPcmDescription},
+  };
+  for (const std::vector<uint32_t>& order : orders) {
+    const LogCapture log;
+    const BuiltFile file = BuildProgressive(VideoWithPcmAndAac(order));
+    const Admitted admitted(file, Refusing(penumbra::CodecId::kPcm));
+    ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+    ASSERT_EQ(admitted.output.streams.size(), 2U);
+    EXPECT_EQ(admitted.output.streams[1].codec, penumbra::CodecId::kAac);
+    const std::vector<penumbra::EncodedSample> samples =
+        admitted.output.SamplesOf(kAudioId);
+    ASSERT_EQ(samples.size(), 2U * kSamplesInAChunk);
+    EXPECT_EQ(ConfigurationChanges(samples), 0U);
+    size_t played = 0;
+    for (size_t chunk = 0; chunk < order.size(); ++chunk) {
+      if (order[chunk] != kAacDescription) {
+        continue;
+      }
+      for (size_t index = 0; index < kSamplesInAChunk; ++index) {
+        EXPECT_EQ(
+            DataOf(samples[played]),
+            FramesOf(file, kAudioId, (chunk * kSamplesInAChunk) + index, 1));
+        ++played;
+      }
+    }
+    EXPECT_EQ(admitted.demuxer.Stats().skipped_tracks, 0U);
+    const std::vector<observability::LogRecord> warnings = log.Warnings();
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(warnings[0].message,
+              "skipping the samples of a sample description this device "
+              "cannot decode");
+    EXPECT_EQ(FieldOf(warnings[0], "track"), "2");
+    EXPECT_EQ(FieldOf(warnings[0], "codec_string"), "pcm-s16");
+  }
+}
+
+TEST(Mp4AdmissionTest, ADeviceThatDecodesBothFollowsTheChange) {
+  const BuiltFile file = BuildProgressive(VideoWithPcmAndAac(
+      {kPcmDescription, kPcmDescription, kAacDescription, kAacDescription}));
+  const Admitted admitted(file, [](const penumbra::StreamInfo& stream) {
+    static_cast<void>(stream);
+    return true;
+  });
+  ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+  ASSERT_EQ(admitted.output.streams.size(), 2U);
+  EXPECT_EQ(admitted.output.streams[1].codec, penumbra::CodecId::kPcm);
+  const std::vector<penumbra::EncodedSample> samples =
+      admitted.output.SamplesOf(kAudioId);
+  ASSERT_EQ(samples.size(), 4U * kSamplesInAChunk);
+  EXPECT_EQ(ConfigurationChanges(samples), 1U);
+  const size_t first_aac = 2U * kSamplesInAChunk;
+  ASSERT_NE(samples[first_aac].config_change, nullptr);
+  EXPECT_EQ(samples[first_aac].config_change->codec, penumbra::CodecId::kAac);
+}
+
+TEST(Mp4AdmissionTest, TheSamplesOfARefusedDescriptionAreNotRead) {
+  const BuiltFile file = BuildProgressive(VideoWithPcmAndAac(
+      {kAacDescription, kAacDescription, kPcmDescription, kPcmDescription}));
+  size_t audio_seen = 0;
+  uint64_t first_pcm = 0;
+  for (const ExpectedSample& sample : file.expected) {
+    if (sample.track_id != kAudioId) {
+      continue;
+    }
+    if (audio_seen == 2U * kSamplesInAChunk) {
+      first_pcm = sample.offset;
+    }
+    ++audio_seen;
+  }
+  ASSERT_NE(first_pcm, 0U);
+  Bytes cut = file.Flatten();
+  ASSERT_LT(first_pcm, cut.size());
+  cut.resize(first_pcm);
+
+  RecordingOutput plain;
+  Mp4Demuxer reading(plain);
+  EXPECT_FALSE(DriveBytes(reading, cut, 4096).status.ok());
+
+  const Admitted admitted(cut, Refusing(penumbra::CodecId::kPcm));
+  ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+  EXPECT_EQ(admitted.output.SamplesOf(kVideoId).size(), 6U);
+  EXPECT_EQ(admitted.output.SamplesOf(kAudioId).size(), 2U * kSamplesInAChunk);
+}
+
+TEST(Mp4AdmissionTest, ATrackWhoseSamplesAreAllRefusedIsSkipped) {
+  const LogCapture log;
+  const BuiltFile file =
+      BuildProgressive(VideoWithPcmAndAac({kPcmDescription, kPcmDescription}));
+  const Admitted admitted(file, Refusing(penumbra::CodecId::kPcm));
+  ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+  ASSERT_EQ(admitted.output.streams.size(), 1U);
+  EXPECT_EQ(admitted.output.streams[0].track_id, kVideoId);
+  EXPECT_EQ(admitted.output.samples.size(), 6U);
+  EXPECT_EQ(admitted.demuxer.Stats().skipped_tracks, 1U);
+  const std::vector<observability::LogRecord> warnings = log.Warnings();
+  ASSERT_EQ(warnings.size(), 2U);
+  EXPECT_EQ(warnings[1].message, "skipping a track that cannot be played");
+  EXPECT_NE(FieldOf(warnings[1], "reason").find("no sample uses"),
+            std::string::npos);
+}
+
+TEST(Mp4AdmissionTest, KeepsEveryDescriptionWhenTheDeviceDecodesNone) {
+  const LogCapture log;
+  const BuiltFile file = BuildProgressive(VideoWithPcmAndAac(
+      {kPcmDescription, kAacDescription, kPcmDescription, kAacDescription}));
+  const Admitted admitted(file, [](const penumbra::StreamInfo& stream) {
+    static_cast<void>(stream);
+    return false;
+  });
+  ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+  ASSERT_EQ(admitted.output.streams.size(), 2U);
+  EXPECT_EQ(admitted.output.streams[1].codec, penumbra::CodecId::kPcm);
+  EXPECT_EQ(admitted.output.SamplesOf(kAudioId).size(), 4U * kSamplesInAChunk);
+  EXPECT_TRUE(log.Warnings().empty());
+}
+
+TEST(Mp4AdmissionTest, AsksTheDeviceOnceForEachDescription) {
+  std::vector<std::string> asked;
+  const BuiltFile file = BuildProgressive(VideoWithPcmAndAac(
+      {kPcmDescription, kAacDescription, kPcmDescription, kAacDescription}));
+  const Admitted admitted(file, [&asked](const penumbra::StreamInfo& stream) {
+    asked.push_back(stream.codec_string);
+    return stream.codec != penumbra::CodecId::kPcm;
+  });
+  ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+  ASSERT_EQ(asked.size(), 3U);
+  EXPECT_EQ(asked[1], "pcm-s16");
+  EXPECT_EQ(asked[2], "mp4a.40.2");
+}
+
+FragmentedSpec FragmentsWithPcmAndAac(
+    uint32_t trex_description, std::optional<uint32_t> tfhd_description) {
+  FragmentedSpec spec;
+  const TrackSpec video = VideoTrack(12);
+  TrackSpec audio;
+  audio.id = kAudioId;
+  audio.timescale = 44100;
+  audio.sample_entry = QuickTimeEntry("sowt", 2, 16);
+  audio.more_sample_entries = {Box("mp4a", AacSampleEntryPayload())};
+  audio.trex_description = trex_description;
+  audio.tfhd_description = tfhd_description;
+  for (size_t index = 0; index < 12; ++index) {
+    audio.samples.push_back(MakeSample(120, 1024, 0, true));
+  }
+  spec.tracks = {video, audio};
+  return spec;
+}
+
+TEST(Mp4AdmissionTest, AFragmentedTrackPlaysTheDescriptionItsFragmentsSelect) {
+  struct Case {
+    uint32_t trex;
+    std::optional<uint32_t> tfhd;
+  };
+  const std::vector<Case> cases = {{kAacDescription, std::nullopt},
+                                   {kPcmDescription, kAacDescription}};
+  for (const Case& selected : cases) {
+    const LogCapture log;
+    const FragmentedFile file =
+        BuildFragmented(FragmentsWithPcmAndAac(selected.trex, selected.tfhd));
+    const Admitted admitted(file.bytes, Refusing(penumbra::CodecId::kPcm));
+    ASSERT_TRUE(admitted.result.status.ok()) << admitted.result.status;
+    ASSERT_EQ(admitted.output.streams.size(), 2U);
+    EXPECT_EQ(admitted.output.streams[1].codec, penumbra::CodecId::kAac);
+    const std::vector<penumbra::EncodedSample> samples =
+        admitted.output.SamplesOf(kAudioId);
+    ASSERT_EQ(samples.size(), 12U);
+    EXPECT_EQ(ConfigurationChanges(samples), 0U);
+    EXPECT_EQ(admitted.demuxer.Stats().skipped_tracks, 0U);
+    const std::vector<observability::LogRecord> warnings = log.Warnings();
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(FieldOf(warnings[0], "codec_string"), "pcm-s16");
+  }
+}
+
+TEST(Mp4AdmissionTest, AnnouncesTheDescriptionTheFragmentsUseByDefault) {
+  const FragmentedFile by_default =
+      BuildFragmented(FragmentsWithPcmAndAac(kAacDescription, std::nullopt));
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  ASSERT_TRUE(DriveBytes(demuxer, by_default.bytes, 4096).status.ok());
+  ASSERT_EQ(output.streams.size(), 2U);
+  EXPECT_EQ(output.streams[1].codec, penumbra::CodecId::kAac);
+  EXPECT_EQ(ConfigurationChanges(output.SamplesOf(kAudioId)), 0U);
+
+  const FragmentedFile overridden =
+      BuildFragmented(FragmentsWithPcmAndAac(kPcmDescription, kAacDescription));
+  RecordingOutput other;
+  Mp4Demuxer second(other);
+  ASSERT_TRUE(DriveBytes(second, overridden.bytes, 4096).status.ok());
+  ASSERT_EQ(other.streams.size(), 2U);
+  EXPECT_EQ(other.streams[1].codec, penumbra::CodecId::kPcm);
+  const std::vector<penumbra::EncodedSample> samples =
+      other.SamplesOf(kAudioId);
+  ASSERT_EQ(samples.size(), 12U);
+  ASSERT_NE(samples[0].config_change, nullptr);
+  EXPECT_EQ(samples[0].config_change->codec, penumbra::CodecId::kAac);
+  EXPECT_EQ(ConfigurationChanges(samples), 1U);
 }
 
 SttsEntry Durations(uint32_t count, uint32_t delta) {

@@ -92,6 +92,7 @@ struct SampleEntryInfo {
   std::optional<PcmEntry> pcm;
   uint32_t format = 0;
   std::string skip_reason;
+  bool refused_by_device = false;
 };
 
 struct TrackDefaults {

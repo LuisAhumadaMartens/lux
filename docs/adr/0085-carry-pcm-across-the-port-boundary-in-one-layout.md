@@ -61,24 +61,38 @@ load on every port that does not decode it yet.
   and a port receives samples of about 20 ms.
 - **A track nothing can play is skipped with a warning.** The MP4 demuxer logs the track, its type and its
   four-character code when it skips an audio or video track. The progressive source asks the port's
-  `CapabilityProvider::QueryDecoding` about each announced audio and video stream, and leaves out a stream the
-  port refuses, with a warning naming the codec, as long as another stream can be decoded. When the port can
-  decode none of them, every stream is kept and the load fails with `LUX-4001` as before. The source decides
-  once, when it opens: a later announcement of the same tracks neither revives a skipped track nor drops one that
-  is playing, so the track lists an application saw stay true for the whole load.
-- **A skipped track is not read.** The source names the tracks it left out to the demuxer
-  (`Demuxer::IgnoreTracks`, called from `OnStreams`). The MP4 demuxer then takes them out of its read schedule
-  and its seek map, so it asks for none of their bytes and a fault in their data cannot end the tracks that
-  play. Demuxers of containers that interleave every track in one byte stream keep the default, and the source
-  drops those samples as they arrive.
+  `CapabilityProvider::QueryDecoding` about each audio and video stream and leaves out a stream the port refuses,
+  with a warning naming the codec, as long as another stream can be decoded. When the port can decode none of
+  them, every stream is kept and the load fails with `LUX-4001` as before. The request is the one the player
+  sends when it creates the track, a MIME type with the codec string in its `codecs` parameter included, so
+  admission and initialisation cannot get different answers. The source decides once, when it opens: a later
+  announcement of the same tracks neither revives a skipped track nor drops one that is playing, so the track
+  lists an application saw stay true for the whole load.
+- **The unit of admission is the sample description, not the track.** An MP4 or QuickTime track may list several
+  sample descriptions with different codecs, and which of them the samples use is known only to the demuxer. The
+  source therefore hands its question to the demuxer (`Demuxer::SetStreamAdmission`, set before the first byte),
+  and the MP4 demuxer asks it once for every audio and video description. A description the port refuses is
+  treated exactly as one the demuxer cannot read, which is what such a description was before this change: its
+  samples are not delivered, the track is announced with a description that plays, and no `config_change` to the
+  refused codec reaches the port. A track with PCM and AAC descriptions on a port without PCM plays its AAC,
+  whichever comes first and whichever the fragments select. A track left with no description to play is skipped
+  with the warning. Demuxers of containers with one codec per track keep the default, and the source filters
+  their announcement as described above.
+- **What is not played is not read.** A skipped track is never indexed and has no place in the read schedule or
+  the seek map, and the samples of a description that is not played are passed over without fetching their bytes.
+  A fault in data that is not played therefore cannot end the tracks that play. A track of a file without
+  fragments whose samples all refer to descriptions that are not played is skipped too, so no track is announced
+  that would never deliver a sample.
 - **A lossless track never fails a file that opened before.** A PCM or ALAC track with an unreadable sample
   entry, a zero timescale or a sample table that cannot be indexed is skipped with the same warning, protected
   ALAC included. The same holds for a chunk that refers to a sample description the track does not have and for
   a sample above the size limit: the demuxer checks both when the file opens, so the track is refused before it
   is announced and not in the middle of playback.
 - **The announcement describes the first sample.** A track with several sample descriptions is announced with
-  the one its first playable sample uses, not with the first in the list, so the layout a port is configured
-  with is the layout of the bytes it receives.
+  the one its first played sample uses, not with the first in the list, so the layout a port is configured
+  with is the layout of the bytes it receives. A fragmented track with no samples in `moov` is announced with
+  the default description of its `trex` box when that one plays; a fragment whose `tfhd` selects another carries
+  the `config_change`.
 - **`canPlayType` answers for both.** `alac` and the four `pcm-` names are accepted in `video/mp4` and
   `audio/mp4` and passed to the port, with the named format in `AudioInfo::sample_format` for PCM, so the codec
   string a track reports gets the same answer the load would.
@@ -94,6 +108,9 @@ the patent-free build keeps them.
 - A file with a supported picture and an audio codec the device lacks (AC-3 in a patent-free build, for example)
   now plays without sound, as browsers do, where it used to fail. The warning is the only signal: no event reaches
   the application yet.
+- A track that changes to a sample description the device refuses used to hand the port a configuration it
+  could not take. Those samples are now left out with a warning and the rest of the track plays. This holds for
+  every codec, not only PCM and ALAC.
 - A 64-bit float track loses precision below what a 32-bit float holds. Bit-exact output of such a track is not a
   goal of a player.
 - Fragmented files keep their own sample boundaries: a fragment that stores one PCM frame per sample produces one

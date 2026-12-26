@@ -18,6 +18,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -82,6 +83,16 @@ base::ErrorDetail ErrorFor(const absl::Status& status) {
           entry->retryable,
           {{"status", std::string(absl::StatusCodeToString(status.code()))}},
           nullptr};
+}
+
+std::string CapabilityMimeType(const penumbra::StreamInfo& stream) {
+  std::string_view media_type = "audio/mp4";
+  if (stream.type() == penumbra::StreamType::kVideo) {
+    media_type = "video/mp4";
+  } else if (stream.codec == penumbra::CodecId::kMp3) {
+    media_type = "audio/mpeg";
+  }
+  return absl::StrCat(media_type, "; codecs=\"", stream.codec_string, "\"");
 }
 
 class StreamOutput final : public demux::DemuxerOutput {
@@ -217,6 +228,11 @@ class ProgressiveSource::Impl final
       return;
     }
     demuxer_ = std::move(*created);
+    if (capabilities_ != nullptr) {
+      demuxer_->SetStreamAdmission([this](const penumbra::StreamInfo& stream) {
+        return PortDecodes(stream);
+      });
+    }
     demuxer_->SetSourceInfo(data_source_->Info().size,
                             data_source_->Info().seekable);
     if (result->type == source::SourceType::kMp4) {
@@ -431,11 +447,6 @@ class ProgressiveSource::Impl final
               .Field("codec_string", stream.codec_string)
           << "skipping a track this device cannot decode";
     }
-    if (demuxer_ != nullptr) {
-      const std::vector<uint32_t> ignored(skipped_tracks_.begin(),
-                                          skipped_tracks_.end());
-      demuxer_->IgnoreTracks(ignored);
-    }
   }
 
   bool PortDecodes(const penumbra::StreamInfo& stream) const {
@@ -444,13 +455,7 @@ class ProgressiveSource::Impl final
     }
     penumbra::CapabilityRequest request;
     request.stream = stream;
-    if (stream.type() == penumbra::StreamType::kVideo) {
-      request.mime_type = "video/mp4";
-    } else if (stream.codec == penumbra::CodecId::kMp3) {
-      request.mime_type = "audio/mpeg";
-    } else {
-      request.mime_type = "audio/mp4";
-    }
+    request.mime_type = CapabilityMimeType(stream);
     const auto answer = capabilities_->QueryDecoding(request);
     return !answer.ok() || answer->supported;
   }
@@ -458,18 +463,12 @@ class ProgressiveSource::Impl final
   bool Decodes(uint32_t input, uint32_t playing) const {
     const auto candidate = configurations_.find(input);
     const auto current = configurations_.find(playing);
-    if (capabilities_ == nullptr || candidate == configurations_.end() ||
+    if (candidate == configurations_.end() ||
         current == configurations_.end() ||
         candidate->second->codec == current->second->codec) {
       return true;
     }
-    penumbra::CapabilityRequest request;
-    request.stream = *candidate->second;
-    request.mime_type =
-        candidate->second->type() == penumbra::StreamType::kVideo ? "video/mp4"
-                                                                  : "audio/mp4";
-    const auto answer = capabilities_->QueryDecoding(request);
-    return !answer.ok() || answer->supported;
+    return PortDecodes(*candidate->second);
   }
 
   bool CanRefetch() const {

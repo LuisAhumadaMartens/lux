@@ -1084,6 +1084,152 @@ TEST_F(ProgressiveSeekResolutionTest,
             "skipping a track this device cannot decode");
 }
 
+demux::test::TrackSpec PcmAndAacAudio(
+    const std::vector<uint32_t>& chunk_descriptions) {
+  demux::test::TrackSpec track;
+  track.id = 2;
+  track.timescale = 44100;
+  track.sample_entry = PcmSampleEntry();
+  track.more_sample_entries = {
+      demux::test::Box("mp4a", demux::test::AacSampleEntryPayload())};
+  track.samples_per_chunk = 4;
+  track.chunk_descriptions = chunk_descriptions;
+  for (const uint32_t description : chunk_descriptions) {
+    for (size_t index = 0; index < 4; ++index) {
+      track.samples.push_back(
+          description == 1 ? demux::test::MakeSample(400, 100, 0, true)
+                           : demux::test::MakeSample(120, 1024, 0, true));
+    }
+  }
+  return track;
+}
+
+bool EverySampleIs(const std::vector<penumbra::EncodedSample>& samples,
+                   penumbra::CodecId codec) {
+  return std::ranges::all_of(samples,
+                             [codec](const penumbra::EncodedSample& sample) {
+                               return sample.config_change != nullptr &&
+                                      sample.config_change->codec == codec;
+                             });
+}
+
+TEST_F(ProgressiveSeekResolutionTest,
+       KeepsTheAudioThePortDecodesThroughADescriptionChange) {
+  const std::vector<std::vector<uint32_t>> orders = {
+      {1, 1, 2, 2}, {2, 2, 1, 1}, {2, 1, 2, 1}};
+  for (const std::vector<uint32_t>& order : orders) {
+    demux::test::ProgressiveSpec spec;
+    spec.tracks = {OneChunkOfVideo(6), PcmAndAacAudio(order)};
+    auto warnings = std::make_shared<WarningRecorder>();
+    observability::SetSink(warnings);
+    auto source =
+        OpenBytes(demux::test::BuildProgressive(spec).Flatten(), 1000, true,
+                  std::make_shared<RefusingCodec>(penumbra::CodecId::kPcm));
+    observability::SetSink(nullptr);
+    ASSERT_NE(source, nullptr);
+    EXPECT_FALSE(sink_->error.has_value());
+    const SourceDescription& description = *sink_->description;
+    ASSERT_EQ(description.streams.size(), 2U);
+    EXPECT_EQ(description.streams[1].info.codec, penumbra::CodecId::kAac);
+    ASSERT_EQ(description.audio_tracks.size(), 1U);
+    EXPECT_EQ(sink_->delivered[1], 6U);
+    EXPECT_EQ(sink_->delivered[2], 8U);
+    EXPECT_TRUE(EverySampleIs(sink_->history[2], penumbra::CodecId::kAac));
+    EXPECT_EQ(sink_->eos, 2U);
+    ASSERT_EQ(warnings->messages.size(), 1U);
+    EXPECT_EQ(warnings->messages[0],
+              "skipping the samples of a sample description this device "
+              "cannot decode");
+  }
+}
+
+TEST_F(ProgressiveSeekResolutionTest,
+       PlaysTheDescriptionAFragmentedTrackSelects) {
+  struct Case {
+    uint32_t trex;
+    std::optional<uint32_t> tfhd;
+  };
+  const std::vector<Case> cases = {{2, std::nullopt}, {1, 2}};
+  for (const Case& selected : cases) {
+    demux::test::FragmentedSpec spec;
+    const demux::test::TrackSpec video = OneChunkOfVideo(12);
+    demux::test::TrackSpec audio = OneChunkOfAudio(12);
+    audio.sample_entry = PcmSampleEntry();
+    audio.more_sample_entries = {
+        demux::test::Box("mp4a", demux::test::AacSampleEntryPayload())};
+    audio.trex_description = selected.trex;
+    audio.tfhd_description = selected.tfhd;
+    spec.tracks = {video, audio};
+    auto source =
+        OpenBytes(demux::test::BuildFragmented(spec).bytes, 1000, true,
+                  std::make_shared<RefusingCodec>(penumbra::CodecId::kPcm));
+    ASSERT_NE(source, nullptr);
+    EXPECT_FALSE(sink_->error.has_value());
+    const SourceDescription& description = *sink_->description;
+    ASSERT_EQ(description.streams.size(), 2U);
+    EXPECT_EQ(description.streams[1].info.codec, penumbra::CodecId::kAac);
+    ASSERT_EQ(description.audio_tracks.size(), 1U);
+    EXPECT_EQ(sink_->delivered[1], 12U);
+    EXPECT_EQ(sink_->delivered[2], 12U);
+    EXPECT_TRUE(EverySampleIs(sink_->history[2], penumbra::CodecId::kAac));
+  }
+}
+
+class RecordingRequests final : public penumbra::CapabilityProvider {
+ public:
+  absl::StatusOr<penumbra::DecodingCapability> QueryDecoding(
+      const penumbra::CapabilityRequest& request) const override {
+    requests.push_back(request);
+    penumbra::DecodingCapability capability;
+    capability.supported = true;
+    return capability;
+  }
+
+  absl::StatusOr<bool> CanChangeType(
+      const penumbra::StreamConfig& from,
+      const penumbra::StreamConfig& to) const override {
+    static_cast<void>(from);
+    static_cast<void>(to);
+    return false;
+  }
+
+  mutable std::vector<penumbra::CapabilityRequest> requests;
+};
+
+TEST_F(ProgressiveSeekResolutionTest,
+       AsksThePortWithTheCodecsParameterThePlayerSends) {
+  for (const bool mp4 : {true, false}) {
+    demux::test::ProgressiveSpec spec;
+    spec.tracks = {OneChunkOfVideo(6), OneChunkOfAudio(8)};
+    auto capabilities = std::make_shared<RecordingRequests>();
+    auto source = OpenBytes(mp4 ? demux::test::BuildProgressive(spec).Flatten()
+                                : Fixture("h264_aac_rebased.flv"),
+                            1000, true, capabilities);
+    ASSERT_NE(source, nullptr);
+    EXPECT_FALSE(sink_->error.has_value());
+    ASSERT_GE(capabilities->requests.size(), 2U);
+    bool video = false;
+    bool audio = false;
+    for (const penumbra::CapabilityRequest& request : capabilities->requests) {
+      EXPECT_FALSE(request.stream.codec_string.empty());
+      EXPECT_FALSE(request.encryption_scheme.has_value());
+      if (request.stream.type() == penumbra::StreamType::kVideo) {
+        video = true;
+        EXPECT_EQ(request.mime_type,
+                  "video/mp4; codecs=\"" + request.stream.codec_string + "\"");
+      } else {
+        audio = true;
+        EXPECT_EQ(request.mime_type,
+                  "audio/mp4; codecs=\"" + request.stream.codec_string + "\"");
+      }
+    }
+    EXPECT_TRUE(video);
+    EXPECT_TRUE(audio);
+    ASSERT_TRUE(runner_->PostTask([raw = source.get()] { raw->Close(); }));
+    Run();
+  }
+}
+
 TEST_F(ProgressiveSeekResolutionTest, ALateStartingFlvCountsFromPositionZero) {
   auto source = OpenBytes(Fixture("h264_aac_rebased.flv"));
   ASSERT_NE(source, nullptr);

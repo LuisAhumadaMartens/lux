@@ -24,7 +24,7 @@ class Demuxer {
   absl::StatusOr<StepResult> Step();
   absl::StatusOr<uint64_t> Seek(const SeekPoint& point);
   void Reset(uint64_t offset);
-  void IgnoreTracks(std::span<const uint32_t> track_ids);
+  void SetStreamAdmission(StreamAdmission admission);
 };
 ```
 
@@ -36,7 +36,7 @@ class Demuxer {
 | `Step()` | One bounded unit of work. Returns a `StepResult` or an error `absl::Status` and, after an error, keeps returning it until `Seek` or `Reset`. |
 | `Seek` | Takes a `SeekPoint` from the `SeekMap`, repositions the parser and returns the byte offset the data source must continue at. The first sample of every track after it has `discontinuity` set. |
 | `Reset(offset)` | Drops all buffered state except the track description and continues at `offset` of a new resource. HLS and DASH use it to feed one segment after another to the same demuxer. |
-| `IgnoreTracks(ids)` | Names the tracks the owner will not play. A demuxer that reads samples by a table stops reading those tracks: it delivers none of their samples, asks for none of their bytes, and a fault in their data no longer fails `Step`. The list replaces an earlier one and outlives a later announcement of the same tracks. The owner calls it from `OnStreams`, and the seek map that follows leaves those tracks out. The default does nothing, for containers whose tracks share one byte stream; their owner drops the samples. Only the MP4 demuxer overrides it. |
+| `SetStreamAdmission(admission)` | Hands the demuxer a predicate, `bool(const StreamInfo&)`, that says whether the device decodes a stream. The owner sets it before the first `Append`. A demuxer whose tracks can hold more than one codec asks it once for every audio and video sample description and treats a refused description exactly as one it cannot read: its samples are neither read nor delivered, and a track left with no description to play is not announced, indexed or put in the seek map. When the predicate refuses every description of the file, the demuxer applies none of the answers, so the owner sees every stream and reports the unsupported codec. An answer is kept for the life of the demuxer. The default does nothing, for containers whose tracks hold one codec and share one byte stream; their owner filters the announcement and drops the samples. Only the MP4 demuxer overrides it. |
 
 After a successful `Seek`, the progressive source resumes with `Step`. This preserves the demuxer's
 seek state, including any range probes it still needs to make.
@@ -49,9 +49,14 @@ describes. A selection is refused when the port cannot decode the stream, or can
 source cannot be read again.
 
 A stream the port refuses when the source opens is left out of both lists
-([ADR-0085](../adr/0085-carry-pcm-across-the-port-boundary-in-one-layout.md)). The source passes those tracks to
-`IgnoreTracks` from `OnStreams`, so an MP4 or QuickTime file is not read for them and damage in their data cannot
-end the playback of the tracks that play.
+([ADR-0085](../adr/0085-carry-pcm-across-the-port-boundary-in-one-layout.md)). The source asks the port's
+`CapabilityProvider::QueryDecoding` with the request the player sends when it creates the track: the stream, and
+a MIME type that carries the codec string, such as `audio/mp4; codecs="mp4a.40.2"`. It gives the same question to
+the demuxer through `SetStreamAdmission`. An MP4 or QuickTime track can hold several sample descriptions with
+different codecs, so that demuxer decides for each description and not for the track: a file is not read for a
+track or a description the port refuses, damage in that data cannot end the playback of the rest, and the
+descriptions the port does decode keep playing through a change from or to a refused one. For the other
+containers the source leaves the refused streams out of the announcement and drops their samples.
 
 ### Step results
 
@@ -285,6 +290,13 @@ refers to decide this, so an unused description of another format does not stop 
 `ctts` composition offset of its frames and ends where that offset changes, so the decode and presentation times of
 a grouped track equal those of the frame-by-frame index.
 
+A track is announced with the sample description its first played sample refers to. A fragmented track with no
+samples in `moov` is announced with the default description of its `trex` box when that one can be played, and
+otherwise with the first that can; a fragment that selects another one in its `tfhd` carries the `config_change`. A
+sample whose description cannot be played, because the demuxer cannot read it or the device refuses it, is skipped
+without reading its bytes, and a track of a file without fragments whose samples all refer to such descriptions is
+skipped with the warning, so no track is announced that would never deliver a sample.
+
 A PCM or ALAC track is checked when the file opens. A table that cannot be indexed, a zero media timescale, a chunk
 that refers to a sample description the track does not have, or a sample above the 256 MiB limit skips the track
 with the warning, and the file is not treated as corrupt. Such a track is never announced, so no later step can
@@ -358,7 +370,7 @@ unknown.
 |------|----------------|
 | `caption_reorder_test` | Presentation-order release, the decode-time watermark, equal times, discontinuity drains and the bounded backlog. |
 | `mp4_demuxer_test`, `mp4_fragment_test` | Exact timing, edit lists, signed composition offsets, `co64`, `stz2`, chunk runs, key frames, seeking, `sidx`, `emsg`, `prft`, captions, segments after an initialisation segment, one-byte feeding, zero-copy slices, the step budget, and that every truncation and every corrupted byte gives samples or `DataLoss`. |
-| `mp4_lossless_audio_test` | PCM from every supported sample entry, conversion of big-endian and 24-bit samples, block grouping across chunks and an hour-long table, ALAC with its configuration in the entry or in a `wave` box, and the warning and skip for audio that cannot be played, including a PCM track with a broken table, a lossless track without a timescale, protected ALAC without its box and version 2 descriptions with fields out of range or wider containers, and samples cut to whole frames. It also covers a track whose chunks use its second sample description, composition offsets on grouped PCM, a lossless track with a missing description or an oversized sample, and ignored tracks: a fault in one does not fail the file, its bytes are not fetched and the seek map leaves it out. |
+| `mp4_lossless_audio_test` | PCM from every supported sample entry, conversion of big-endian and 24-bit samples, block grouping across chunks and an hour-long table, ALAC with its configuration in the entry or in a `wave` box, and the warning and skip for audio that cannot be played, including a PCM track with a broken table, a lossless track without a timescale, protected ALAC without its box and version 2 descriptions with fields out of range or wider containers, and samples cut to whole frames. It also covers a track whose chunks use its second sample description, composition offsets on grouped PCM, a lossless track with a missing description or an oversized sample, and device admission by sample description (`Mp4AdmissionTest`): a fault in a refused track does not fail the file, its bytes are not fetched and the seek map leaves it out; an indexed track that changes between PCM and AAC, in either order, keeps its AAC on a device that refuses PCM, with no configuration change and without reading the PCM; a fragmented track whose `trex` or `tfhd` selects its second description plays it; a track whose samples are all refused is skipped; nothing is filtered when the device decodes nothing; and each description is asked about once. |
 | `mp4_box_test` | Header forms, size and nesting limits, `esds` forms and the malformed-file cases: truncated or oversized boxes, size overflow, children larger than their parent, excessive nesting, impossible counts, zero timescale. |
 | `mp4_source_test` | The demuxer behind the real `BufferedReader` and the fake data source: `moov` at the end opens with at most three range requests. |
 | `mp4_golden_test` | Generated clips (`test/umbra/demux/fixtures/generate.sh`, FFmpeg `lavfi`, bit-exact) compared with `ffprobe -show_packets`: `pts`, `dts`, duration, size and key flag of every packet of a progressive file with `moov` last, a fast-start file, a fragmented file with `sidx`, an AAC file with priming and a six-codec file. |
