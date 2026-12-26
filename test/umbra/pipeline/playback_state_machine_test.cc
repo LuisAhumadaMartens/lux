@@ -5642,6 +5642,33 @@ TEST_F(TrackSwitchTest, ARefusedSplicePastWhatThePortHoldsNeedsNoTruncation) {
   EXPECT_FALSE(machine_->GetError().has_value());
 }
 
+TEST_F(TrackSwitchTest, ARefusedSpliceThatRecallsNothingRecreatesThePlayer) {
+  port_.SetTruncationGuard(penumbra::TimeDelta::FromMilliseconds(200));
+  port_.SetDeferredEndReports(true);
+  config_.buffer.forward_goal_ms = 3000;
+  Describe(900);
+  PreloadAuto();
+  Open();
+  Preroll(3);
+  Grant(kAudioTrack, 3);
+  ASSERT_TRUE(Fake()->InputEnded(kAudioTrack));
+  source_->description.duration = MediaTime::FromMilliseconds(1500);
+  SetMediaTime(700);
+  Fake()->FailNextTruncation(absl::OutOfRangeError("inside the guard"));
+  source_->pending_configuration[kAudioTrack] = AudioRate(44100);
+  ASSERT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_EQ(source_->restarts[0].start, MediaTime::FromMilliseconds(900));
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(700)}));
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Grant(kAudioTrack, 4);
+  ASSERT_EQ(WrittenMs(kAudioTrack, 0),
+            (std::vector<int64_t>{700, 800, 900, 1000}));
+  EXPECT_EQ(SampleRateOf(Written(kAudioTrack, 0).front()), 44100);
+}
+
 TEST_F(TrackSwitchTest, ATruncationThatFailsRecreatesThePlayerAndRefetches) {
   port_.SetTruncationGuard(penumbra::TimeDelta::FromMilliseconds(200));
   ToPlayingSwitchable();

@@ -215,9 +215,15 @@ A port that hands samples to a platform buffer holds far more than a port that d
 The media time moves between the state machine reading it and the port checking the guard. Audio has an access
 point every few tens of milliseconds, so the first one past the recall floor can already be inside the guard when
 the call arrives, above all on a slow machine. The state machine therefore calls `TruncateTrack` before the store
-changes. `kOutOfRange` rejects only that access point: the store offers the next one, and if the batch has none left
-the track stays replacing. Recreating the player for this refusal would empty the platform buffer and, on the web,
-show a current time of zero while the media source is attached again. Any other failure still recreates the player.
+changes. For a splice that recalls, `kOutOfRange` rejects only that access point: the store offers the next one, and
+if the batch has none left the track stays replacing. Recreating the player for this refusal would empty the platform
+buffer and, on the web, show a current time of zero while the media source is attached again. Moving on loses no
+media, because the old run still covers the time up to the access point that joins.
+
+A refused splice that recalls nothing is different. It only withdraws an end of stream that was written, and the old
+run has no media after it, so a later access point would drop the replacement's samples before it and leave the track
+empty there. That refusal still recreates the player, as any other failure does, and the refetch at the current
+position keeps every sample.
 
 ## State machine
 
@@ -229,7 +235,8 @@ The state machine keeps no switch state of its own: `SampleStore::Replacing` is 
 | Steady | Manual selection, but no plan or `RestartTrack` returns false | None; the selection applies to the next fetch | Steady |
 | Replacing | A batch that does not join | Request again | Replacing |
 | Replacing | A batch that joins | If recalled: `TruncateTrack`, forget the track's grant and its written end of stream. Record the rendition change as evidence | Steady |
-| Replacing | The port refuses every access point of a batch with `kOutOfRange` | Request again | Replacing |
+| Replacing | The port refuses every recalling access point of a batch with `kOutOfRange` | Request again | Replacing |
+| Replacing | The port refuses a splice that recalls nothing, or fails a truncation in any other way | Recover as for a recreated player: refetch every track at the current position | Steady |
 | Replacing | Another manual selection of the same track | Plan, `RestartTrack` and `BeginReplacement` again | Replacing |
 | Replacing | The stream ends unjoined and the old run had ended | None | Steady |
 | Replacing | The stream ends unjoined and the old run was open (`kAborted`) | Recover as for a recreated player: refetch every track at the current position | Steady |
@@ -297,6 +304,7 @@ the [presentation flow](presentation-flow.md#sample-store-and-ready-state). The 
 `ALateVideoDeliveryJoinsAtTheNextAccessPoint`, `ASecondSelectionSupersedesTheFirst`, `ASeekWhileReplacingSeeksTheSource`,
 `ASeekBeforeAJoinedSpliceSeeksTheSource`, `ATruncatingPortRecallsFromTheSpliceAndWritesTheEndAgain`,
 `ASpliceThePortsClockHasPassedMovesToTheNextAccessPoint`, `ARefusedSplicePastWhatThePortHoldsNeedsNoTruncation`,
+`ARefusedSpliceThatRecallsNothingRecreatesThePlayer`, `ATruncationThatFailsRecreatesThePlayerAndRefetches`,
 `AReplacementThatEndsUnjoinedOnAnOpenRunRefetches`, `ASpliceDoesNotLowerTheReadyState` and the cases for a source that refuses.
 
 ## Ownership

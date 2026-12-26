@@ -3489,7 +3489,7 @@ bool PlaybackStateMachine::AppendReplacement(
         }
         absl::Status status =
             player_->TruncateTrack(ticket_, track.track_id, at);
-        if (absl::IsOutOfRange(status)) {
+        if (recalled && absl::IsOutOfRange(status)) {
           return false;
         }
         truncation = std::move(status);
