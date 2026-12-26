@@ -438,7 +438,7 @@ TEST_F(SampleStoreSpliceTest, ARefusedSpliceMovesToTheNextAccessPoint) {
             (std::vector<MediaTime>{MediaTime::FromMilliseconds(1500),
                                     MediaTime::FromMilliseconds(2000)}));
   const std::vector<penumbra::EncodedSample> read = store_.Read(kAudio, 8);
-  EXPECT_EQ(StartsMs(read), (std::vector<std::int64_t>{2000, 2500}));
+  ASSERT_EQ(StartsMs(read), (std::vector<std::int64_t>{2000, 2500}));
   ASSERT_NE(read[0].config_change, nullptr);
   EXPECT_EQ(
       std::get<penumbra::AudioInfo>(read[0].config_change->format).sample_rate,

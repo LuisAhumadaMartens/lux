@@ -5616,7 +5616,7 @@ TEST_F(TrackSwitchTest,
   EXPECT_EQ(Fake()->Truncations()[0].from, MediaTime::FromMilliseconds(700));
   const size_t before = Fake()->Samples().size();
   Grant(kAudioTrack, 3);
-  EXPECT_EQ(WrittenMs(kAudioTrack, before),
+  ASSERT_EQ(WrittenMs(kAudioTrack, before),
             (std::vector<int64_t>{700, 800, 900}));
   EXPECT_EQ(SampleRateOf(Written(kAudioTrack, before).front()), 44100);
   EXPECT_FALSE(machine_->GetError().has_value());
