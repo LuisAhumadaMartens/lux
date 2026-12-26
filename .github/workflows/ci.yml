@@ -48,6 +48,7 @@ jobs:
       tokens: ${{ steps.classify.outputs.tokens }}
       cpp_reference: ${{ steps.classify.outputs.cpp_reference }}
       wasm: ${{ steps.classify.outputs.wasm }}
+      ambient_fill: ${{ steps.classify.outputs.ambient_fill }}
       av_sync: ${{ steps.classify.outputs.av_sync }}
       shaders: ${{ steps.classify.outputs.shaders }}
       parser_perf: ${{ steps.classify.outputs.parser_perf }}
@@ -329,6 +330,7 @@ jobs:
         working-directory: src/tools/site
         run: pnpm install --frozen-lockfile
       - name: Install headless Chromium
+        id: chromium
         working-directory: src/tools/site
         run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Build the playground theme checker and run the theme corpus through it
@@ -403,6 +405,13 @@ jobs:
           name: web-sdk
           path: ${{ runner.temp }}/web-sdk/*.tgz
           if-no-files-found: error
+      - name: Install WebKit for the ambient fill check
+        id: ambient_webkit
+        if: >-
+          ${{ !cancelled() && steps.chromium.outcome == 'success' &&
+          (env.WASM_CONFORMANCE == 'true' || needs.changes.outputs.ambient_fill == 'true') }}
+        working-directory: src/tools/site
+        run: pnpm exec playwright install --with-deps webkit
       - name: Build and test every WASM variant
         if: ${{ !cancelled() && env.WASM_CONFORMANCE == 'true' && steps.wasm_build.outcome == 'success' }}
         env:
@@ -418,10 +427,10 @@ jobs:
             test -f "build/$preset/test/wasm/umbra_wasm_smoke_test.wasm"
           done
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.js
-      - name: Install Firefox and WebKit
+      - name: Install Firefox
         if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
-        run: pnpm exec playwright install --with-deps firefox webkit
+        run: pnpm exec playwright install --with-deps firefox
       - name: Test loader settings in Node.js
         if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
@@ -496,7 +505,7 @@ jobs:
         working-directory: src/tools/site
         run: node scripts/glass-surface.browser.test.mjs
       - name: Test the ambient fill in Chromium and WebKit
-        if: env.WASM_CONFORMANCE == 'true'
+        if: ${{ !cancelled() && steps.ambient_webkit.outcome == 'success' }}
         working-directory: src/tools/site
         env:
           LUX_AMBIENT_CADENCE: "1"

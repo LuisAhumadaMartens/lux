@@ -226,7 +226,8 @@ picture ([ADR-0070](../adr/0070-size-the-player-from-a-preferred-aspect-ratio-an
 "Fill"). `web/ambient_fill.mjs` owns it. The default mode is `solid`, and then nothing is created and nothing runs.
 
 - The copy is a WebGL 2 canvas, the `ambient` part, whose longer side is at most 256 pixels. CSS scales it to the box.
-  Every intermediate texture fits in that working image.
+  Every intermediate texture fits in that working image. A reusable canvas crops and scales larger pictures before
+  the WebGL upload. The blur and filter passes use the resulting texture, including when a paused picture needs a new filter.
 - The canvas has the standard sRGB range, so the copy is never brighter than SDR reference white, also for HDR
   pictures.
 - A new sample is taken at most every 100 ms and cross-fades from the last one over 100 ms. The first sample fades in

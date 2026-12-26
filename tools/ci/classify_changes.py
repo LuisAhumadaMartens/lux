@@ -24,6 +24,12 @@ REFERENCE_FILES = frozenset({".github/workflows/ci.yml"})
 REFERENCE_PREFIXES = ("docs/api/", "tools/cpp-reference/",
                       "test/consumer/examples/", "errors/", "tools/errors/")
 PUBLIC_HEADER_LAYERS = ("umbra", "penumbra", "antumbra")
+AMBIENT_FILL_FILES = frozenset({
+    ".github/workflows/ci.yml", "tools/ci/classify_changes.py",
+    "web/ambient_fill.mjs", "web/canvas_presenter.mjs",
+    "tools/site/scripts/ambient-fill.browser.test.mjs", "tools/site/scripts/ambient-fill-cadence.mjs",
+    "tools/site/scripts/png-pixels.mjs", "tools/site/package.json", "tools/site/pnpm-lock.yaml",
+    "test/fixtures/video_filter_vectors.json", "test/fixtures/video_filter_parity.json"})
 AV_SYNC_FILES = frozenset({
     ".github/workflows/ci.yml",
     ".github/workflows/av-sync-full.yml",
@@ -152,6 +158,7 @@ def main():
             sys.stdout.buffer.write(os.fsencode(path) + b"\0")
         return
     files = changed_files()
+    ambient_fill = not AMBIENT_FILL_FILES.isdisjoint(files or [])
     desktop_pressure = any(is_desktop_pressure_input(path) for path in files or [])
     if os.environ.get("EVENT") == "push":
         reason = "full run on main"
@@ -222,6 +229,7 @@ def main():
     print(f"cpp_reference={'true' if reference else 'false'}")
     print(f"site={'true' if site else 'false'}")
     print(f"wasm={'true' if wasm else 'false'}")
+    print(f"ambient_fill={'true' if ambient_fill else 'false'}")
     print(f"av_sync={'true' if av_sync else 'false'}")
     print(f"shaders={'true' if shaders else 'false'}")
     print(f"parser_perf={'true' if parser_perf else 'false'}")

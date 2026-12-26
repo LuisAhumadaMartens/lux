@@ -992,6 +992,83 @@ function effectSample(renderer, overrides = {}) {
   });
 }
 
+test("oversize pictures are cropped to the working size before upload and restyled from that crop", () => {
+  const { canvas, gl } = makeEffectGl();
+  const renderer = new AmbientRenderer(canvas);
+  const draws = [];
+  const uploads = [];
+  const crops = [];
+  const stages = [];
+  canvas.ownerDocument = { createElement() {
+    const stage = { getContext: () => painter };
+    const painter = { canvas: stage, clearRect() {}, drawImage: (...args) => draws.push(args) };
+    stages.push(stage);
+    return stage;
+  } };
+  gl.texImage2D = (...args) => {
+    if (args.length === 6) uploads.push(args.at(-1));
+  };
+  gl.uniform4f = (location, ...values) => {
+    if (location.name === "crop") crops.push(values);
+  };
+  const sample = (source, width, height, crop) => {
+    crops.length = 0;
+    return renderer.sample(0, source, { working: { width, height }, crop, radius: { x: 0, y: 0 } });
+  };
+  const video = { videoWidth: 1920, videoHeight: 1080, width: 800, height: 600 };
+  const inset = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  assert.equal(sample(video, 160, 180, inset), true);
+  const [stage] = stages;
+  assert.deepEqual(draws, [[video, -80, -0, 320, 180]]);
+  assert.deepEqual([stage.width, stage.height], [160, 180]);
+  assert.equal(uploads[0], stage);
+  assert.deepEqual(crops[0], [0, 0, 1, 1]);
+  assert.equal(sample(null, 160, 180, inset), true);
+  assert.deepEqual(crops[0], [0, 0, 1, 1]);
+  assert.equal(uploads.length, 1);
+
+  const frame = { displayWidth: 1080, displayHeight: 1920, codedWidth: 1920, codedHeight: 1080 };
+  const portrait = { x: 0, y: 0.25, width: 1, height: 0.5 };
+  assert.equal(sample(frame, 180, 160, portrait), true);
+  assert.deepEqual(draws.at(-1), [frame, -0, -80, 180, 320]);
+  assert.deepEqual([stage.width, stage.height], [180, 160]);
+  assert.equal(uploads.at(-1), stage);
+  const picture = { width: 960, height: 1080 };
+  assert.equal(sample(picture, 180, 160, portrait), true);
+  assert.deepEqual(draws.at(-1), [picture, -0, -80, 180, 320]);
+  assert.equal(stages.length, 1);
+  const pixels = { width: 2, height: 2, data: new Uint8ClampedArray(16) };
+  assert.equal(sample(pixels, 2, 2, inset), true);
+  assert.equal(uploads.at(-1), pixels);
+  assert.deepEqual(crops[0], [0.25, 0, 0.5, 1]);
+});
+
+test("a failed upload drops its cached sample and releases a tainted sampling canvas", () => {
+  const { canvas, gl } = makeEffectGl();
+  const renderer = new AmbientRenderer(canvas);
+  const stages = [];
+  canvas.ownerDocument = { createElement() {
+    const stage = { getContext: () => ({ canvas: stage, clearRect() {}, drawImage() {} }) };
+    stages.push(stage);
+    return stage;
+  } };
+  const video = { videoWidth: 1920, videoHeight: 1080 };
+  const options = { working: { width: 256, height: 144 }, crop: { x: 0, y: 0, width: 1, height: 1 },
+    radius: { x: 0, y: 0 } };
+  assert.equal(renderer.sample(0, video, options), true);
+  gl.texImage2D = (...args) => {
+    if (args.at(-1) === stages[0]) throw new DOMException("canvas is tainted", "SecurityError");
+  };
+  assert.equal(renderer.sample(1, video, options), false);
+  assert.equal(renderer.sample(1, null, options), false);
+  assert.equal(renderer.sample(0, video, options), true);
+  assert.equal(stages.length, 2);
+  gl.getError = () => 1;
+  assert.equal(renderer.sample(1, video, options), false);
+  gl.getError = () => 0;
+  assert.equal(renderer.sample(1, null, options), false);
+});
+
 function sigmas(state) {
   return state.calls.filter(([name, location]) => name === "uniform1f" && location.name === "sigma")
     .map(([, , value]) => value);
