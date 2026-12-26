@@ -9,6 +9,7 @@
 
 #include "absl/status/statusor.h"
 #include "offscreen_presenter.h"
+#include "overlay_quads.h"
 #include "penumbra/desktop/video/ambient_fill.h"
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/presenter.h"
@@ -24,6 +25,7 @@ namespace {
 
 using testing::AvailableBackends;
 using testing::CreateOffscreenPresenter;
+using testing::GlassSurface;
 using testing::OffscreenOptions;
 using testing::OffscreenPresenter;
 using testing::PresenterBackend;
@@ -96,29 +98,16 @@ VideoFilterStack Halved() {
       {{.kind = VideoFilterKind::kBrightness, .amount = 0.5F, .colour = {}}});
 }
 
-OverlayGlass Dock(const VideoFilterStack& filter) {
-  return OverlayGlass{.box = kDock,
+GlassSurface Dock(const VideoFilterStack& filter) {
+  return GlassSurface{.box = kDock,
                       .filter = filter,
                       .tint = kNoTint,
                       .fallback = kFallback,
-                      .opacity = 1.0F};
+                      .opacity = 1.0F,
+                      .turned_degrees = 0.0F};
 }
 
-class GlassSource final : public OverlaySource {
- public:
-  absl::StatusOr<OverlayFrame> BuildOverlay(
-      const OverlayTargetInfo& target) override {
-    static_cast<void>(target);
-    return OverlayFrame{.vertices = {},
-                        .batches = {},
-                        .atlas_updates = {},
-                        .image_updates = {},
-                        .released_images = {},
-                        .glass = surfaces};
-  }
-
-  std::vector<OverlayGlass> surfaces;
-};
+using GlassSource = testing::GlassOverlay;
 
 class GlassGoldenTest : public ::testing::TestWithParam<PresenterBackend> {
  protected:
@@ -149,6 +138,17 @@ class GlassGoldenTest : public ::testing::TestWithParam<PresenterBackend> {
     request.source = source;
     request.protected_content = protected_content;
     ASSERT_TRUE(presenter_->Get().Present(request).ok());
+  }
+
+  void WarmTheOverlayRenderer() {
+    constexpr int kRefreshes = 3;
+    source_->surfaces = {Dock(Halved())};
+    conditions_.reduced_transparency = true;
+    for (int refresh = 0; refresh < kRefreshes; ++refresh) {
+      Present(nullptr);
+    }
+    conditions_ = AmbientConditions{};
+    source_->surfaces = {};
   }
 
   [[nodiscard]] uint64_t PictureSamples() const {
@@ -224,7 +224,7 @@ TEST_P(GlassGoldenTest, BlursAcrossAnEdgeInThePicture) {
 
 TEST_P(GlassGoldenTest, DrawsTheTintOverTheFilteredPicture) {
   const TestFrame frame = MakeSplitFrame(kWhiteCode, kBlackCode);
-  OverlayGlass glass = Dock(Halved());
+  GlassSurface glass = Dock(Halved());
   glass.tint = {1.0F, 0.0F, 0.0F, 0.5F};
   source_->surfaces = {glass};
   Present(&frame);
@@ -244,7 +244,7 @@ TEST_P(GlassGoldenTest, AnOpacityOperationLetsThePictureThrough) {
 
 TEST_P(GlassGoldenTest, FadesWithTheSurface) {
   const TestFrame frame = MakeSplitFrame(kWhiteCode, kBlackCode);
-  OverlayGlass glass = Dock(Stack(
+  GlassSurface glass = Dock(Stack(
       0.0F,
       {{.kind = VideoFilterKind::kBrightness, .amount = 0.0F, .colour = {}}}));
   glass.opacity = 0.25F;
@@ -297,6 +297,7 @@ TEST_P(GlassGoldenTest, AProtectedPictureIsSolidFromItsFirstFrame) {
 }
 
 TEST_P(GlassGoldenTest, AClearLeadGivesUpItsBackdropAtTheFirstProtectedFrame) {
+  WarmTheOverlayRenderer();
   const TestFrame clear = MakeSplitFrame(kWhiteCode, kBlackCode);
   const TestFrame encrypted = MakeSplitFrame(kBlackCode, kWhiteCode);
   source_->surfaces = {Dock(Halved())};
@@ -402,6 +403,7 @@ TEST_P(GlassGoldenTest, ShowsTheAmbientFillThroughTheGlass) {
 }
 
 TEST_P(GlassGoldenTest, DrawsNothingExtraOnceTheSurfaceIsGone) {
+  WarmTheOverlayRenderer();
   const TestFrame frame = MakeSplitFrame(kWhiteCode, kBlackCode);
   Present(&frame);
   const int64_t without = presenter_->LiveObjects()();
@@ -422,14 +424,106 @@ TEST_P(GlassGoldenTest, DrawsNothingExtraOnceTheSurfaceIsGone) {
   EXPECT_GE(after, without);
 }
 
+TEST_P(GlassGoldenTest, ATurnedSurfaceCoversItsOwnShapeAsGlassAndAsFallback) {
+  constexpr int32_t kCentreX = 160;
+  constexpr int32_t kCentreY = 90;
+  constexpr int32_t kTipRow = 40;
+  constexpr int32_t kBoundsCornerX = 108;
+  constexpr int32_t kBoundsCornerY = 38;
+  constexpr int32_t kUnturnedCornerX = 124;
+  constexpr int32_t kUnturnedCornerY = 54;
+  const TestFrame frame = MakeSplitFrame(kWhiteCode, kWhiteCode);
+  GlassSurface glass = Dock(Halved());
+  glass.box = PixelRect{.x = 120, .y = 50, .width = 80, .height = 80};
+  glass.turned_degrees = 45.0F;
+  source_->surfaces = {glass};
+
+  PresentFrom(1, &frame, false);
+  ExpectPixel(kCentreX, kCentreY, 128, 128, 128, "glass at the centre");
+  ExpectPixel(kCentreX, kTipRow, 128, 128, 128, "glass in the turned tip");
+  ExpectPixel(kBoundsCornerX, kBoundsCornerY, 255, 255, 255,
+              "the picture in the corner of the bounds");
+  ExpectPixel(kUnturnedCornerX, kUnturnedCornerY, 255, 255, 255,
+              "the picture where the surface was before it turned");
+
+  conditions_.reduced_transparency = true;
+  PresentFrom(1, nullptr, false);
+  ExpectPixel(kCentreX, kCentreY, 0, 255, 0, "fallback at the centre");
+  ExpectPixel(kCentreX, kTipRow, 0, 255, 0, "fallback in the turned tip");
+  ExpectPixel(kBoundsCornerX, kBoundsCornerY, 255, 255, 255,
+              "the picture in the corner of the bounds");
+  ExpectPixel(kUnturnedCornerX, kUnturnedCornerY, 255, 255, 255,
+              "the picture where the surface was before it turned");
+}
+
+TEST_P(GlassGoldenTest, TheFallbackIsThePixelTheOverlayPaintsItself) {
+  const TestFrame frame = MakeSplitFrame(kWhiteCode, kBlackCode);
+  GlassSurface glass = Dock(Halved());
+  glass.fallback = {0.2F, 0.6F, 1.0F, 0.5F};
+  glass.opacity = 0.75F;
+  glass.turned_degrees = 10.0F;
+  source_->surfaces = {glass};
+  conditions_.reduced_transparency = true;
+  Present(&frame);
+  const absl::StatusOr<RgbaImage> by_presenter = presenter_->ReadbackTarget();
+  ASSERT_TRUE(by_presenter.ok()) << by_presenter.status();
+
+  source_->paints_the_fallback_itself = true;
+  Present(nullptr);
+  const absl::StatusOr<RgbaImage> by_overlay = presenter_->ReadbackTarget();
+  ASSERT_TRUE(by_overlay.ok()) << by_overlay.status();
+  ASSERT_EQ(by_presenter->pixels.size(), by_overlay->pixels.size());
+  EXPECT_EQ(by_presenter->pixels, by_overlay->pixels);
+  const Pixel inside = At(kLeftColumn, 150);
+  EXPECT_LT(inside.red, 255);
+  EXPECT_GT(inside.blue, inside.red);
+}
+
 TEST_P(GlassGoldenTest, RefusesASurfaceOutsideTheTarget) {
   const TestFrame frame = MakeSplitFrame(kWhiteCode, kBlackCode);
-  OverlayGlass glass = Dock(Halved());
+  GlassSurface glass = Dock(Halved());
   glass.box = PixelRect{.x = 0, .y = 150, .width = 320, .height = 60};
   source_->surfaces = {glass};
   PresentRequest request;
   request.frame = &frame.Frame();
   EXPECT_FALSE(presenter_->Get().Present(request).ok());
+}
+
+TEST(GlassFrameValidation, ASurfaceDrawsWholeTrianglesOfTheOverlay) {
+  const OverlayTargetInfo target{
+      .pixels = PixelSize{.width = kWidth, .height = kHeight},
+      .pixel_density = 1.0F,
+      .gamut = OverlayGamut::kSrgb};
+  testing::GlassLayers layers;
+  const std::array<GlassSurface, 1> surfaces = {Dock(Halved())};
+  layers.Set(surfaces, target.pixels);
+  std::vector<OverlayGlass> glass(layers.Glass().begin(), layers.Glass().end());
+  const auto validate = [&] {
+    return ValidateOverlayFrame(OverlayFrame{.vertices = layers.Vertices(),
+                                             .batches = {},
+                                             .atlas_updates = {},
+                                             .image_updates = {},
+                                             .released_images = {},
+                                             .glass = glass},
+                                target);
+  };
+  EXPECT_TRUE(validate().ok());
+
+  glass.front().backdrop.vertex_count = 0;
+  EXPECT_FALSE(validate().ok());
+  glass.front() = layers.Glass().front();
+  glass.front().fallback.vertex_count = 4;
+  EXPECT_FALSE(validate().ok());
+  glass.front() = layers.Glass().front();
+  glass.front().fallback.first_vertex =
+      static_cast<uint32_t>(layers.Vertices().size());
+  EXPECT_FALSE(validate().ok());
+  glass.front() = layers.Glass().front();
+  glass.front().scissor.width = kWidth + 1;
+  EXPECT_FALSE(validate().ok());
+  glass.front() = layers.Glass().front();
+  glass.front().tint = OverlayVertexRange{};
+  EXPECT_TRUE(validate().ok());
 }
 
 INSTANTIATE_TEST_SUITE_P(Backends, GlassGoldenTest,

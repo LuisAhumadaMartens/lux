@@ -1463,6 +1463,60 @@ TEST_F(ExtendedLinearTest, OverlayColoursOutsideSrgbKeepTheirSign) {
   }
 }
 
+TEST_F(ExtendedLinearTest, AGlassFallbackOutsideSrgbKeepsItsSign) {
+  GpuPresenterOptions options;
+  options.offscreen_logical_size = testing::Size(128, 32);
+  options.offscreen_extended_linear = true;
+  options.offscreen_sdr_white_level = 2.5F;
+  options.offscreen_display_gamut = OverlayGamut::kDisplayP3;
+  auto presenter = CreatePresenter(options);
+  if (presenter == nullptr ||
+      !presenter->Capabilities().extended_linear_output) {
+    GTEST_SKIP() << "No half-float target";
+  }
+  const LinearRgb wide = kDisplayP3Red;
+  auto overlay = std::make_shared<testing::GlassOverlay>();
+  overlay->surfaces = {testing::GlassSurface{
+      .box = PixelRect{.x = 0, .y = 0, .width = 64, .height = 32},
+      .filter = {},
+      .tint = {},
+      .fallback = {static_cast<float>(wide.at(0)),
+                   static_cast<float>(wide.at(1)),
+                   static_cast<float>(wide.at(2)), 1.0F},
+      .opacity = 1.0F,
+      .turned_degrees = 0.0F}};
+  presenter->SetOverlaySource(overlay);
+  const TestFrame frame = MakeHdrBarFrame(kHlgCode, HlgBars());
+  PresentRequest request;
+  request.frame = &frame.Frame();
+  request.source = 1;
+  request.protected_content = true;
+  ASSERT_TRUE(presenter->Present(request).ok());
+  const absl::StatusOr<LinearRgbaImage> by_presenter =
+      presenter->ReadbackLinearTarget();
+  ASSERT_TRUE(by_presenter.ok()) << by_presenter.status();
+  const LinearRgb expected = UiColorToExtendedLinear(wide, 2.5);
+  EXPECT_LT(expected.at(1), 0.0);
+  EXPECT_GT(expected.at(0), 2.5);
+  for (size_t channel = 0; channel < 3; ++channel) {
+    ExpectLinearNear(LinearAt(*by_presenter, 32, 16).at(channel),
+                     expected.at(channel),
+                     "channel " + std::to_string(channel));
+  }
+
+  overlay->paints_the_fallback_itself = true;
+  request.frame = nullptr;
+  ASSERT_TRUE(presenter->Present(request).ok());
+  const absl::StatusOr<LinearRgbaImage> by_overlay =
+      presenter->ReadbackLinearTarget();
+  ASSERT_TRUE(by_overlay.ok()) << by_overlay.status();
+  for (size_t channel = 0; channel < 3; ++channel) {
+    ExpectLinearNear(LinearAt(*by_overlay, 32, 16).at(channel),
+                     LinearAt(*by_presenter, 32, 16).at(channel),
+                     "channel " + std::to_string(channel));
+  }
+}
+
 TEST_F(ExtendedLinearTest, AnSdrTargetOffersOnlySrgbToTheOverlay) {
   GpuPresenterOptions options;
   options.offscreen_logical_size = testing::Size(128, 32);

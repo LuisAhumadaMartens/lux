@@ -336,7 +336,6 @@ GpuPresenter::~GpuPresenter() {
   overlay_renderer_.reset();
   overlay_source_.reset();
   backdrop_renderer_.reset();
-  glass_solid_renderer_.reset();
   glass_sample_renderer_.reset();
   glass_slots_ = {};
   ReleaseAmbient();
@@ -1424,53 +1423,15 @@ absl::Status GpuPresenter::RecordGlassSample(
                              slot.scratch);
 }
 
-absl::Status GpuPresenter::RecordGlassSolid(SDL_GPUCommandBuffer* commands,
-                                            const std::array<float, 4>& colour,
-                                            GlassSlot& slot) {
-  if (slot.solid == nullptr) {
-    absl::StatusOr<TexturePtr> texture = CreateRenderTarget(
-        PixelSize{.width = 1, .height = 1}, kAmbientFormat,
-        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    if (!texture.ok()) {
-      return texture.status();
-    }
-    slot.solid = *std::move(texture);
-  }
-  SDL_GPUColorTargetInfo info{};
-  info.texture = slot.solid.get();
-  info.clear_color = SDL_FColor{.r = colour.at(0),
-                                .g = colour.at(1),
-                                .b = colour.at(2),
-                                .a = colour.at(3)};
-  info.load_op = SDL_GPU_LOADOP_CLEAR;
-  info.store_op = SDL_GPU_STOREOP_STORE;
-  info.cycle = true;
-  SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &info, 1, nullptr);
-  if (pass == nullptr) {
-    return SdlError("SDL_BeginGPURenderPass (glass solid)");
-  }
-  SDL_EndGPURenderPass(pass);
-  return absl::OkStatus();
-}
-
 std::vector<GpuPresenter::GlassDraw> GpuPresenter::PrepareGlass(
     SDL_GPUCommandBuffer* commands, const TargetSurface& target,
     const PresentRequest& request, const OverlayFrame& overlay,
-    const AmbientDraw& ambient, bool linear_scene) {
+    const AmbientDraw& ambient) {
   std::vector<GlassDraw> draws;
   const bool can_sample =
       !overlay.glass.empty() && current_.has_value() &&
       current_->source == request.source && !request.protected_content &&
       !ambient_.SourceProtected() && GlassMaySample(ambient_.Conditions());
-  const SDL_GPUTextureFormat format =
-      linear_scene ? kExtendedLinearFormat : target.format;
-  const auto prepare = [&](std::unique_ptr<GpuOverlayRenderer>& renderer,
-                           bool constant_opacity) {
-    if (renderer == nullptr) {
-      renderer = std::make_unique<GpuOverlayRenderer>(context_);
-    }
-    return renderer->PrepareBackdrop(commands, format, constant_opacity);
-  };
   for (size_t index = 0; index < glass_slots_.size(); ++index) {
     GlassSlot& slot = glass_slots_.at(index);
     if (index >= overlay.glass.size()) {
@@ -1478,27 +1439,16 @@ std::vector<GpuPresenter::GlassDraw> GpuPresenter::PrepareGlass(
       continue;
     }
     const OverlayGlass& glass = overlay.glass[index];
-    GlassLook look = PlanGlassLook(glass, can_sample);
-    GlassDraw draw{.box = glass.box, .backdrop_opacity = 0, .solid = false};
-    if (look.Samples()) {
-      absl::Status status = prepare(backdrop_renderer_, true);
-      if (status.ok()) {
-        status = RecordGlassSample(commands, target, request, ambient,
-                                   glass.box, look.filter, slot);
-      }
-      if (status.ok()) {
-        draw.backdrop_opacity = look.backdrop_opacity;
-      } else {
-        look = PlanGlassLook(glass, false);
-      }
+    const GlassLook look = PlanGlassLook(glass, can_sample);
+    GlassDraw draw{.backdrop_opacity = 0};
+    if (look.Samples() && RecordGlassSample(commands, target, request, ambient,
+                                            glass.box, look.filter, slot)
+                              .ok()) {
+      draw.backdrop_opacity = look.backdrop_opacity;
     }
     if (draw.backdrop_opacity <= 0.0F) {
-      slot.backdrop.reset();
-      slot.scratch = ScratchSet{};
+      slot = GlassSlot{};
     }
-    draw.solid = look.solid.at(3) > 0.0F &&
-                 prepare(glass_solid_renderer_, false).ok() &&
-                 RecordGlassSolid(commands, look.solid, slot).ok();
     draws.push_back(draw);
   }
   return draws;
@@ -1507,20 +1457,28 @@ std::vector<GpuPresenter::GlassDraw> GpuPresenter::PrepareGlass(
 void GpuPresenter::DrawGlass(SDL_GPUCommandBuffer* commands,
                              SDL_GPURenderPass* pass,
                              const TargetSurface& target,
+                             const OverlayFrame& overlay,
                              std::span<const GlassDraw> glass) {
+  if (overlay_renderer_ == nullptr) {
+    return;
+  }
+  const GpuOverlayRenderer::LayerTarget onto{
+      .size = target.size,
+      .output = target.output,
+      .sdr_white_level = target.sdr_white_level};
   for (size_t index = 0; index < glass.size(); ++index) {
-    const GlassDraw& draw = glass[index];
-    const GlassSlot& slot = glass_slots_.at(index);
-    if (draw.backdrop_opacity > 0.0F) {
-      backdrop_renderer_->DrawBackdrop(
-          commands, pass, slot.backdrop.get(), draw.box, draw.backdrop_opacity,
-          target.size, target.output, target.sdr_white_level);
+    const OverlayGlass& surface = overlay.glass[index];
+    const float opacity = glass[index].backdrop_opacity;
+    if (opacity <= 0.0F) {
+      overlay_renderer_->DrawGlassSolid(commands, pass, surface.fallback,
+                                        surface.scissor, onto);
+      continue;
     }
-    if (draw.solid) {
-      glass_solid_renderer_->DrawBackdrop(
-          commands, pass, slot.solid.get(), draw.box, 1.0F, target.size,
-          target.output, target.sdr_white_level);
-    }
+    overlay_renderer_->DrawGlassBackdrop(commands, pass, surface,
+                                         glass_slots_.at(index).backdrop.get(),
+                                         opacity, onto);
+    overlay_renderer_->DrawGlassSolid(commands, pass, surface.tint,
+                                      surface.scissor, onto);
   }
 }
 
@@ -1640,7 +1598,7 @@ absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
       DrawVideo(pass, commands, frame, *params, tone_map, *pipeline, placement);
     }
   }
-  DrawGlass(commands, pass, target, glass);
+  DrawGlass(commands, pass, target, overlay, glass);
   if (overlay_renderer_ != nullptr) {
     overlay_renderer_->Draw(commands, pass, overlay, target.size, target.output,
                             target.sdr_white_level);
@@ -1802,10 +1760,8 @@ absl::Status GpuPresenter::Present(const PresentRequest& request) {
   const bool has_overlay = !overlay->batches.empty() || !overlay->glass.empty();
   const AmbientDraw ambient =
       PrepareAmbient(commands, *target, request, has_overlay);
-  const bool linear_scene = target->output == HdrOutput::kHdr10 &&
-                            (has_overlay || ambient.plan.Draws());
   const std::vector<GlassDraw> glass =
-      PrepareGlass(commands, *target, request, *overlay, ambient, linear_scene);
+      PrepareGlass(commands, *target, request, *overlay, ambient);
   const absl::StatusOr<PixelRect> video_rect =
       RecordVideoPass(commands, *target, request, *overlay, ambient, glass);
   if (!video_rect.ok()) {

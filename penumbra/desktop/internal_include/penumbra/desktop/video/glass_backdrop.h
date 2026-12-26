@@ -1,8 +1,6 @@
 #ifndef PENUMBRA_DESKTOP_VIDEO_GLASS_BACKDROP_H_
 #define PENUMBRA_DESKTOP_VIDEO_GLASS_BACKDROP_H_
 
-#include <array>
-
 #include "penumbra/desktop/video/ambient_fill.h"
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/video_geometry.h"
@@ -15,7 +13,6 @@ namespace penumbra::desktop {
 struct GlassLook {
   VideoFilterStack filter;
   float backdrop_opacity = 0;
-  std::array<float, 4> solid = {};
 
   [[nodiscard]] bool Samples() const { return backdrop_opacity > 0.0F; }
 };

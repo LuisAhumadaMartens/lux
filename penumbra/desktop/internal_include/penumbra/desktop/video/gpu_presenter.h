@@ -278,13 +278,10 @@ class GpuPresenter final : public WindowPresenter {
   struct GlassSlot {
     TexturePtr backdrop;
     PixelSize backdrop_size;
-    TexturePtr solid;
     ScratchSet scratch;
   };
   struct GlassDraw {
-    PixelRect box;
     float backdrop_opacity = 0;
-    bool solid = false;
   };
   struct SampleSetup {
     ConversionParams params;
@@ -300,15 +297,11 @@ class GpuPresenter final : public WindowPresenter {
                                       const TargetSurface& target,
                                       const PresentRequest& request,
                                       const OverlayFrame& overlay,
-                                      const AmbientDraw& ambient,
-                                      bool linear_scene);
+                                      const AmbientDraw& ambient);
   absl::Status RecordGlassSample(
       SDL_GPUCommandBuffer* commands, const TargetSurface& target,
       const PresentRequest& request, const AmbientDraw& ambient,
       const PixelRect& box, const VideoFilterStack& filter, GlassSlot& slot);
-  absl::Status RecordGlassSolid(SDL_GPUCommandBuffer* commands,
-                                const std::array<float, 4>& colour,
-                                GlassSlot& slot);
   absl::StatusOr<PixelRect> RecordVideoPass(SDL_GPUCommandBuffer* commands,
                                             const TargetSurface& target,
                                             const PresentRequest& request,
@@ -316,7 +309,8 @@ class GpuPresenter final : public WindowPresenter {
                                             const AmbientDraw& ambient,
                                             std::span<const GlassDraw> glass);
   void DrawGlass(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass,
-                 const TargetSurface& target, std::span<const GlassDraw> glass);
+                 const TargetSurface& target, const OverlayFrame& overlay,
+                 std::span<const GlassDraw> glass);
   [[nodiscard]] SDL_GPUGraphicsPipeline* EffectPipelineFor(
       const std::shared_ptr<const AmbientEffect>& effect);
   absl::Status RecordAmbientFilter(SDL_GPUCommandBuffer* commands,
@@ -397,7 +391,6 @@ class GpuPresenter final : public WindowPresenter {
   PixelSize ambient_size_;
   ScratchSet ambient_scratch_;
   std::unique_ptr<GpuOverlayRenderer> backdrop_renderer_;
-  std::unique_ptr<GpuOverlayRenderer> glass_solid_renderer_;
   std::unique_ptr<GpuOverlayRenderer> glass_sample_renderer_;
   std::array<GlassSlot, kMaxOverlayGlass> glass_slots_;
   uint64_t refresh_sequence_ = 0;

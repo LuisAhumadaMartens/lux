@@ -11,8 +11,10 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -5034,6 +5036,34 @@ GlassCommand GlassAt(const Rect& rect, float opacity) {
   return glass;
 }
 
+std::span<const penumbra::desktop::OverlayVertex> LayerOf(
+    const penumbra::desktop::OverlayFrame& frame,
+    const penumbra::desktop::OverlayVertexRange& layer) {
+  return frame.vertices.subspan(layer.first_vertex, layer.vertex_count);
+}
+
+void ExpectSameQuad(std::span<const penumbra::desktop::OverlayVertex> actual,
+                    std::span<const penumbra::desktop::OverlayVertex> wanted) {
+  ASSERT_EQ(actual.size(), wanted.size());
+  for (std::size_t index = 0; index < actual.size(); ++index) {
+    SCOPED_TRACE(index);
+    const penumbra::desktop::OverlayVertex& vertex = actual[index];
+    const penumbra::desktop::OverlayVertex& other = wanted[index];
+    EXPECT_FLOAT_EQ(vertex.x, other.x);
+    EXPECT_FLOAT_EQ(vertex.y, other.y);
+    EXPECT_FLOAT_EQ(vertex.red, other.red);
+    EXPECT_FLOAT_EQ(vertex.green, other.green);
+    EXPECT_FLOAT_EQ(vertex.blue, other.blue);
+    EXPECT_FLOAT_EQ(vertex.alpha, other.alpha);
+    EXPECT_FLOAT_EQ(vertex.half_width, other.half_width);
+    EXPECT_FLOAT_EQ(vertex.half_height, other.half_height);
+    EXPECT_FLOAT_EQ(vertex.radius, other.radius);
+    EXPECT_FLOAT_EQ(vertex.local_x, other.local_x);
+    EXPECT_FLOAT_EQ(vertex.local_y, other.local_y);
+    EXPECT_FLOAT_EQ(vertex.kind, other.kind);
+  }
+}
+
 TEST_F(OverlayBuilderTest, PlacesGlassInTargetPixels) {
   auto builder = MakeBuilder();
   GlassCommand surface = GlassAt(Rect{10.0F, 20.0F, 40.0F, 10.0F}, 0.5F);
@@ -5049,12 +5079,47 @@ TEST_F(OverlayBuilderTest, PlacesGlassInTargetPixels) {
   ASSERT_EQ(frame->glass.size(), 1U);
   const penumbra::desktop::OverlayGlass& glass = frame->glass.front();
   EXPECT_EQ(glass.box, (penumbra::desktop::PixelRect{20, 40, 80, 20}));
+  EXPECT_EQ(glass.scissor, (penumbra::desktop::PixelRect{0, 0, 200, 100}));
   EXPECT_FLOAT_EQ(glass.filter.blur_percent, 50.0F);
-  EXPECT_FLOAT_EQ(glass.tint.at(3), 0.25F);
-  EXPECT_FLOAT_EQ(glass.fallback.at(1), 1.0F);
   EXPECT_FLOAT_EQ(glass.opacity, 0.5F);
+  EXPECT_TRUE(frame->batches.empty());
+
+  const auto backdrop = LayerOf(*frame, glass.backdrop);
+  ASSERT_EQ(backdrop.size(), 6U);
+  for (const penumbra::desktop::OverlayVertex& vertex : backdrop) {
+    EXPECT_FLOAT_EQ(vertex.kind, 3.0F);
+    EXPECT_FLOAT_EQ(vertex.alpha, 1.0F);
+    EXPECT_TRUE(vertex.x == 20.0F || vertex.x == 100.0F) << vertex.x;
+    EXPECT_TRUE(vertex.y == 40.0F || vertex.y == 60.0F) << vertex.y;
+    EXPECT_FLOAT_EQ(vertex.u, vertex.x == 20.0F ? 0.0F : 1.0F);
+    EXPECT_FLOAT_EQ(vertex.v, vertex.y == 40.0F ? 0.0F : 1.0F);
+  }
+  const auto tint = LayerOf(*frame, glass.tint);
+  ASSERT_EQ(tint.size(), 6U);
+  EXPECT_FLOAT_EQ(tint.front().red, 1.0F);
+  EXPECT_FLOAT_EQ(tint.front().alpha, 0.125F);
+  const auto fallback = LayerOf(*frame, glass.fallback);
+  ASSERT_EQ(fallback.size(), 6U);
+  EXPECT_FLOAT_EQ(fallback.front().green, 1.0F);
+  EXPECT_FLOAT_EQ(fallback.front().alpha, 0.5F);
   EXPECT_TRUE(
       penumbra::desktop::ValidateOverlayFrame(*frame, Target(2.0F)).ok());
+}
+
+TEST_F(OverlayBuilderTest, AGlassSurfaceWithoutATintDrawsNoTintLayer) {
+  auto builder = MakeBuilder();
+  GlassCommand surface = GlassAt(Rect{10.0F, 20.0F, 40.0F, 10.0F}, 1.0F);
+  surface.fallback = Rgba{0, 1, 0, 1};
+  DrawList list;
+  list.DrawGlass(surface);
+  builder->SetDrawList(list);
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  ASSERT_EQ(frame->glass.size(), 1U);
+  EXPECT_TRUE(frame->glass.front().tint.Empty());
+  EXPECT_EQ(frame->glass.front().backdrop.vertex_count, 6U);
+  EXPECT_EQ(frame->glass.front().fallback.vertex_count, 6U);
+  EXPECT_TRUE(penumbra::desktop::ValidateOverlayFrame(*frame, Target()).ok());
 }
 
 TEST_F(OverlayBuilderTest, MovesAndFadesGlassWithItsRegion) {
@@ -5062,7 +5127,9 @@ TEST_F(OverlayBuilderTest, MovesAndFadesGlassWithItsRegion) {
   DrawList list;
   list.PushMotion(Affine{.a = 1, .b = 0, .c = 0, .d = 1, .e = 5, .f = 10},
                   0.5F);
-  list.DrawGlass(GlassAt(Rect{10.0F, 10.0F, 40.0F, 20.0F}, 0.5F));
+  GlassCommand surface = GlassAt(Rect{10.0F, 10.0F, 40.0F, 20.0F}, 0.5F);
+  surface.fallback = Rgba{0, 1, 0, 1};
+  list.DrawGlass(surface);
   list.PopMotion();
   builder->SetDrawList(list);
   const auto frame = builder->BuildOverlay(Target(2.0F));
@@ -5071,6 +5138,161 @@ TEST_F(OverlayBuilderTest, MovesAndFadesGlassWithItsRegion) {
   EXPECT_EQ(frame->glass.front().box,
             (penumbra::desktop::PixelRect{30, 40, 80, 40}));
   EXPECT_FLOAT_EQ(frame->glass.front().opacity, 0.25F);
+  const auto fallback = LayerOf(*frame, frame->glass.front().fallback);
+  ASSERT_EQ(fallback.size(), 6U);
+  EXPECT_FLOAT_EQ(fallback.front().alpha, 0.25F);
+}
+
+TEST_F(OverlayBuilderTest, TurnsGlassWithItsRegionInsteadOfItsBounds) {
+  const float turn = std::numbers::pi_v<float> / 4.0F;
+  const Affine turned{.a = std::cos(turn),
+                      .b = std::sin(turn),
+                      .c = -std::sin(turn),
+                      .d = std::cos(turn),
+                      .e = 60.0F,
+                      .f = 0.0F};
+  const Rect rect{20.0F, 10.0F, 40.0F, 20.0F};
+  auto builder = MakeBuilder();
+  DrawList list;
+  list.PushMotion(turned, 1.0F);
+  GlassCommand surface = GlassAt(rect, 1.0F);
+  surface.fallback = Rgba{0, 1, 0, 1};
+  list.DrawGlass(surface);
+  list.PopMotion();
+  builder->SetDrawList(list);
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  ASSERT_EQ(frame->glass.size(), 1U);
+  const penumbra::desktop::OverlayGlass& glass = frame->glass.front();
+  const std::array<Point, 4> corners = {
+      turned.Apply(Point{rect.x, rect.y}),
+      turned.Apply(Point{rect.Right(), rect.y}),
+      turned.Apply(Point{rect.x, rect.Bottom()}),
+      turned.Apply(Point{rect.Right(), rect.Bottom()})};
+  float left = corners[0].x;
+  float top = corners[0].y;
+  float right = left;
+  float bottom = top;
+  for (const Point& corner : corners) {
+    left = std::min(left, corner.x);
+    top = std::min(top, corner.y);
+    right = std::max(right, corner.x);
+    bottom = std::max(bottom, corner.y);
+  }
+  EXPECT_EQ(glass.box.x, std::lround(left));
+  EXPECT_EQ(glass.box.y, std::lround(top));
+  EXPECT_EQ(glass.box.x + glass.box.width, std::lround(right));
+  EXPECT_EQ(glass.box.y + glass.box.height, std::lround(bottom));
+
+  const auto backdrop = LayerOf(*frame, glass.backdrop);
+  ASSERT_EQ(backdrop.size(), 6U);
+  constexpr std::array<std::size_t, 6> kCornerOf = {0, 1, 2, 1, 3, 2};
+  for (std::size_t index = 0; index < backdrop.size(); ++index) {
+    SCOPED_TRACE(index);
+    const penumbra::desktop::OverlayVertex& vertex = backdrop[index];
+    const Point& corner = corners.at(kCornerOf.at(index));
+    EXPECT_NEAR(vertex.x, corner.x, 1e-3F);
+    EXPECT_NEAR(vertex.y, corner.y, 1e-3F);
+    EXPECT_NEAR(vertex.u,
+                (corner.x - static_cast<float>(glass.box.x)) /
+                    static_cast<float>(glass.box.width),
+                1e-4F);
+    EXPECT_NEAR(vertex.v,
+                (corner.y - static_cast<float>(glass.box.y)) /
+                    static_cast<float>(glass.box.height),
+                1e-4F);
+  }
+  EXPECT_LT(rect.width * rect.height,
+            static_cast<float>(glass.box.width * glass.box.height));
+  EXPECT_TRUE(penumbra::desktop::ValidateOverlayFrame(*frame, Target()).ok());
+}
+
+TEST_F(OverlayBuilderTest, TheGlassFallbackIsTheBoxThatASolidSurfaceFills) {
+  const float turn = std::numbers::pi_v<float> / 6.0F;
+  const Affine turned{.a = std::cos(turn),
+                      .b = std::sin(turn),
+                      .c = -std::sin(turn),
+                      .d = std::cos(turn),
+                      .e = 40.0F,
+                      .f = 5.0F};
+  const Rect rect{20.0F, 10.0F, 40.0F, 20.0F};
+  const Rgba fallback{1.2F, -0.1F, 0.3F, 0.8F};
+  constexpr float kChromeAlpha = 0.5F;
+  constexpr float kMotionOpacity = 0.75F;
+
+  auto glass_builder = MakeBuilder();
+  DrawList glass_list;
+  glass_list.PushMotion(turned, kMotionOpacity);
+  GlassCommand surface = GlassAt(rect, kChromeAlpha);
+  surface.fallback = fallback;
+  glass_list.DrawGlass(surface);
+  glass_list.PopMotion();
+  glass_builder->SetDrawList(glass_list);
+  const auto glass_frame = glass_builder->BuildOverlay(Target(2.0F));
+  ASSERT_TRUE(glass_frame.ok());
+  ASSERT_EQ(glass_frame->glass.size(), 1U);
+
+  auto solid_builder = MakeBuilder();
+  DrawList solid_list;
+  solid_list.PushMotion(turned, kMotionOpacity);
+  solid_list.FillRoundedRect(rect, 0, Scaled(fallback, kChromeAlpha));
+  solid_list.PopMotion();
+  solid_builder->SetDrawList(solid_list);
+  const auto solid_frame = solid_builder->BuildOverlay(Target(2.0F));
+  ASSERT_TRUE(solid_frame.ok());
+  ASSERT_EQ(solid_frame->batches.size(), 1U);
+
+  const auto layer = LayerOf(*glass_frame, glass_frame->glass.front().fallback);
+  EXPECT_FLOAT_EQ(layer.front().red, 1.2F);
+  EXPECT_FLOAT_EQ(layer.front().green, -0.1F);
+  ExpectSameQuad(layer, solid_frame->vertices.subspan(
+                            solid_frame->batches.front().first_vertex,
+                            solid_frame->batches.front().vertex_count));
+}
+
+TEST_F(OverlayBuilderTest, KeepsGlassLayersOutOfTheBatchesAroundThem) {
+  const Rgba white{1.0F, 1.0F, 1.0F, 1.0F};
+  auto builder = MakeBuilder();
+  DrawList list;
+  list.FillRoundedRect(Rect{0.0F, 0.0F, 10.0F, 10.0F}, 0, white);
+  GlassCommand surface = GlassAt(Rect{10.0F, 20.0F, 40.0F, 10.0F}, 1.0F);
+  surface.tint = Rgba{1, 0, 0, 0.25F};
+  surface.fallback = Rgba{0, 1, 0, 1};
+  list.DrawGlass(surface);
+  list.FillRoundedRect(Rect{50.0F, 50.0F, 10.0F, 10.0F}, 0, white);
+  builder->SetDrawList(list);
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  ASSERT_EQ(frame->glass.size(), 1U);
+  ASSERT_EQ(frame->batches.size(), 2U);
+  const penumbra::desktop::OverlayGlass& glass = frame->glass.front();
+  EXPECT_EQ(frame->batches[0].first_vertex, 0U);
+  EXPECT_EQ(frame->batches[0].vertex_count, 6U);
+  EXPECT_EQ(glass.backdrop.first_vertex, 6U);
+  EXPECT_EQ(glass.tint.first_vertex, 12U);
+  EXPECT_EQ(glass.fallback.first_vertex, 18U);
+  EXPECT_EQ(frame->batches[1].first_vertex, 24U);
+  EXPECT_EQ(frame->batches[1].vertex_count, 6U);
+  EXPECT_TRUE(penumbra::desktop::ValidateOverlayFrame(*frame, Target()).ok());
+}
+
+TEST_F(OverlayBuilderTest, ClipsGlassLayersToTheClipTheyWereDrawnIn) {
+  auto builder = MakeBuilder();
+  DrawList list;
+  list.PushClip(Rect{0.0F, 0.0F, 30.0F, 100.0F});
+  GlassCommand surface = GlassAt(Rect{10.0F, 20.0F, 40.0F, 10.0F}, 1.0F);
+  surface.fallback = Rgba{0, 1, 0, 1};
+  list.DrawGlass(surface);
+  list.DrawGlass(GlassAt(Rect{40.0F, 20.0F, 40.0F, 10.0F}, 1.0F));
+  list.PopClip();
+  builder->SetDrawList(list);
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  ASSERT_EQ(frame->glass.size(), 1U);
+  EXPECT_EQ(frame->glass.front().box,
+            (penumbra::desktop::PixelRect{10, 20, 40, 10}));
+  EXPECT_EQ(frame->glass.front().scissor,
+            (penumbra::desktop::PixelRect{0, 0, 30, 100}));
 }
 
 TEST_F(OverlayBuilderTest, SplitsBatchesAtClipsAndDropsEmptyOnes) {

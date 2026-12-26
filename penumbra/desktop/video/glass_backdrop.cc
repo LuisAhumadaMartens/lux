@@ -1,7 +1,6 @@
 #include "penumbra/desktop/video/glass_backdrop.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -12,19 +11,6 @@
 #include "penumbra/interface/port_types.h"
 
 namespace penumbra::desktop {
-namespace {
-
-std::array<float, 4> Premultiplied(const std::array<float, 4>& colour,
-                                   float opacity) {
-  const float alpha = std::clamp(colour.at(3), 0.0F, 1.0F) * opacity;
-  const auto channel = [alpha](float value) {
-    return std::clamp(value, 0.0F, 1.0F) * alpha;
-  };
-  return {channel(colour.at(0)), channel(colour.at(1)), channel(colour.at(2)),
-          alpha};
-}
-
-}
 
 bool GlassMaySample(const AmbientConditions& conditions) {
   return !conditions.reduced_transparency && !conditions.high_contrast &&
@@ -34,7 +20,6 @@ bool GlassMaySample(const AmbientConditions& conditions) {
 GlassLook PlanGlassLook(const OverlayGlass& glass, bool can_sample) {
   GlassLook look;
   if (!can_sample) {
-    look.solid = Premultiplied(glass.fallback, glass.opacity);
     return look;
   }
   look.backdrop_opacity = glass.opacity;
@@ -50,7 +35,6 @@ GlassLook PlanGlassLook(const OverlayGlass& glass, bool can_sample) {
     look.filter.operations.at(look.filter.operation_count) = operation;
     ++look.filter.operation_count;
   }
-  look.solid = Premultiplied(glass.tint, glass.opacity);
   return look;
 }
 

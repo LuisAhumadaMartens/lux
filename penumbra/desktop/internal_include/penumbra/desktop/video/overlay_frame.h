@@ -1,7 +1,6 @@
 #ifndef PENUMBRA_DESKTOP_VIDEO_OVERLAY_FRAME_H_
 #define PENUMBRA_DESKTOP_VIDEO_OVERLAY_FRAME_H_
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -67,11 +66,20 @@ struct OverlayImageUpdate {
 
 inline constexpr size_t kMaxOverlayGlass = 8;
 
+struct OverlayVertexRange {
+  uint32_t first_vertex = 0;
+  uint32_t vertex_count = 0;
+
+  [[nodiscard]] bool Empty() const { return vertex_count == 0; }
+};
+
 struct OverlayGlass {
   PixelRect box;
+  PixelRect scissor;
   VideoFilterStack filter = {};
-  std::array<float, 4> tint = {};
-  std::array<float, 4> fallback = {};
+  OverlayVertexRange backdrop;
+  OverlayVertexRange tint;
+  OverlayVertexRange fallback;
   float opacity = 1.0F;
 };
 

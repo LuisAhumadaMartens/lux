@@ -295,6 +295,50 @@ TEST(MetalPresenterTest, AnExtendedTargetKeepsOverlayColoursOutsideSrgb) {
   }
 }
 
+TEST(MetalPresenterTest, AnExtendedTargetKeepsAGlassFallbackOutsideSrgb) {
+  auto presenter = CreateExtendedMetal(OverlayGamut::kDisplayP3);
+  if (presenter == nullptr) {
+    GTEST_SKIP() << "No extended-range Metal target";
+  }
+  auto overlay = std::make_shared<testing::GlassOverlay>();
+  overlay->surfaces = {testing::GlassSurface{
+      .box = PixelRect{.x = 0, .y = 0, .width = 64, .height = 32},
+      .filter = {},
+      .tint = {},
+      .fallback = {static_cast<float>(kDisplayP3Red.at(0)),
+                   static_cast<float>(kDisplayP3Red.at(1)),
+                   static_cast<float>(kDisplayP3Red.at(2)), 1.0F},
+      .opacity = 1.0F,
+      .turned_degrees = 0.0F}};
+  presenter->SetOverlaySource(overlay);
+  const TestFrame frame =
+      MakeSolidFrame(PixelFormat::kI420, 128, 32, kMidGreyLuma);
+  PresentRequest request;
+  request.frame = &frame.Frame();
+  request.source = 1;
+  request.protected_content = true;
+  ASSERT_TRUE(presenter->Present(request).ok());
+  const absl::StatusOr<ExtendedRgbaImage> by_presenter =
+      presenter->ReadbackExtendedTarget();
+  ASSERT_TRUE(by_presenter.ok()) << by_presenter.status();
+  const std::array<float, 3> wide = ExtendedAt(*by_presenter, 32, 16);
+  const std::array<float, 3> grey = ExtendedAt(*by_presenter, 96, 16);
+  for (size_t channel = 0; channel < 3; ++channel) {
+    EXPECT_NEAR(wide.at(channel), kDisplayP3Red.at(channel), kExtendedTolerance)
+        << "channel " << channel;
+    EXPECT_NEAR(grey.at(channel), 0.5, kExtendedTolerance)
+        << "channel " << channel;
+  }
+
+  overlay->paints_the_fallback_itself = true;
+  request.frame = nullptr;
+  ASSERT_TRUE(presenter->Present(request).ok());
+  const absl::StatusOr<ExtendedRgbaImage> by_overlay =
+      presenter->ReadbackExtendedTarget();
+  ASSERT_TRUE(by_overlay.ok()) << by_overlay.status();
+  EXPECT_EQ(by_presenter->pixels, by_overlay->pixels);
+}
+
 TEST(MetalPresenterTest, AnExtendedTargetBlendsWideColoursOverTheVideo) {
   constexpr float kAlpha = 0.5F;
   auto presenter = CreateExtendedMetal(OverlayGamut::kDisplayP3);

@@ -211,7 +211,9 @@ every theme layout:
   solid fallback colour, unless `ui.surface.glass.enabled` is `true`. It also takes it under the low-memory profile or
   memory pressure and in the high-contrast context. Over a
   [protected picture](desktop-video.md#protected-pictures) the UI still sends the glass and the presenter draws its
-  fallback, from the first encrypted sample that the player holds.
+  fallback, from the first encrypted sample that the player holds. The overlay builder gives each glass surface
+  three quads in the motion of its region, a backdrop, a tint and a fallback, and builds the last two as it builds
+  the box of a solid surface, so the fallback has one shape and one colour whoever chooses it.
   A region that names no surface the theme defines is painted with the scrim.
 - During an ad break, the rectangle above the band is reserved for provider UI. The layout exposes that rectangle,
   pointer input there is not translated into player input, and its overlap check verifies that each visible control

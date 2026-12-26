@@ -91,6 +91,12 @@ absl::Status ValidateImageUpdates(const OverlayFrame& frame) {
 
 bool Unit(float value) { return value >= 0.0F && value <= 1.0F; }
 
+bool WholeTriangles(const OverlayVertexRange& range, size_t vertices) {
+  return range.vertex_count % kOverlayVerticesPerTriangle == 0 &&
+         static_cast<uint64_t>(range.first_vertex) + range.vertex_count <=
+             vertices;
+}
+
 absl::Status ValidateGlass(const OverlayFrame& frame,
                            const OverlayTargetInfo& target) {
   if (frame.glass.size() > kMaxOverlayGlass) {
@@ -98,16 +104,22 @@ absl::Status ValidateGlass(const OverlayFrame& frame,
   }
   for (const OverlayGlass& glass : frame.glass) {
     if (!Inside(glass.box, target.pixels) || glass.box.width == 0 ||
-        glass.box.height == 0) {
+        glass.box.height == 0 || !Inside(glass.scissor, target.pixels)) {
       return absl::InvalidArgumentError("A glass surface leaves the target");
+    }
+    if (glass.backdrop.Empty() ||
+        !WholeTriangles(glass.backdrop, frame.vertices.size()) ||
+        !WholeTriangles(glass.tint, frame.vertices.size()) ||
+        !WholeTriangles(glass.fallback, frame.vertices.size())) {
+      return absl::InvalidArgumentError(
+          "A glass surface must draw whole triangles of the overlay");
     }
     if (glass.filter.operation_count > kMaxVideoFilterOperations ||
         !std::isfinite(glass.filter.blur_percent) ||
         glass.filter.blur_percent < 0.0F) {
       return absl::InvalidArgumentError("A glass surface has no valid filter");
     }
-    if (!Unit(glass.opacity) || !Unit(glass.tint.at(3)) ||
-        !Unit(glass.fallback.at(3))) {
+    if (!Unit(glass.opacity)) {
       return absl::InvalidArgumentError("A glass surface has no valid opacity");
     }
   }

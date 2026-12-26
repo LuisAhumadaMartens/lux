@@ -16,9 +16,9 @@
 
 #include "absl/status/statusor.h"
 #include "offscreen_presenter.h"
+#include "overlay_quads.h"
 #include "penumbra/desktop/video/ambient_fill.h"
 #include "penumbra/desktop/video/ambient_filter.h"
-#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -386,22 +386,6 @@ TEST_P(AmbientFilterParityTest, TheLetterboxMatchesTheWebPlayer) {
   }
 }
 
-class OneGlassSource final : public OverlaySource {
- public:
-  absl::StatusOr<OverlayFrame> BuildOverlay(
-      const OverlayTargetInfo& target) override {
-    static_cast<void>(target);
-    return OverlayFrame{.vertices = {},
-                        .batches = {},
-                        .atlas_updates = {},
-                        .image_updates = {},
-                        .released_images = {},
-                        .glass = surfaces};
-  }
-
-  std::vector<OverlayGlass> surfaces;
-};
-
 TEST_P(AmbientFilterParityTest, GlassOverThePictureMatchesTheWebPlayer) {
   const JsonValue parity = ReadJson(LUX_FILTER_PARITY);
   const JsonValue::Array& parts = Items(Field(parity, "box"));
@@ -427,13 +411,14 @@ TEST_P(AmbientFilterParityTest, GlassOverThePictureMatchesTheWebPlayer) {
       GTEST_SKIP() << "The presenter is unavailable";
     }
     const VideoFilterStack stack = Stack(Field(item, "stack"));
-    const auto source = std::make_shared<OneGlassSource>();
-    source->surfaces = {OverlayGlass{
+    const auto source = std::make_shared<testing::GlassOverlay>();
+    source->surfaces = {testing::GlassSurface{
         .box = {.x = 0, .y = 0, .width = box.width, .height = box.height},
         .filter = stack,
         .tint = {0.0F, 0.0F, 0.0F, 0.0F},
         .fallback = {0.0F, 0.0F, 0.0F, 1.0F},
-        .opacity = 1.0F}};
+        .opacity = 1.0F,
+        .turned_degrees = 0.0F}};
     presenter->Get().SetOverlaySource(source);
     PresentRequest request;
     request.frame = &frame.Frame();

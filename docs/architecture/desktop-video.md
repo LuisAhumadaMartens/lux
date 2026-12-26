@@ -347,25 +347,41 @@ It does not move while a protected picture is presented, which is how the tests 
 ## Glass surfaces
 
 A theme surface of kind `glass` reaches the presenters as an `OverlayGlass` in the `OverlayFrame`, at most
-`kMaxOverlayGlass` of them: a box in target pixels, a [filter stack](port-contract.md#filter-stacks), a tint, the
-solid fallback colour and the opacity of the controls. Both presenters draw them after the picture and the ambient
-fill and before the overlay.
+`kMaxOverlayGlass` of them. Its three layers are ranges of the overlay's own vertices, which no batch draws:
+
+| Layer | Vertices | Drawn |
+|-------|----------|-------|
+| `backdrop` | The surface as an image quad whose texture coordinates run across `box`. | With the filtered image, at the opacity of the controls. |
+| `tint` | The surface as a box in the tint colour; empty without a tint. | Over the backdrop. |
+| `fallback` | The surface as a box in the fallback colour. | In place of the other two. |
+
+`box` is the part of the target that the backdrop image holds: the bounds of the surface on the target, in pixels.
+`scissor` clips all three layers, and the surface also carries its [filter stack](port-contract.md#filter-stacks) and
+the opacity of the controls. Both presenters draw the layers after the picture and the ambient fill and before the
+batches of the overlay.
+
+The [desktop UI](desktop-ui.md) builds the layers where it builds every other quad, so they take the motion of their
+region. A surface that an animation turns or scales is drawn in its own shape: the bounds are only what is sampled,
+and the pixels of the bounds outside the surface keep the picture. The tint and the fallback are the box that a
+solid surface of the same area and colour would be, vertex for vertex, and the presenter draws them through the
+overlay's pipeline. A fallback that the presenter chooses is therefore the pixel that the UI paints when glass is
+off, in the same colour on a wide-gamut or HDR target, where a colour of the theme can lie outside sRGB.
 
 For each surface the presenter composes what lies under the box (the fill colour, the ambient copy where one is drawn
 and the picture) into a working image of at most 256 pixels on its longer side, then runs the passes of
 `PlanAmbientFilter` over it. It does so on every presentation, so the glass follows the picture, and each surface
 keeps its own images. An `opacity` operation is not a pass: it lets the unfiltered picture through the filtered one.
-The tint is drawn over the result. The backdrop holds no captions or controls.
+The backdrop holds no captions or controls.
 
-A surface takes its fallback colour, and its images are released, on the first presentation where any of these holds:
+A surface takes its fallback layer, and its images are released, on the first presentation where any of these holds:
 
 - the system asks for reduced transparency or increased contrast, or reports low memory;
 - there is no picture of the presenting source to sample;
 - the presenting source shows a [protected picture](#protected-pictures);
 - sampling fails.
 
-A surface that is no longer in the frame releases its images too. The
-[desktop UI](desktop-ui.md) sends no glass at all, and paints the fallback itself, while glass is off.
+A surface that is no longer in the frame releases its images too. The UI sends no glass at all, and paints the
+fallback itself, while glass is off.
 
 ## Frame counts and timing hooks
 
