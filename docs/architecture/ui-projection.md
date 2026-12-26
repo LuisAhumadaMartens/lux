@@ -241,7 +241,7 @@ All functions return a `lux_status`. In a build without the UI module every one 
 | `lux_ui_dispatch(ui, &intent)` | Reduce one intent. |
 | `lux_ui_dispatch_key(ui, key, size, &handled)` | Map a key name to an intent and reduce it. `handled` is 1 when the map knows the key. |
 | `lux_ui_notify_presentation(ui, mode)` | Report the mode the platform is in. |
-| `lux_ui_report_picture_in_picture(ui, available)` | Report whether the host can enter picture-in-picture. The `pip` control is shown only then. |
+| `lux_ui_report_presentation_available(ui, mode, available)` | Report whether the host can enter fullscreen or picture-in-picture. The `fullscreen` control is hidden while fullscreen is unavailable, and the `pip` control is shown only while picture-in-picture is available. |
 | `lux_ui_report_gamut(ui, gamut)` | Report the widest colour gamut that the display and the renderer show. It selects the palette of the theme sections. |
 | `lux_ui_report_contexts(ui, &contexts)` | Report the scheme, contrast, density, motion and dynamic range the renderer shows. It selects the token overlays of the theme sections. |
 | `lux_ui_report_ad_event(ui, &event)` | Report one event of an ad provider that the host runs ([ADR-0077](../adr/0077-report-provider-ad-events-to-the-ui-over-the-c-abi.md)). |

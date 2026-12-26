@@ -515,7 +515,7 @@ requests `SKIP_AD`, `AD_PAUSE` and `AD_RESUME` to that provider.
 ### Picture-in-picture
 
 The picture-in-picture button, `pip-button`, is the built-in `pip` control. The element reports whether the browser can
-enter picture-in-picture with `reportPictureInPicture`, and the control is hidden during an ad break. On the MSE path,
+enter picture-in-picture with `reportPresentationAvailable`, and the control is hidden during an ad break. On the MSE path,
 where the `<video>` element is the output, the answer is yes when `ui.pip.enabled` is on and
 `document.pictureInPictureEnabled` is true. The video element's `disablePictureInPicture` follows the same test, so the browser's own button is available
 only when the setting is on. On the WebCodecs path, where the canvas is the output, the answer is yes when

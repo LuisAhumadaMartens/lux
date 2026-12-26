@@ -223,6 +223,7 @@ struct UiState {
   std::shared_ptr<const MenuNode> menu_root;
   std::vector<Announcement> announcements;
   bool captions = false;
+  bool fullscreen_available = true;
   bool pip_available = false;
   AnimationEnvironment environment;
   bool system_reduced_motion = false;

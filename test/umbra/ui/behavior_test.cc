@@ -1541,7 +1541,8 @@ bool PipShown(Harness& harness) {
 }
 
 void OfferPictureInPicture(Harness& harness, bool available = true) {
-  harness.Send(PictureInPictureAvailabilityChanged{.available = available});
+  harness.Send(PresentationAvailabilityChanged{
+      .mode = PresentationMode::kPictureInPicture, .available = available});
 }
 
 TEST(PipControl, ShowsOnlyWhileTheHostSaysItIsAvailable) {
@@ -1623,6 +1624,59 @@ TEST(PipControl, AvailabilityOutlivesTheSource) {
   harness.Send(SourceCleared{});
   harness.Send(LoadStarted{});
   harness.Prepare(true);
+  EXPECT_TRUE(PipShown(harness));
+}
+
+bool FullscreenShown(Harness& harness) {
+  const std::shared_ptr<const ViewModel> snapshot = harness.Snapshot();
+  const ControlView* fullscreen = Find(*snapshot, ControlId::kFullscreen);
+  return fullscreen != nullptr && fullscreen->visible && fullscreen->enabled;
+}
+
+void OfferFullscreen(Harness& harness, bool available) {
+  harness.Send(PresentationAvailabilityChanged{
+      .mode = PresentationMode::kFullscreen, .available = available});
+}
+
+TEST(FullscreenControl, ShowsUntilTheHostSaysFullscreenIsUnavailable) {
+  Harness harness;
+  harness.Prepare(true);
+  EXPECT_TRUE(FullscreenShown(harness));
+  OfferFullscreen(harness, false);
+  EXPECT_FALSE(FullscreenShown(harness));
+  harness.ClearEffects();
+  harness.Send(Activate{.id = ControlId::kFullscreen});
+  EXPECT_EQ(Count<RequestPresentation>(harness), 0U);
+  OfferFullscreen(harness, true);
+  EXPECT_TRUE(FullscreenShown(harness));
+}
+
+TEST(FullscreenControl, StaysWhileInFullscreenSoItCanBeLeft) {
+  Harness harness;
+  harness.Prepare(true);
+  harness.Send(PresentationChanged{.mode = PresentationMode::kFullscreen});
+  OfferFullscreen(harness, false);
+  EXPECT_TRUE(FullscreenShown(harness));
+  harness.ClearEffects();
+  harness.Send(Activate{.id = ControlId::kFullscreen});
+  ASSERT_EQ(Count<RequestPresentation>(harness), 1U);
+  EXPECT_EQ(LastOf<RequestPresentation>(harness)->mode,
+            PresentationMode::kInline);
+  harness.Send(PresentationChanged{.mode = PresentationMode::kInline});
+  EXPECT_FALSE(FullscreenShown(harness));
+}
+
+TEST(PresentationAvailability, OneModeDoesNotChangeTheOther) {
+  Harness harness;
+  harness.Prepare(true);
+  OfferFullscreen(harness, false);
+  EXPECT_FALSE(PipShown(harness));
+  OfferPictureInPicture(harness);
+  EXPECT_FALSE(FullscreenShown(harness));
+  EXPECT_TRUE(PipShown(harness));
+  harness.Send(PresentationAvailabilityChanged{
+      .mode = PresentationMode::kInline, .available = false});
+  EXPECT_FALSE(FullscreenShown(harness));
   EXPECT_TRUE(PipShown(harness));
 }
 

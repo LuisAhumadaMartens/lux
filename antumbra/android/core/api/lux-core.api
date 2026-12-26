@@ -1884,7 +1884,7 @@ public final class cat/lux/core/LuxUi : java/lang/AutoCloseable {
 	public final fun reportAdEvent (Lcat/lux/core/LuxUiProviderAdEvent;)V
 	public final fun reportContexts (Lcat/lux/core/LuxUiContexts;)V
 	public final fun reportGamut (Lcat/lux/LuxUiGamut;)V
-	public final fun reportPictureInPicture (Z)V
+	public final fun reportPresentationAvailable (Lcat/lux/LuxUiPresentation;Z)V
 	public final fun send (Lcat/lux/LuxUiIntent;)V
 	public final fun send (Lcat/lux/LuxUiIntent;I)V
 	public final fun send (Lcat/lux/LuxUiIntent;ID)V

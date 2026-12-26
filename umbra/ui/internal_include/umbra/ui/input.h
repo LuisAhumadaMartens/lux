@@ -152,7 +152,8 @@ struct PlayRejected {};
 struct PresentationChanged {
   PresentationMode mode = PresentationMode::kInline;
 };
-struct PictureInPictureAvailabilityChanged {
+struct PresentationAvailabilityChanged {
+  PresentationMode mode = PresentationMode::kInline;
   bool available = false;
 };
 struct AdBreakStarted {
@@ -206,7 +207,7 @@ using EngineEvent = std::variant<
     AdCountdownChanged, AdSkipAvailable, AdBreakEnded, LiveEdgeChanged,
     AdMarkersChanged, PictureChanged, CaptionsChanged, FrameLate,
     AnimationEnvironmentChanged, SystemMotionChanged,
-    PictureInPictureAvailabilityChanged>;
+    PresentationAvailabilityChanged>;
 
 struct RegisterControl {
   std::string name;

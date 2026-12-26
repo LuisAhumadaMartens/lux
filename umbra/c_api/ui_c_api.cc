@@ -1182,16 +1182,19 @@ lux_status lux_ui_notify_presentation(lux_ui_handle ui, uint32_t presentation) {
   return umbra::c_api::internal::PumpPlayer(resolved.ui->player);
 }
 
-lux_status lux_ui_report_picture_in_picture(lux_ui_handle ui,
-                                            uint32_t available) {
+lux_status lux_ui_report_presentation_available(lux_ui_handle ui,
+                                                uint32_t presentation,
+                                                uint32_t available) {
   const Resolved resolved = Resolve(ui);
   if (resolved.status != LUX_STATUS_OK) {
     return resolved.status;
   }
-  if (available > 1) {
+  const std::optional<umbra::ui::PresentationMode> mode =
+      ToPresentation(presentation);
+  if (!mode || *mode == umbra::ui::PresentationMode::kInline || available > 1) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
-  resolved.ui->driver->NotifyPictureInPictureAvailable(available == 1);
+  resolved.ui->driver->NotifyPresentationAvailable(*mode, available == 1);
   return umbra::c_api::internal::PumpPlayer(resolved.ui->player);
 }
 

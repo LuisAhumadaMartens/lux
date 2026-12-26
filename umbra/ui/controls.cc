@@ -183,8 +183,8 @@ void FillBuiltIn(const UiState& state, const UiConfig& config,
     }
     case ControlId::kFullscreen: {
       const bool fullscreen = Is<presentation::Fullscreen>(state.presentation);
-      view.visible = true;
-      view.enabled = true;
+      view.visible = state.fullscreen_available || fullscreen;
+      view.enabled = view.visible;
       view.pressed = fullscreen;
       view.label_key = "control.fullscreen";
       view.icon_token =

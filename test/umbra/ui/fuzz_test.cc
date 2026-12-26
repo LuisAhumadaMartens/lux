@@ -231,8 +231,10 @@ EngineEvent RandomEvent(Rng& rng) {
     case 25:
       return SystemMotionChanged{.reduced = rng.Below(2) == 0};
     case 26:
-      return PictureInPictureAvailabilityChanged{.available =
-                                                     rng.Below(3) != 0};
+      return PresentationAvailabilityChanged{
+          .mode = rng.Below(2) == 0 ? PresentationMode::kFullscreen
+                                    : PresentationMode::kPictureInPicture,
+          .available = rng.Below(3) != 0};
     default:
       return AdBreakEnded{};
   }

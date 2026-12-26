@@ -519,7 +519,7 @@ export declare class LuxUi extends EventTarget {
   dispatch(kind: LuxUiIntentKind, options?: LuxUiIntentOptions): void;
   dispatchKey(event: LuxUiKeyEvent | string): boolean;
   notifyPresentation(mode: LuxUiPresentationKind): void;
-  reportPictureInPicture(available: boolean): void;
+  reportPresentationAvailable(mode: LuxUiPresentationKind, available: boolean): void;
   reportGamut(gamut: LuxUiGamutKind): void;
   reportContexts(contexts: LuxUiContexts): void;
   reportAdEvent(event: LuxUiAdReport): void;

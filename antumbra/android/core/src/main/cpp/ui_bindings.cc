@@ -71,10 +71,11 @@ void UiNotifyPresentation(JNIEnv* env, jclass, jlong ui, jint presentation) {
                                         static_cast<uint32_t>(presentation)));
 }
 
-void UiReportPictureInPicture(JNIEnv* env, jclass, jlong ui,
-                              jboolean available) {
-  Check(env, lux_ui_report_picture_in_picture(ToUi(ui),
-                                              available == JNI_TRUE ? 1U : 0U));
+void UiReportPresentationAvailable(JNIEnv* env, jclass, jlong ui,
+                                   jint presentation, jboolean available) {
+  Check(env, lux_ui_report_presentation_available(
+                 ToUi(ui), static_cast<uint32_t>(presentation),
+                 available == JNI_TRUE ? 1U : 0U));
 }
 
 void UiReportGamut(JNIEnv* env, jclass, jlong ui, jint gamut) {
@@ -203,8 +204,8 @@ bool RegisterUiBindings(JNIEnv* env) {
       {"dispatchKey", "(J[B)Z", reinterpret_cast<void*>(&UiDispatchKey)},
       {"notifyPresentation", "(JI)V",
        reinterpret_cast<void*>(&UiNotifyPresentation)},
-      {"reportPictureInPicture", "(JZ)V",
-       reinterpret_cast<void*>(&UiReportPictureInPicture)},
+      {"reportPresentationAvailable", "(JIZ)V",
+       reinterpret_cast<void*>(&UiReportPresentationAvailable)},
       {"reportGamut", "(JI)V", reinterpret_cast<void*>(&UiReportGamut)},
       {"reportContexts", "(JIIIII)V",
        reinterpret_cast<void*>(&UiReportContexts)},

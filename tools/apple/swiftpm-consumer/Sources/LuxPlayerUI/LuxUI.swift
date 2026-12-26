@@ -361,8 +361,8 @@ public final class LuxUI {
         deliverFrame()
     }
 
-    public func reportPictureInPicture(_ available: Bool) throws {
-        try Self.check(lux_ui_report_picture_in_picture(handle, available ? 1 : 0))
+    public func reportPresentationAvailable(_ presentation: LuxUIPresentation, _ available: Bool) throws {
+        try Self.check(lux_ui_report_presentation_available(handle, presentation.rawValue, available ? 1 : 0))
         deliverFrame()
     }
 

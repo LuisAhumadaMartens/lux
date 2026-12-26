@@ -6,7 +6,7 @@ internal object LuxUiNative {
     @JvmStatic external fun dispatch(ui: Long, kind: Int, argument: Int, value: Double)
     @JvmStatic external fun dispatchKey(ui: Long, key: ByteArray): Boolean
     @JvmStatic external fun notifyPresentation(ui: Long, presentation: Int)
-    @JvmStatic external fun reportPictureInPicture(ui: Long, available: Boolean)
+    @JvmStatic external fun reportPresentationAvailable(ui: Long, presentation: Int, available: Boolean)
     @JvmStatic external fun reportGamut(ui: Long, gamut: Int)
     @JvmStatic external fun reportContexts(
         ui: Long,
@@ -45,7 +45,7 @@ internal interface LuxUiBindings {
     fun dispatch(ui: Long, kind: Int, argument: Int, value: Double)
     fun dispatchKey(ui: Long, key: ByteArray): Boolean
     fun notifyPresentation(ui: Long, presentation: Int)
-    fun reportPictureInPicture(ui: Long, available: Boolean)
+    fun reportPresentationAvailable(ui: Long, presentation: Int, available: Boolean)
     fun reportGamut(ui: Long, gamut: Int)
     fun reportContexts(ui: Long, scheme: Int, contrast: Int, density: Int, motion: Int, dynamicRange: Int)
     fun reportAdEvent(
@@ -78,8 +78,9 @@ internal object NativeUiBindings : LuxUiBindings {
 
     override fun notifyPresentation(ui: Long, presentation: Int) = LuxUiNative.notifyPresentation(ui, presentation)
 
-    override fun reportPictureInPicture(ui: Long, available: Boolean) =
-        LuxUiNative.reportPictureInPicture(ui, available)
+    override fun reportPresentationAvailable(ui: Long, presentation: Int, available: Boolean) =
+        LuxUiNative.reportPresentationAvailable(ui, presentation, available)
+
     override fun reportGamut(ui: Long, gamut: Int) = LuxUiNative.reportGamut(ui, gamut)
 
     override fun reportContexts(ui: Long, scheme: Int, contrast: Int, density: Int, motion: Int, dynamicRange: Int) =

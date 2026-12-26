@@ -54,8 +54,9 @@ lux_status lux_ui_report_contexts(
   return LUX_STATUS_UNSUPPORTED;
 }
 
-lux_status lux_ui_report_picture_in_picture(
-    [[maybe_unused]] lux_ui_handle ui, [[maybe_unused]] uint32_t available) {
+lux_status lux_ui_report_presentation_available(
+    [[maybe_unused]] lux_ui_handle ui, [[maybe_unused]] uint32_t presentation,
+    [[maybe_unused]] uint32_t available) {
   return LUX_STATUS_UNSUPPORTED;
 }
 

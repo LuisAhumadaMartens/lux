@@ -26,7 +26,9 @@ TEST(CApiUiUnsupportedTest, EveryFunctionReportsUnsupported) {
   EXPECT_EQ(lux_ui_dispatch_key(1, "m", 1, nullptr), LUX_STATUS_UNSUPPORTED);
   EXPECT_EQ(lux_ui_notify_presentation(1, LUX_UI_PRESENTATION_FULLSCREEN),
             LUX_STATUS_UNSUPPORTED);
-  EXPECT_EQ(lux_ui_report_picture_in_picture(1, 1U), LUX_STATUS_UNSUPPORTED);
+  EXPECT_EQ(lux_ui_report_presentation_available(
+                1, LUX_UI_PRESENTATION_PICTURE_IN_PICTURE, 1U),
+            LUX_STATUS_UNSUPPORTED);
   EXPECT_EQ(lux_ui_report_gamut(1, LUX_UI_GAMUT_DISPLAY_P3),
             LUX_STATUS_UNSUPPORTED);
   const lux_ui_contexts contexts{};

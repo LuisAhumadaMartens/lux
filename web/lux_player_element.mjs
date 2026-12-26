@@ -2935,7 +2935,7 @@ export class LuxPlayerElement extends HTMLElement {
     }
     this.#reportedPictureInPicture = available;
     try {
-      this.#ui.reportPictureInPicture?.(available);
+      this.#ui.reportPresentationAvailable?.("PICTURE_IN_PICTURE", available);
     } catch (error) {
       this.#reportUiError(error);
     }

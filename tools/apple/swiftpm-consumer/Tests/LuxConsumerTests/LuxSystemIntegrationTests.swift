@@ -507,6 +507,52 @@ final class LuxPictureInPictureTests: XCTestCase {
         XCTAssertEqual(offered(), false)
     }
 
+    func testADetachedModelStopsOfferingThePictureInPictureControl() throws {
+        let player = try LuxPlayer()
+        defer { try? player.close() }
+        let otherPlayer = try LuxPlayer()
+        defer { try? otherPlayer.close() }
+        let first = LuxUIModel(ui: try LuxUI(player: player))
+        let second = LuxUIModel(ui: try LuxUI(player: otherPlayer))
+        let harness = harness()
+        let pictureInPicture = harness.pictureInPicture()
+        let offered = { (model: LuxUIModel) in
+            player.drainEvents()
+            otherPlayer.drainEvents()
+            return model.viewModel.controls.items.first { $0.name == "pip" }?.visible
+        }
+
+        first.attach(pictureInPicture)
+        XCTAssertEqual(offered(first), true)
+
+        first.detach(pictureInPicture)
+        second.attach(pictureInPicture)
+        XCTAssertEqual(offered(first), false)
+        XCTAssertEqual(offered(second), true)
+
+        pictureInPicture.invalidate()
+        XCTAssertEqual(offered(first), false)
+        XCTAssertEqual(offered(second), false)
+    }
+
+    func testReportsWhetherFullscreenIsAvailable() throws {
+        let player = try LuxPlayer()
+        defer { try? player.close() }
+        let ui = try LuxUI(player: player)
+        let model = LuxUIModel(ui: ui)
+        let offered = { model.viewModel.controls.items.first { $0.name == "fullscreen" }?.visible }
+
+        player.drainEvents()
+        XCTAssertEqual(offered(), true)
+        model.reportPresentationAvailable(.fullscreen, false)
+        player.drainEvents()
+        XCTAssertEqual(offered(), false)
+        model.reportPresentationAvailable(.fullscreen, true)
+        player.drainEvents()
+        XCTAssertEqual(offered(), true)
+        XCTAssertThrowsError(try ui.reportPresentationAvailable(.inline, true))
+    }
+
     func testAnAttachedWindowPerformsItsEffectsWithoutTheApp() throws {
         let player = try LuxPlayer()
         defer { try? player.close() }

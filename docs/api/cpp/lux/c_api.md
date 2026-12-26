@@ -144,8 +144,8 @@ build without the UI module exports the same functions, and each of them
 returns `LUX_STATUS_UNSUPPORTED`.
 
 A renderer sends input with `lux_ui_dispatch` and `lux_ui_dispatch_key`, and
-reports the platform's presentation mode with `lux_ui_notify_presentation`, whether it can enter picture-in-picture with
-`lux_ui_report_picture_in_picture`, the widest colour gamut it shows with `lux_ui_report_gamut` and its scheme,
+reports the platform's presentation mode with `lux_ui_notify_presentation`, which modes it can enter with
+`lux_ui_report_presentation_available`, the widest colour gamut it shows with `lux_ui_report_gamut` and its scheme,
 contrast, density, motion and dynamic range with `lux_ui_report_contexts`. A host whose ad provider it runs itself
 reports that provider's events with `lux_ui_report_ad_event`. An
 application adds its own controls with `lux_ui_register_control` and changes
@@ -2094,15 +2094,23 @@ Returns `LUX_STATUS_INVALID_ARGUMENT` when `gamut` is not a `LUX_UI_GAMUT_*` val
 Returns `LUX_STATUS_INVALID_HANDLE` for an unknown or released UI handle, `LUX_STATUS_WRONG_THREAD` off the player's
 owner thread, and `LUX_STATUS_UNSUPPORTED` in a build without the UI module.
 
-\fn lux_status lux_ui_report_picture_in_picture(lux_ui_handle ui, uint32_t available)
-Reports whether the host can put the video into picture-in-picture.
+\fn lux_status lux_ui_report_presentation_available(lux_ui_handle ui, uint32_t presentation, uint32_t available)
+Reports whether the host can put the video into one presentation mode.
 
-`available` is 1 or 0. The `pip` control is shown only while the last report was 1 and `ui.pip.enabled` is on, and it
-is hidden during an ad break. A UI starts with picture-in-picture unavailable, so a renderer that never reports it shows
-no button. The host answers the `LUX_UI_EFFECT_REQUEST_PRESENTATION` effect that the button raises and reports the
-resulting mode with `lux_ui_notify_presentation`. Report again when the answer changes, for example after a new source.
+`presentation` is `LUX_UI_PRESENTATION_FULLSCREEN` or `LUX_UI_PRESENTATION_PICTURE_IN_PICTURE`, and `available` is 1
+or 0. Where `lux_ui_notify_presentation` says which mode the platform is in, this call says which modes it can enter.
+Each mode keeps its own answer, and the answer describes the host and not the media, so it outlives a change of source.
+Report again when the answer changes.
 
-Returns `LUX_STATUS_INVALID_ARGUMENT` when `available` is neither 0 nor 1. Returns `LUX_STATUS_INVALID_HANDLE` for an
+A UI starts with fullscreen available and picture-in-picture unavailable. The `fullscreen` control is hidden while
+fullscreen is unavailable, unless the platform is in fullscreen, where the control stays so that the viewer can leave.
+The `pip` control is shown only while picture-in-picture is available and `ui.pip.enabled` is on, and it is hidden
+during an ad break, so a renderer that never reports it shows no button. The report decides what the built-in controls
+offer and nothing else: an intent the host dispatches itself still raises `LUX_UI_EFFECT_REQUEST_PRESENTATION`, which
+the host answers and then confirms with `lux_ui_notify_presentation`.
+
+Returns `LUX_STATUS_INVALID_ARGUMENT` when `presentation` is `LUX_UI_PRESENTATION_INLINE`, which is always available,
+or not a `LUX_UI_PRESENTATION_*` value, and when `available` is neither 0 nor 1. Returns `LUX_STATUS_INVALID_HANDLE` for an
 unknown or released UI handle, `LUX_STATUS_WRONG_THREAD` off the player's owner thread, and `LUX_STATUS_UNSUPPORTED` in
 a build without the UI module.
 

@@ -141,7 +141,10 @@ export class FakeLuxUi extends EventTarget {
     this.calls.push(["presentation", mode]);
   }
 
-  reportPictureInPicture(available) {
+  reportPresentationAvailable(mode, available) {
+    if (mode !== "PICTURE_IN_PICTURE") {
+      return;
+    }
     this.pictureInPictureAvailable = available;
     const items = this.sections.controls?.items ?? [];
     if (items.some((item) => item.name === "pip" && item.visible !== available)) {

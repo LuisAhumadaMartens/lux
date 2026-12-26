@@ -1377,8 +1377,14 @@ void AnnounceChanges(const UiState& prev, UiState& next) {
   }
 }
 
-void ReducePipAvailability(UiState& next, const Input& input) {
-  if (const auto* changed = As<PictureInPictureAvailabilityChanged>(input)) {
+void ReducePresentationAvailability(UiState& next, const Input& input) {
+  const auto* changed = As<PresentationAvailabilityChanged>(input);
+  if (changed == nullptr) {
+    return;
+  }
+  if (changed->mode == PresentationMode::kFullscreen) {
+    next.fullscreen_available = changed->available;
+  } else if (changed->mode == PresentationMode::kPictureInPicture) {
     next.pip_available = changed->available;
   }
 }
@@ -1483,7 +1489,7 @@ Step Reduce(const UiState& previous, const UiConfig& config, Micros now_us,
   next.playback = ReducePlayback(previous.playback, view, in, fx);
   next.ad = ReduceAd(previous.ad, in);
   ReducePicture(next, in);
-  ReducePipAvailability(next, in);
+  ReducePresentationAvailability(next, in);
   next.scrub = ReduceScrub(previous.scrub, view, in, fx);
   next.menu =
       ReduceMenu(FollowMenuItems(previous.menu, previous, next), view, in, fx);

@@ -85,7 +85,8 @@ network or advertising type, calls the C ABI, links a binary, or depends on anot
 
 The UI tests serve [the test stream](../../../test/fixtures/apple_sample) from the test runner. On iPhone and iPad
 they go from the catalogue to playback, seek, change the audio language, enable captions, show the statistics, leave
-the player and open the log. On iPad the same flow enters and leaves Picture in Picture; the iPhone simulator has none.
+the player and open the log. On iPad the same flow enters Picture in Picture from the built-in control and leaves the
+player while the window is open; the iPhone simulator has none.
 They also enter fullscreen, rotate and leave it, and check that playback, the captions and the audio language carry
 over. On Apple TV they play a stream and return with the remote.
 
@@ -97,8 +98,6 @@ The conformance tests in the same target play the remote streams of the manifest
 
 These need work in the SDK, not in the app.
 
-- The SDK's controls have no Picture in Picture button
-  ([#2246](https://github.com/LuisAhumadaMartens/Lux/issues/2246)), so the app puts its own in the navigation bar.
 - Now Playing, automatic Picture in Picture and AirPlay have not been checked on a device.
 - There is no IMA product ([#214](https://github.com/LuisAhumadaMartens/Lux/issues/214)), so the app has no
   advertising tags.

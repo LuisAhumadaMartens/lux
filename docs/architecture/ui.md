@@ -209,10 +209,15 @@ PiP itself during a break, the machine records the fact and emits nothing.
 the runtime wires them, as for the other `UiConfig` fields.
 
 **The button.** `pip` is a built-in toggle control in the trailing slot. Capability detection belongs to the host,
-which reports the answer with `PictureInPictureAvailabilityChanged`. The control is visible only while the last report
-said available, `ui.pip.enabled` is on and no ad break is active, and it is enabled once playback is available.
-Activating it acts as `TogglePip`. A host that never reports availability, such as the desktop window, shows no
-button. The report describes the host rather than the media, so it outlives a change of source.
+which reports the answer for each mode with `PresentationAvailabilityChanged`. The control is visible only while the
+last report for picture-in-picture said available, `ui.pip.enabled` is on and no ad break is active, and it is enabled
+once playback is available. Activating it acts as `TogglePip`. A host that never reports availability, such as the
+desktop window, shows no button. The report describes the host and not the media, so it outlives a change of source.
+
+**Fullscreen availability.** The same event carries the answer for fullscreen, which starts available. While the host
+says it is unavailable the `fullscreen` control is hidden, unless the platform is in fullscreen, where the control
+stays so that the viewer can leave. The report for inline is ignored. Availability decides what the built-in controls
+offer: an intent that a host or a key dispatches still raises `RequestPresentation`, and the host answers it.
 
 ## Timers
 

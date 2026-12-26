@@ -145,8 +145,10 @@ public class LuxUi internal constructor(
         update()
     }
 
-    public fun reportPictureInPicture(available: Boolean) {
-        bindings.reportPictureInPicture(live(), available)
+    public fun reportPresentationAvailable(presentation: LuxUiPresentation, available: Boolean) {
+        val ui = live()
+        require(presentation != LuxUiPresentation.Inline) { "Inline presentation is always available" }
+        bindings.reportPresentationAvailable(ui, presentation.value.toInt(), available)
         update()
     }
 

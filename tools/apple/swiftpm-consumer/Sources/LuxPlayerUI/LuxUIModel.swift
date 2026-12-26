@@ -56,8 +56,8 @@ public final class LuxUIModel {
         drainEffects()
     }
 
-    public func reportPictureInPicture(_ available: Bool) {
-        try? ui.reportPictureInPicture(available)
+    public func reportPresentationAvailable(_ presentation: LuxUIPresentation, _ available: Bool) {
+        try? ui.reportPresentationAvailable(presentation, available)
         drainEffects()
     }
 
@@ -117,6 +117,8 @@ public final class LuxUIModel {
         guard pictureInPicture === adapter else { return }
         pictureInPicture = nil
         adapter.activeDidChange = nil
+        adapter.availabilityDidChange = nil
+        reportPresentationAvailable(.pictureInPicture, false)
         if viewModel.modes.presentation == LuxUIModel.pictureInPicturePresentation {
             reconcilePictureInPictureAfterViewUpdate()
         }

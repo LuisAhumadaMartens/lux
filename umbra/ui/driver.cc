@@ -74,9 +74,10 @@ void UiDriver::NotifyPresentation(PresentationMode mode) {
   Dispatch(EngineEvent{PresentationChanged{.mode = mode}});
 }
 
-void UiDriver::NotifyPictureInPictureAvailable(bool available) {
-  Dispatch(
-      EngineEvent{PictureInPictureAvailabilityChanged{.available = available}});
+void UiDriver::NotifyPresentationAvailable(PresentationMode mode,
+                                           bool available) {
+  Dispatch(EngineEvent{
+      PresentationAvailabilityChanged{.mode = mode, .available = available}});
 }
 
 void UiDriver::SetDefaultSeekMode(DefaultSeekMode mode) {
