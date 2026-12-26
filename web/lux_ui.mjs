@@ -446,6 +446,19 @@ export class LuxUi extends EventTarget {
     this.finish(this.module._lux_ui_notify_presentation(this.handle, resolved), "UI presentation");
   }
 
+  reportPresentationAvailable(mode, available) {
+    this.ensureLive();
+    const resolved = resolveName(LuxUiPresentation, mode, "presentation mode");
+    if (typeof available !== "boolean") {
+      throw new TypeError("Presentation availability must be a boolean");
+    }
+    const module = this.module;
+    if (typeof module._lux_ui_report_presentation_available !== "function") {
+      throw new LuxBindingError(statusUnsupported, "UI presentation availability");
+    }
+    this.finish(module._lux_ui_report_presentation_available(this.handle, resolved, available ? 1 : 0), "UI presentation availability");
+  }
+
   reportGamut(gamut) {
     this.ensureLive();
     const resolved = resolveName(LuxUiGamut, gamut, "gamut");

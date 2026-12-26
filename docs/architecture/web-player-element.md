@@ -39,7 +39,7 @@ running. The element never creates or disposes a player.
 | `lang` | Selects the interface language from the shared UI string catalogue. The requested locale determines direction even when strings fall back to English. Right-to-left locales mirror menus and the control bar. Set `ui.controls.rtl_layout` to `menus-only` to keep the bar left to right. Changing the locale direction creates a new UI. |
 | `cueMarkers` | Times in seconds drawn as markers on the seek bar. |
 | `statsExtras` | Extra rows for the statistics overlay, such as the output path and WASM variant. |
-| `labels` | Overrides the shared menu labels for captions, captions off and speed, as well as the statistics and picture-in-picture controls and the rotate hint. |
+| `labels` | Overrides the shared menu labels for captions, captions off and speed, as well as the statistics button, the picture-in-picture control and the rotate hint. |
 | `fullscreenMode`, `requestFullscreen()`, `exitFullscreen()` | The fullscreen mode in use or about to be used, and the calls that enter and leave it. See Fullscreen and picture-in-picture below. |
 | `videoElement`, `canvasElement` | The media surfaces for an output path to attach to. |
 | `adContainer` | The element an ad SDK draws in, above the controls. It takes pointer events only while it has the `data-active` attribute, and while an ad break is active it ends above the ad band and the control bar. See [IMA client-side ads on the web](../guides/ima-ads-web.md). |
@@ -546,11 +546,12 @@ requests `SKIP_AD`, `AD_PAUSE` and `AD_RESUME` to that provider.
 
 ### Picture-in-picture
 
-The picture-in-picture button, `pip-button`, is custom chrome that sends `TOGGLE_PIP`. On the MSE path, where the
-`<video>` element is the output, it is shown when `ui.pip.enabled` is on and `document.pictureInPictureEnabled` is
-true. The video element's `disablePictureInPicture` follows the same test, so the browser's own button is available
-only when the setting is on. On the WebCodecs path, where the canvas is the output, it is shown when `ui.pip.enabled`
-is on and the browser has
+The picture-in-picture button, `pip-button`, is the built-in `pip` control. The element reports whether the browser can
+enter picture-in-picture with `reportPresentationAvailable`, and the control is hidden during an ad break. On the MSE path,
+where the `<video>` element is the output, the answer is yes when `ui.pip.enabled` is on and
+`document.pictureInPictureEnabled` is true. The video element's `disablePictureInPicture` follows the same test, so the browser's own button is available
+only when the setting is on. On the WebCodecs path, where the canvas is the output, the answer is yes when
+`ui.pip.enabled` is on and the browser has
 [Document Picture-in-Picture](https://wicg.github.io/document-picture-in-picture/), as
 [ADR-0040](../adr/0040-fullscreen-and-picture-in-picture.md) decides.
 
@@ -602,10 +603,9 @@ The real-device check belongs to the checklist in #22.
 
 The shared Settings menu provides the Captions and Speed submenus. Captions appears when a subtitle or caption track
 is present. The shared keyboard map handles `c`, so turning captions back on restores the last selected track.
-The statistics and picture-in-picture buttons sit before the machine's trailing controls. Tab reaches those buttons
-when they are visible. On the TV layout, Left and Right include the visible buttons in the toolbar's focus order,
-Up moves from either button to the enabled seek bar, and Enter activates the focused button. The statistics button
-has its own Lux drawing, which a theme cannot replace.
+The statistics button sits before the machine's trailing controls. Tab reaches it when it is visible. On the TV
+layout, Left and Right include it in the toolbar's focus order, Up moves from it to the enabled seek bar, and Enter
+activates it. It has its own Lux drawing, which a theme cannot replace.
 
 The volume slider draws its own track in the colours of the seek bar, filled up to the set level from the side that
 the control bar starts on.

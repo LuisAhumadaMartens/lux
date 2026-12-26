@@ -41,6 +41,7 @@
               "grow": false,
               "controls": [
                 "settings",
+                "pip",
                 "fullscreen",
                 "cast"
               ]

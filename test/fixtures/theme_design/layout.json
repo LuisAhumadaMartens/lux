@@ -8,7 +8,7 @@
       "classes": ["desktop"],
       "slots": {
         "leading": ["play_pause", "mute", "volume", "live"],
-        "trailing": ["settings", "fullscreen"]
+        "trailing": ["settings", "pip", "fullscreen"]
       },
       "rest": "trailing",
       "regions": {

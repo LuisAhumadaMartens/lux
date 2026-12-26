@@ -385,7 +385,7 @@ TEST(ThemeLayoutView,
   }
   EXPECT_EQ(names,
             (std::vector<std::string>{"play_pause", "mute", "volume", "live",
-                                      "settings", "fullscreen", "cast",
+                                      "settings", "pip", "fullscreen", "cast",
                                       "seek_bar", "ad_learn_more", "skip_ad"}));
 }
 

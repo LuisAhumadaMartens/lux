@@ -451,6 +451,36 @@
         }
       }
     },
+    "control.pip": {
+      "comment": "Accessible label for the picture-in-picture control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picture in picture"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Картинка в картинке"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Píçtúré íñ píçtúré ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Picture in picture]"
+          }
+        }
+      }
+    },
     "control.play": {
       "comment": "Accessible label for the play control.",
       "extractionState": "manual",

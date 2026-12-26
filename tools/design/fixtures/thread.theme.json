@@ -95,6 +95,7 @@
         ],
         "trailing": [
           "settings",
+          "pip",
           "fullscreen"
         ]
       },

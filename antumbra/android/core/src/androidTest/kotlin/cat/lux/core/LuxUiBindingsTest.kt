@@ -90,6 +90,13 @@ class LuxUiBindingsTest {
                     for (gamut in LuxUiGamut.entries) {
                         ui.reportGamut(gamut)
                     }
+                    assertEquals(false, requireNotNull(ui.controls.value["pip"]).visible)
+                    ui.reportPresentationAvailable(LuxUiPresentation.PictureInPicture, true)
+                    assertEquals(true, requireNotNull(ui.controls.value["pip"]).visible)
+                    assertEquals(true, requireNotNull(ui.controls.value["fullscreen"]).visible)
+                    ui.reportPresentationAvailable(LuxUiPresentation.Fullscreen, false)
+                    assertEquals(false, requireNotNull(ui.controls.value["fullscreen"]).visible)
+                    ui.reportPresentationAvailable(LuxUiPresentation.Fullscreen, true)
                     ui.reportContexts(
                         LuxUiContexts(
                             scheme = LuxUiScheme.Light,

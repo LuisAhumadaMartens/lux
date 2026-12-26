@@ -130,6 +130,20 @@
           "icon_token": "icon.settings"
         },
         {
+          "control_id": 10,
+          "name": "pip",
+          "kind": "toggle_button",
+          "role": "button",
+          "slot": "trailing",
+          "visible": false,
+          "enabled": false,
+          "focusable": false,
+          "pressed": false,
+          "expanded": null,
+          "label_key": "control.pip",
+          "icon_token": "icon.pip"
+        },
+        {
           "control_id": 6,
           "name": "fullscreen",
           "kind": "toggle_button",

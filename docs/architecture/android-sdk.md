@@ -99,6 +99,7 @@ of the [UI projection](ui-projection.md). It is the Android counterpart of the w
 | `send(intent, argument, value)`, `dispatchKey(name)` | Input, with the generated `LuxUiIntent` kinds and the shared keyboard map |
 | `effects`, `listener` | Host effects, such as a fullscreen request or a custom control activation, in order |
 | `notifyPresentation(mode)` | The presentation mode that the platform reached |
+| `reportPresentationAvailable(mode, available)` | Whether the host can enter fullscreen or picture-in-picture. The `pip` control is shown only after the application reports it available, and the SDK does not report it itself |
 | `registerControl`, `updateControl` | Application controls |
 | `reportContexts`, `reportGamut` | The colour scheme, contrast, density, motion, dynamic range and gamut of the host, for the theme |
 | `reportAdEvent` | What a provider that the host runs observed, so that the machine enters and leaves ad mode |

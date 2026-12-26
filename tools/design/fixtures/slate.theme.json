@@ -360,6 +360,7 @@
         ],
         "trailing": [
           "settings",
+          "pip",
           "fullscreen"
         ]
       },

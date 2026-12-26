@@ -577,6 +577,7 @@
         ],
         "trailing": [
           "settings",
+          "pip",
           "fullscreen"
         ]
       },
@@ -631,6 +632,7 @@
         ],
         "trailing": [
           "mute",
+          "pip",
           "fullscreen"
         ],
         "leading": [

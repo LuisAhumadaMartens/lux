@@ -85,8 +85,8 @@ final class SmokeTests: XCTestCase {
         XCTAssertFalse(element(app, "lux.menu").exists)
     }
 
-    private func enterAndLeavePictureInPicture(_ app: XCUIApplication) throws {
-        let button = app.buttons["sample.pip"]
+    private func enterPictureInPicture(_ app: XCUIApplication) throws {
+        let button = element(app, "lux.control.pip")
         guard button.waitForExistence(timeout: 5) else {
             XCTAssertNotEqual(UIDevice.current.userInterfaceIdiom, .pad, "iPad offers Picture in Picture")
             return
@@ -103,8 +103,6 @@ final class SmokeTests: XCTestCase {
         button.tap()
         XCTAssertTrue(controls.waitForNonExistence(timeout: 15), "Lux's controls are suspended")
         waitForPlayback(app, "playback in Picture in Picture") { $0.state == "playing" && $0.position > before + 1 }
-        button.tap()
-        XCTAssertTrue(controls.waitForExistence(timeout: 15), "Lux's controls return")
     }
 
     func testCatalogueToPlaybackAndBack() async throws {
@@ -140,10 +138,14 @@ final class SmokeTests: XCTestCase {
         waitForPlayback(app, "captions") { $0.captions == "en" && $0.position > seeked + 1 }
 
         XCTAssertTrue(element(app, "sample.airplay").exists)
-        try enterAndLeavePictureInPicture(app)
 
         tap(app, "sample.statistics")
         XCTAssertTrue(element(app, "sample.statistics.overlay").waitForExistence(timeout: 10))
+        XCTAssertEqual(report(in: app)?.error, "")
+        tap(app, "sample.statistics")
+        XCTAssertTrue(element(app, "sample.statistics.overlay").waitForNonExistence(timeout: 10))
+
+        try enterPictureInPicture(app)
         XCTAssertEqual(report(in: app)?.error, "")
 
         app.navigationBars.buttons.element(boundBy: 0).tap()

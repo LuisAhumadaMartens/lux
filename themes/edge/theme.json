@@ -256,7 +256,7 @@
       "classes": ["desktop", "mobile", "tv"],
       "slots": {
         "leading": ["play_pause", "mute", "volume", "live"],
-        "trailing": ["settings", "fullscreen"]
+        "trailing": ["settings", "pip", "fullscreen"]
       },
       "rest": "trailing",
       "regions": {
@@ -280,7 +280,7 @@
       "slots": {
         "centre": ["play_pause"],
         "top_trailing": ["settings"],
-        "trailing": ["mute", "fullscreen"],
+        "trailing": ["mute", "pip", "fullscreen"],
         "leading": ["live"]
       },
       "rest": "top_trailing",
