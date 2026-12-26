@@ -37,7 +37,7 @@ gtest_discover_tests(lux_c_api_consumer
 if(TARGET umbra::player_ui)
   target_sources(lux_c_api_consumer PRIVATE
     c_api_caption_test.cc c_api_theme_test.cc c_api_ui_consumer.c
-    c_api_ui_test.cc)
+    c_api_ui_test.cc theme_guide_sample.c)
   target_link_libraries(lux_c_api_consumer PRIVATE
     umbra::theme umbra::ui lux::design_tokens)
   target_include_directories(lux_c_api_consumer PRIVATE

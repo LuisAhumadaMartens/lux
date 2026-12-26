@@ -103,16 +103,6 @@ absl::StatusOr<MediaTime> StartOf(const EncodedSample& sample) {
   return *start;
 }
 
-MediaTime EndOf(const EncodedSample& sample, MediaTime start) {
-  const std::optional<TimeDelta> duration =
-      ToTimeDelta(sample.duration, Rounding::kNearest);
-  if (!duration.has_value() || !duration->is_finite() ||
-      *duration <= TimeDelta::Zero()) {
-    return start;
-  }
-  return start + *duration;
-}
-
 TimeDelta DurationOf(const EncodedSample& sample) {
   const std::optional<TimeDelta> duration =
       ToTimeDelta(sample.duration, Rounding::kNearest);
@@ -178,9 +168,17 @@ absl::StatusOr<Staged> Convert(const Track& track, const EncodedSample& sample,
   if (!buffer.ok()) {
     return buffer.status();
   }
-  return Staged{.buffer = *std::move(buffer),
-                .start = *start,
-                .end = EndOf(sample, *start)};
+  MediaTime end = *start;
+  if (track.type == StreamType::kVideo) {
+    const MediaTime presentation_end = PresentationEndOf(buffer->get());
+    if (presentation_end.is_finite() && presentation_end > *start) {
+      end = presentation_end;
+    }
+  } else if (const TimeDelta duration = DurationOf(sample);
+             duration.is_finite()) {
+    end = *start + duration;
+  }
+  return Staged{.buffer = *std::move(buffer), .start = *start, .end = end};
 }
 
 absl::StatusOr<PreparedWrite> PrepareWrite(
@@ -1069,6 +1067,8 @@ bool SampleBufferPlayerChangesInPlace(const StreamInfo& from,
 absl::StatusOr<std::unique_ptr<Player>> CreateSampleBufferPlayer(
     const PlayerConfig& config, std::shared_ptr<PlayerCallbacks> callbacks,
     SampleBufferPlayerDependencies dependencies) {
+  dependencies.options.enqueue_ahead =
+      config.enqueue_ahead.value_or(dependencies.options.enqueue_ahead);
   if (absl::Status status = ValidateConfig(config, callbacks, dependencies);
       !status.ok()) {
     return status;
