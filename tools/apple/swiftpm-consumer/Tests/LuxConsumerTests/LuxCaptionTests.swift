@@ -439,6 +439,9 @@ final class LuxCaptionPlaybackTests: XCTestCase {
         XCTAssertEqual(overlay.frame, view.bounds)
         XCTAssertEqual(overlay.cueFrames.count, 1)
         XCTAssertTrue(view.layer.sublayers?.first is AVSampleBufferDisplayLayer)
+        XCTAssertFalse(overlay.isHidden)
+        view.captionsSuspended = true
+        XCTAssertTrue(overlay.isHidden)
 
         XCTAssertEqual(lux_text_track_set_mode(track, UInt32(LUX_TEXT_TRACK_HIDDEN)), LUX_STATUS_OK)
         captions.refresh()
@@ -448,6 +451,9 @@ final class LuxCaptionPlaybackTests: XCTestCase {
         XCTAssertEqual(lux_text_track_set_mode(track, UInt32(LUX_TEXT_TRACK_SHOWING)), LUX_STATUS_OK)
         try await wait(for: painted)
         XCTAssertNotNil(captions.overlay?.superview)
+        XCTAssertEqual(captions.overlay?.isHidden, true)
+        view.captionsSuspended = false
+        XCTAssertEqual(captions.overlay?.isHidden, false)
         view.player = nil
         XCTAssertNil(view.captions)
         XCTAssertFalse(view.subviews.contains { $0 is LuxCaptionOverlayView })

@@ -106,14 +106,17 @@ final class LuxPresentationRoutingTests: XCTestCase {
 
 final class LuxPlayerStageTests: XCTestCase {
     @MainActor
-    private func makeStage() throws -> (LuxPlayer, LuxUIModel, LuxPlayerStage<AdProbe>) {
+    private func makeStage(
+        allowsPictureInPicture: Bool = false
+    ) throws -> (LuxPlayer, LuxUIModel, LuxPlayerStage<AdProbe>) {
         let player = try LuxPlayer()
         let ui = try LuxUI(player: player, layout: .mobile)
         let model = LuxUIModel(ui: ui, messages: LuxUIMessages(locale: Locale(identifier: "en")))
         model.send(.showControls)
         let stage = LuxPlayerStage(
             player: player, model: model, icons: LuxUIIcons(bundle: .module), density: .tablet,
-            overrides: DesignTokens.Overrides(), remote: nil, adLayer: AdProbe())
+            overrides: DesignTokens.Overrides(), remote: nil, allowsPictureInPicture: allowsPictureInPicture,
+            adLayer: AdProbe())
         return (player, model, stage)
     }
 
@@ -139,6 +142,43 @@ final class LuxPlayerStageTests: XCTestCase {
     @MainActor
     private func video(in view: UIView) throws -> LuxVideoUIView {
         try XCTUnwrap(descendants(of: view).compactMap { $0 as? LuxVideoUIView }.first)
+    }
+
+    @MainActor
+    func testPictureInPictureIsSetUpOnlyWhenTheAppAllowsIt() throws {
+        for allowed in [false, true] {
+            let (player, _, stage) = try makeStage(allowsPictureInPicture: allowed)
+            let controller = LuxPlayerStageController(rootView: stage)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            window.rootViewController = controller
+            window.isHidden = false
+            defer { window.isHidden = true }
+            settle(controller.view)
+            XCTAssertEqual(try video(in: controller.view).pictureInPicture != nil, allowed)
+            withExtendedLifetime(player) {}
+        }
+    }
+
+    @MainActor
+    func testTheCaptionOverlayIsSuspendedWhileInPictureInPicture() throws {
+        let (player, model, stage) = try makeStage()
+        let controller = LuxPlayerStageController(rootView: stage)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        settle(controller.view)
+        let view = try video(in: controller.view)
+        XCTAssertFalse(view.captionsSuspended)
+
+        model.notifyPresentation(.pictureInPicture)
+        settle(controller.view)
+        XCTAssertTrue(view.captionsSuspended)
+
+        model.notifyPresentation(.inline)
+        settle(controller.view)
+        XCTAssertFalse(view.captionsSuspended)
+        withExtendedLifetime(player) {}
     }
 
     @MainActor

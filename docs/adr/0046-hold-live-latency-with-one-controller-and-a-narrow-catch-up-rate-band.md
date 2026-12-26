@@ -88,7 +88,8 @@ The manifest may narrow the app's catch-up band but never widen it.
 
 ### Clock
 
-- DASH uses `UTCTiming`.
+- DASH uses `UTCTiming`. [ADR-0084](0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md) defines how the synchronised clock, and not the edge, measures latency
+  when `availabilityTimeOffset` makes segments available early.
 - HLS measures latency against the playlist's live edge. `EXT-X-PROGRAM-DATE-TIME` skew is a diagnostic only, until
   it is shown to be reliable enough to drive catch-up.
 

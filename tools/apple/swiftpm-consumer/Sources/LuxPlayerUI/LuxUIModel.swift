@@ -11,6 +11,7 @@ public final class LuxUIModel {
     public internal(set) var controlBarHeight: CGFloat = 0
     public var effectHandler: ((LuxUIEffect) -> Void)?
     @ObservationIgnored weak var presentationHost: (any LuxPresentationHost)?
+    @ObservationIgnored private weak var pictureInPicture: LuxPictureInPicture?
     @ObservationIgnored public let messages: LuxUIMessages
     @ObservationIgnored private let ui: LuxUI
     @ObservationIgnored private var observer: UUID?
@@ -99,7 +100,39 @@ public final class LuxUIModel {
         }
     }
 
+    func attach(_ adapter: LuxPictureInPicture) {
+        pictureInPicture = adapter
+        connect(adapter)
+        if adapter.isActive {
+            reconcilePictureInPictureAfterViewUpdate()
+        }
+    }
+
+    func detach(_ adapter: LuxPictureInPicture) {
+        guard pictureInPicture === adapter else { return }
+        pictureInPicture = nil
+        adapter.activeDidChange = nil
+        if viewModel.modes.presentation == LuxUIModel.pictureInPicturePresentation {
+            reconcilePictureInPictureAfterViewUpdate()
+        }
+    }
+
+    private func reconcilePictureInPictureAfterViewUpdate() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let wasInPictureInPicture = viewModel.modes.presentation == Self.pictureInPicturePresentation
+            let isInPictureInPicture = pictureInPicture?.isActive == true
+            if wasInPictureInPicture != isInPictureInPicture {
+                notifyPresentation(isInPictureInPicture ? .pictureInPicture : .inline)
+            }
+        }
+    }
+
     func deliver(_ effect: LuxUIEffect) {
+        let ownsPictureInPicture = pictureInPicture != nil
+        if let pictureInPicture, perform(effect, with: pictureInPicture) {
+            return
+        }
         if let presentationHost {
             switch effect {
             case .requestPresentation(let presentation) where presentation != .pictureInPicture:
@@ -108,7 +141,7 @@ public final class LuxUIModel {
                     break
                 }
                 presentationHost.present(presentation)
-                if !inPictureInPicture {
+                if !inPictureInPicture || ownsPictureInPicture {
                     return
                 }
             case .backToApp where presentationHost.isFullscreen:

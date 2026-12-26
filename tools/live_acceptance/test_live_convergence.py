@@ -1,7 +1,7 @@
 import unittest
 
 from live_acceptance import CheckFailed
-from live_convergence import SCENARIOS, check_convergence, settings
+from live_convergence import LL_DASH_EDGE_LEAD_MS, SCENARIOS, check_convergence, settings
 
 SECOND = 1_000_000_000
 
@@ -105,6 +105,37 @@ class ConvergenceTest(unittest.TestCase):
     def test_a_latency_that_drifts_at_normal_speed_fails(self):
         samples = frames(7 * SECOND, 6 * SECOND, drift_ns=SECOND // 2)
         self.assertIn("drifts", self.fails(samples=samples))
+
+    def test_a_clock_measured_latency_must_settle_at_the_target(self):
+        behind = SCENARIOS["ll-dash-behind"]
+        records = playback(behind, 1_030_000)
+        result = check_convergence(behind, records, frames(5 * SECOND, 3 * SECOND + SECOND // 5))
+        self.assertEqual(result["final_ns"], 3 * SECOND + SECOND // 5)
+        short = frames(3 * SECOND, SECOND + SECOND // 2)
+        self.assertIn("within 500 ms of the 3000 ms target",
+                      self.fails(records=records, samples=short, scenario=behind))
+        late = frames(5 * SECOND, 3 * SECOND + (3 * SECOND) // 5)
+        self.assertIn("within 500 ms of the 3000 ms target",
+                      self.fails(records=records, samples=late, scenario=behind))
+
+    def test_an_edge_measured_latency_has_no_absolute_check(self):
+        for name in ("hls-behind", "hls-ahead"):
+            with self.subTest(name=name):
+                self.assertIsNone(SCENARIOS[name].tolerance_ms)
+                self.assertEqual(SCENARIOS[name].edge_lead_ms, 0)
+
+    def test_a_start_behind_an_early_edge_is_off_target_wherever_the_edge_is(self):
+        segment_ms = 2000
+        self.assertEqual(LL_DASH_EDGE_LEAD_MS, 1800)
+        for name in ("ll-dash-behind", "ll-dash-ahead"):
+            with self.subTest(name=name):
+                scenario = SCENARIOS[name]
+                nearest = scenario.start_ms - scenario.edge_lead_ms
+                farthest = nearest + segment_ms
+                if scenario.behind:
+                    self.assertGreaterEqual(nearest - scenario.target_ms, 500)
+                else:
+                    self.assertGreaterEqual(scenario.target_ms - farthest, 500)
 
     def test_each_scenario_starts_off_target_with_its_own_start_setting(self):
         for name, scenario in SCENARIOS.items():

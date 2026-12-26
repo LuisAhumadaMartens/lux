@@ -888,6 +888,11 @@
       "type": "enum",
       "url": "reference/settings/playback/#playback.display.rate_match"
     },
+    "playback.enqueue_ahead_ms": {
+      "default": 500,
+      "type": "integer",
+      "url": "reference/settings/playback/#playback.enqueue_ahead_ms"
+    },
     "playback.lifecycle.pause_on_stop": {
       "default": true,
       "type": "boolean",

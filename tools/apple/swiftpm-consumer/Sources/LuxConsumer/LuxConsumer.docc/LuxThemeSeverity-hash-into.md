@@ -1,0 +1,3 @@
+# ``LuxConsumer/LuxThemeSeverity/hash(into:)``
+
+Adds the value to a hasher.

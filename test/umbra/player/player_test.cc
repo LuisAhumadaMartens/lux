@@ -260,6 +260,29 @@ TEST_F(PlayerTest, DisplayRateMatchingAppliesAtLoadAndWhilePlaying) {
   EXPECT_TRUE(Fake()->DisplayUpdates().empty());
 }
 
+TEST_F(PlayerTest, TheEnqueueAheadSettingAppliesAtTheNextLoad) {
+  Create();
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->Config().enqueue_ahead,
+            std::optional(penumbra::TimeDelta::FromMilliseconds(500)));
+
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("playback.enqueue_ahead_ms", std::int64_t{2000})
+                     .has_value());
+  });
+  EXPECT_EQ(Fake()->Config().enqueue_ahead,
+            std::optional(penumbra::TimeDelta::FromMilliseconds(500)));
+
+  SetSrc("https://example.test/b.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->Config().enqueue_ahead,
+            std::optional(penumbra::TimeDelta::FromMilliseconds(2000)));
+}
+
 TEST_F(PlayerTest, HdrDisplaySettingsApplyAtTheNextLoad) {
   Create();
   SetSrc("https://example.test/a.mp4");
@@ -1062,7 +1085,8 @@ pipeline::LiveTimeline LiveWindow(int64_t start_s, int64_t edge_s) {
           .min_rate = 0.97,
           .max_rate = 1.03,
           .edge_step = penumbra::TimeDelta::FromSeconds(2),
-          .segment_duration = penumbra::TimeDelta::FromSeconds(2)};
+          .segment_duration = penumbra::TimeDelta::FromSeconds(2),
+          .clock_position = std::nullopt};
 }
 
 void DescribeLive(pipeline::test::SourceControl& source) {
