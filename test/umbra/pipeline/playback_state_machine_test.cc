@@ -434,7 +434,8 @@ class MachineTest : public ::testing::Test {
             .min_rate = 0.97,
             .max_rate = 1.03,
             .edge_step = penumbra::TimeDelta::FromSeconds(2),
-            .segment_duration = penumbra::TimeDelta::FromSeconds(2)};
+            .segment_duration = penumbra::TimeDelta::FromSeconds(2),
+            .clock_position = std::nullopt};
   }
 
   void LoadLive(const LivePolicy& policy = {}) {
@@ -1501,6 +1502,22 @@ TEST_F(MachineTest, ThePlayerIsCreatedWithTheAudioSessionSettings) {
   EXPECT_FALSE(Fake()->Config().audio_session.resume_after_interruption);
   EXPECT_FALSE(Fake()->Config().audio_session.pause_on_route_loss);
   EXPECT_TRUE(Fake()->AudioSessionUpdates().empty());
+}
+
+TEST_F(MachineTest, ThePlayerIsCreatedWithTheEnqueueAhead) {
+  Create();
+  Do([this] {
+    machine_->SetEnqueueAhead(penumbra::TimeDelta::FromMilliseconds(1500));
+  });
+  Load();
+  Open();
+  EXPECT_EQ(Fake()->Config().enqueue_ahead,
+            std::optional(penumbra::TimeDelta::FromMilliseconds(1500)));
+}
+
+TEST_F(MachineTest, AnUnsetEnqueueAheadLeavesThePortDefault) {
+  ToReady();
+  EXPECT_FALSE(Fake()->Config().enqueue_ahead.has_value());
 }
 
 TEST_F(MachineTest, AudioSessionSettingChangesReachAnOpenPlayerOnce) {
@@ -6624,6 +6641,105 @@ TEST_F(LiveCatchUpTest, TheEdgeEstimateGrowsBetweenPublishedSteps) {
   }
   EXPECT_EQ(PortRate(), 1.0);
   EXPECT_TRUE(SeeksAfterJoin().empty());
+}
+
+class LiveClockPositionTest : public LiveCatchUpTest {
+ protected:
+  static LiveTimeline EarlyWindow(int64_t edge_ms, int64_t clock_ms) {
+    LiveTimeline timeline = Window(0, 0);
+    timeline.edge = MediaTime::FromMilliseconds(edge_ms);
+    timeline.clock_position = MediaTime::FromMilliseconds(clock_ms);
+    return timeline;
+  }
+
+  void ToEarlyLivePlayingAt(int64_t position_ms) {
+    config_.on_metric = [this](const observability::MetricsEvent& event) {
+      if (const auto* sample =
+              std::get_if<observability::LiveLatencySample>(&event)) {
+        latencies_.push_back(sample->latency_ms);
+      }
+    };
+    LoadLive();
+    source_->description.live = EarlyWindow(20000, 18200);
+    source_->description.start_position =
+        MediaTime::FromMilliseconds(position_ms);
+    source_->first_sample_ms = position_ms;
+    Open();
+    Preroll();
+    Pull();
+    StartPlayback();
+    PortState(PlayerState::kPresenting);
+    SetMediaTime(position_ms);
+    Tick();
+    Pull();
+    latencies_.clear();
+  }
+
+  std::vector<std::int64_t> latencies_;
+};
+
+TEST_F(LiveClockPositionTest, TheTargetIsHeldBehindTheClockAndNotTheEdge) {
+  ToEarlyLivePlayingAt(12200);
+  for (int i = 0; i < 6; ++i) {
+    Advance(250);
+  }
+  EXPECT_EQ(PortRate(), 1.0);
+  EXPECT_EQ(CatchUpRate(), 1.0);
+  EXPECT_TRUE(SeeksAfterJoin().empty());
+  ASSERT_FALSE(latencies_.empty());
+  for (const std::int64_t latency : latencies_) {
+    EXPECT_NEAR(static_cast<double>(latency), 6000.0, 250.0);
+  }
+}
+
+TEST_F(LiveClockPositionTest, APlayheadTheTargetBehindTheEdgeSlowsDown) {
+  ToEarlyLivePlayingAt(14000);
+  Advance(250);
+  EXPECT_NEAR(PortRate(), 0.97, 1e-9);
+  EXPECT_TRUE(SeeksAfterJoin().empty());
+  ASSERT_FALSE(latencies_.empty());
+  EXPECT_NEAR(static_cast<double>(latencies_.back()), 4200.0, 250.0);
+}
+
+TEST_F(LiveClockPositionTest, EachPublishedClockRestartsTheEstimate) {
+  ToEarlyLivePlayingAt(12200);
+  for (int second = 1; second <= 4; ++second) {
+    for (int i = 0; i < 4; ++i) {
+      Advance(250);
+    }
+    const int64_t clock_ms = 18200 + (second * 1000);
+    PublishLive(EarlyWindow(((clock_ms + 1800) / 2000) * 2000, clock_ms));
+  }
+  Advance(250);
+  EXPECT_EQ(PortRate(), 1.0);
+  EXPECT_TRUE(SeeksAfterJoin().empty());
+  ASSERT_FALSE(latencies_.empty());
+  for (const std::int64_t latency : latencies_) {
+    EXPECT_NEAR(static_cast<double>(latency), 6000.0, 250.0);
+  }
+}
+
+TEST_F(LiveClockPositionTest, TheLatenciesAndTheSeekToLiveUseTheClock) {
+  ToEarlyLivePlayingAt(12200);
+  Do([this] {
+    EXPECT_EQ(machine_->TargetLatency(), penumbra::TimeDelta::FromSeconds(6));
+    EXPECT_EQ(machine_->LiveLatency(), penumbra::TimeDelta::FromSeconds(6));
+    EXPECT_TRUE(machine_->IsAtLiveEdge());
+    EXPECT_TRUE(machine_->SeekToLive().ok());
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(12200));
+  Do([this] {
+    ASSERT_TRUE(machine_->GetSeekableRange().has_value());
+    EXPECT_EQ(machine_->GetSeekableRange()->start, MediaTime::Zero());
+    EXPECT_EQ(machine_->GetSeekableRange()->end, MediaTime::FromSeconds(20));
+  });
+}
+
+TEST_F(LiveClockPositionTest, ADriftBeyondTheMaximumSeeksBehindTheClock) {
+  ToEarlyLivePlayingAt(4000);
+  Advance(250);
+  ASSERT_FALSE(SeeksAfterJoin().empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(12200));
 }
 
 class LiveCatchUpConvergenceTest : public LiveCatchUpTest,

@@ -169,6 +169,7 @@ class PlaybackStateMachine {
   void SetSyncSettings(const penumbra::SyncSettings& sync);
   void SetDisplaySettings(const penumbra::DisplaySettings& display);
   void SetAudioSessionSettings(const penumbra::AudioSessionSettings& settings);
+  void SetEnqueueAhead(penumbra::TimeDelta enqueue_ahead);
   void SetSampleDecryptor(SampleDecryptor decryptor);
   void SetSampleKeyGate(SampleStore::SampleGate gate);
   void OnDecryptionKeysChanged();
@@ -272,7 +273,7 @@ class PlaybackStateMachine {
   struct LiveCatchUp {
     std::optional<LiveLatencyController> controller;
     std::optional<LiveLatencyConfig> config;
-    base::TimeTicks edge_seen_at;
+    base::TimeTicks origin_seen_at;
     double rate = 1.0;
     int rebuffers = 0;
     bool following = false;
@@ -564,6 +565,7 @@ class PlaybackStateMachine {
   bool data_since_stall_check_ = false;
   bool stalled_fired_ = false;
   double playback_rate_ = 1.0;
+  std::optional<penumbra::TimeDelta> enqueue_ahead_;
   bool preserves_pitch_ = true;
   penumbra::DisplaySettings display_settings_;
   penumbra::AudioSessionSettings audio_session_settings_;

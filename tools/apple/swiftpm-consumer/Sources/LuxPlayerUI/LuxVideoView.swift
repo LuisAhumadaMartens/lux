@@ -8,6 +8,9 @@ public struct LuxVideoView: UIViewRepresentable {
     private let captionBottomInset: CGFloat
     private let captionOverrides: DesignTokens.Overrides
     private let presentation: LuxVideoPresentation
+    private var allowsPictureInPicture = false
+    private var captionsSuspended = false
+    private var presentationModel: LuxUIModel?
 
     public init(
         player: LuxPlayer,
@@ -19,6 +22,14 @@ public struct LuxVideoView: UIViewRepresentable {
         self.player = player
         self.captionBottomInset = captionBottomInset
         self.captionOverrides = captionOverrides
+    }
+
+    func presented(by model: LuxUIModel, allowsPictureInPicture: Bool, inPictureInPicture: Bool) -> LuxVideoView {
+        var view = self
+        view.presentationModel = model
+        view.allowsPictureInPicture = allowsPictureInPicture
+        view.captionsSuspended = inPictureInPicture
+        return view
     }
 
     public func makeUIView(context: Context) -> LuxVideoUIView {
@@ -36,6 +47,9 @@ public struct LuxVideoView: UIViewRepresentable {
         view.captionBottomInset = captionBottomInset
         view.captionOverrides = captionOverrides
         view.presentation = presentation
+        view.presentationModel = presentationModel
+        view.allowsPictureInPicture = allowsPictureInPicture
+        view.captionsSuspended = captionsSuspended
     }
 
     public static func dismantleUIView(_ view: LuxVideoUIView, coordinator: ()) {
@@ -51,12 +65,39 @@ public final class LuxVideoUIView: UIView {
                 oldValue?.removeDrainObserver(observer)
                 self.observer = nil
             }
+            discardPictureInPicture()
             oldValue?.detachVideoOutput(layer)
             captions?.invalidate()
             captions = nil
             attach()
+            preparePictureInPicture()
         }
     }
+
+    var captionsSuspended = false {
+        didSet { captions?.suspended = captionsSuspended }
+    }
+
+    var allowsPictureInPicture = false {
+        didSet {
+            guard allowsPictureInPicture != oldValue else { return }
+            if allowsPictureInPicture {
+                preparePictureInPicture()
+            } else {
+                discardPictureInPicture()
+            }
+        }
+    }
+
+    weak var presentationModel: LuxUIModel? {
+        didSet {
+            guard presentationModel !== oldValue, let pictureInPicture else { return }
+            oldValue?.detach(pictureInPicture)
+            presentationModel?.attach(pictureInPicture)
+        }
+    }
+
+    private(set) var pictureInPicture: LuxPictureInPicture?
 
     public var captionBottomInset: CGFloat = 0 {
         didSet { captions?.bottomInset = captionBottomInset }
@@ -127,6 +168,20 @@ public final class LuxVideoUIView: UIView {
         captions?.windowChanged()
     }
 
+    private func preparePictureInPicture() {
+        guard allowsPictureInPicture, pictureInPicture == nil, let player else { return }
+        let adapter = LuxPictureInPicture(player: player, layer: layer)
+        pictureInPicture = adapter
+        presentationModel?.attach(adapter)
+    }
+
+    private func discardPictureInPicture() {
+        guard let adapter = pictureInPicture else { return }
+        pictureInPicture = nil
+        presentationModel?.detach(adapter)
+        adapter.invalidate()
+    }
+
     private func attach() {
         guard let player else {
             failure = nil
@@ -136,6 +191,7 @@ public final class LuxVideoUIView: UIView {
             let driver = LuxCaptionDriver(player: player, host: self)
             driver.bottomInset = captionBottomInset
             driver.overrides = captionOverrides
+            driver.suspended = captionsSuspended
             captions = driver
         }
         if observer == nil {

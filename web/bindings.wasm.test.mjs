@@ -7,6 +7,7 @@ import { LuxPlayer } from "./lux.mjs";
 import { LuxCaptions } from "./lux_captions.mjs";
 import { LuxUi, LuxUiEffect, LuxUiPresentation, LuxUiSizeSection, luxUiSectionNames } from "./lux_ui.mjs";
 import { validateSection } from "./lux_ui_schema.mjs";
+import { useTheme } from "./samples/theme_guide_sample.mjs";
 
 const { default: createModule } = await import(pathToFileURL(process.argv[2]));
 const module = await createModule();
@@ -556,6 +557,7 @@ assert.equal(LuxPlayer.instances.size, baseline);
   assert.equal(refused.applied, false);
   assert.deepEqual(refused.diagnostics.map(({ severity, rule }) => [severity, rule]), [["error", runtimeThemeLoader ? "theme.registry.digest" : "theme.registry.unavailable"]]);
   assert.deepEqual(player.getThemeReport(), refused);
+  assert.equal(useTheme(player, new Uint8Array([1, 2, 3])).registered, false);
   assert.throws(() => player.registerTheme(new Uint8Array(0)), { status: 1 });
   const ui = LuxUi.create(player, { layout: "desktop", drawsThemeLayout: true, requestFrame: null });
   ui.takeFrame();

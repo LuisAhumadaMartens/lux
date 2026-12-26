@@ -1153,6 +1153,8 @@ class Player::Impl {
          .fit = ToVideoFit(settings.Get(settings::kUiVideoFit)),
          .fill = ReadVideoFill(settings)});
     machine_.SetAudioSessionSettings(ReadAudioSessionSettings(settings));
+    machine_.SetEnqueueAhead(penumbra::TimeDelta::FromMilliseconds(
+        settings.Get(settings::kPlaybackEnqueueAheadMs)));
     ConfigureDecryption(settings);
     if (!src_set_) {
       ReportPlaybackPath(std::nullopt);

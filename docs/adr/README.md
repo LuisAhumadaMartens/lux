@@ -51,7 +51,7 @@ Settled decisions. Open questions live in
 | [0043](0043-normalise-ads-in-one-ad-manager-with-capability-negotiating-providers.md) | Normalise ads in one AdManager with capability-negotiating providers | Accepted |
 | [0044](0044-use-surfaceview-java-mediacodec-and-audiotrack-on-android.md) | Use SurfaceView, Java MediaCodec and AudioTrack on Android, with opt-in tunnelling | Accepted |
 | [0045](0045-render-apple-playback-from-sample-buffers-with-an-avplayer-capability-in-m7.md) | Render Apple playback from sample buffers and build an AVPlayer capability in M7 | Accepted |
-| [0046](0046-hold-live-latency-with-one-controller-and-a-narrow-catch-up-rate-band.md) | Hold live latency with one controller and a narrow catch-up rate band (behind-window error class amended by [0060](0060-publish-one-live-timeline-from-the-source-and-decide-live-state-in-the-state-machine.md)) | Accepted |
+| [0046](0046-hold-live-latency-with-one-controller-and-a-narrow-catch-up-rate-band.md) | Hold live latency with one controller and a narrow catch-up rate band (behind-window error class amended by [0060](0060-publish-one-live-timeline-from-the-source-and-decide-live-state-in-the-state-machine.md); DASH latency with early availability defined by [0084](0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md)) | Accepted |
 | [0047](0047-shape-drm-like-eme-and-ship-playready-on-edge-and-android-tv.md) | Shape DRM like EME and ship PlayReady on Edge and Android TV | Accepted |
 | [0048](0048-map-ad-timelines-explicitly-and-split-current-time-by-ad-model.md) | Map ad timelines explicitly and split `currentTime` by ad model | Accepted |
 | [0049](0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md) | Report port readiness and starvation, pace decoding by decoded output and keep the forward buffer in Umbra | Accepted |
@@ -65,7 +65,7 @@ Settled decisions. Open questions live in
 | [0057](0057-play-the-webcodecs-path-through-the-reference-player.md) | Play the WebCodecs path through the reference player, with browser-backed decoders and sinks (switching-set rule superseded by [0061](0061-commit-one-output-mode-per-load-and-filter-every-rendition-against-it.md), decoder in-flight count superseded by [0063](0063-count-a-webcodecs-chunk-as-in-flight-until-its-frame-comes-out.md)) | Accepted |
 | [0058](0058-seek-the-element-before-clearing-buffers-that-do-not-hold-the-destination.md) | Seek the element before clearing its buffers when no old media holds the destination (start of the removals superseded by [0081](0081-empty-the-buffers-of-a-seek-ahead-only-after-the-element-announces-the-seek.md)) | Accepted |
 | [0059](0059-justify-each-dependency-against-an-internal-implementation.md) | Justify each dependency against an internal implementation, or as actively and continuously improved | Accepted |
-| [0060](0060-publish-one-live-timeline-from-the-source-and-decide-live-state-in-the-state-machine.md) | Publish one live timeline from the source and decide live state in the state machine | Accepted |
+| [0060](0060-publish-one-live-timeline-from-the-source-and-decide-live-state-in-the-state-machine.md) | Publish one live timeline from the source and decide live state in the state machine (latency origin for DASH with early availability amended by [0084](0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md)) | Accepted |
 | [0061](0061-commit-one-output-mode-per-load-and-filter-every-rendition-against-it.md) | Commit one output mode per load and filter every rendition against it | Accepted |
 | [0062](0062-deliver-ll-hls-parts-as-chunks-of-their-parent-segment.md) | Deliver LL-HLS parts as chunks of their parent segment | Accepted |
 | [0063](0063-count-a-webcodecs-chunk-as-in-flight-until-its-frame-comes-out.md) | Count a WebCodecs chunk as in flight until its frame comes out | Accepted |
@@ -89,5 +89,6 @@ Settled decisions. Open questions live in
 | [0081](0081-empty-the-buffers-of-a-seek-ahead-only-after-the-element-announces-the-seek.md) | Empty the buffers of a seek ahead only after the element announces the seek | Accepted |
 | [0082](0082-composite-the-desktop-overlay-in-extended-srgb-and-let-each-target-offer-its-gamut.md) | Composite the desktop overlay in extended sRGB and let each target offer its gamut | Accepted on merge |
 | [0083](0083-register-native-video-effects-per-renderer-and-draw-them-as-the-final-pass.md) | Register native video effects per renderer and draw them as the final pass | Accepted |
+| [0084](0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md) | Measure DASH latency from the clock when segments are available early | Accepted |
 
 New ADRs start from [0000-template.md](0000-template.md).

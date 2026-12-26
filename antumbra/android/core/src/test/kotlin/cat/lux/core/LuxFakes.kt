@@ -9,8 +9,23 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 
 internal class FakeEntry(val longs: LongArray, val doubles: DoubleArray, val detail: String)
 
-internal class FakeBindings(val media: FakeMediaBindings = FakeMediaBindings()) :
-    LuxBindings, LuxMediaBindings by media {
+internal class FakeThemeBindings : LuxThemeBindings {
+    val registrations = mutableListOf<Triple<ByteArray, String?, Int>>()
+    var report: String? = ""
+    var reportAfterRegistration: String? = ""
+
+    override fun registerTheme(handle: Long, bundle: ByteArray, digest: ByteArray?, flags: Int) {
+        registrations.add(Triple(bundle.copyOf(), digest?.text(), flags))
+        report = reportAfterRegistration
+    }
+
+    override fun themeReport(handle: Long): ByteArray? = report?.utf8()
+}
+
+internal class FakeBindings(
+    val media: FakeMediaBindings = FakeMediaBindings(),
+    val themes: FakeThemeBindings = FakeThemeBindings(),
+) : LuxBindings, LuxMediaBindings by media, LuxThemeBindings by themes {
     val calls = mutableListOf<String>()
     val queue = ArrayDeque<FakeEntry>()
     val settings =
