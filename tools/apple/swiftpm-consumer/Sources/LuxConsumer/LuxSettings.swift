@@ -821,6 +821,10 @@ public enum LuxSettings {
         "playback.display.rate_match",
         allowedValues: "one of: off, seamless, always"
     )
+    public static let playbackEnqueueAheadMs = LuxSettingKey<Int>.integer(
+        "playback.enqueue_ahead_ms",
+        allowedValues: "an integer from 100 to 5000"
+    )
     public static let playbackPath = LuxSettingKey<LuxSettings.PlaybackPath>.enumeration(
         "playback.path",
         allowedValues: "one of: auto, pipeline, avplayer"

@@ -22,7 +22,7 @@ The same keys are available to tools as `index.json` in this directory.
 | [network](network.md) | 34 | 0 |
 | [observability](observability.md) | 3 | 0 |
 | [perf](perf.md) | 2 | 0 |
-| [playback](playback.md) | 17 | 0 |
+| [playback](playback.md) | 18 | 0 |
 | [player](player.md) | 1 | 0 |
 | [qoe](qoe.md) | 2 | 0 |
 | [render](render.md) | 1 | 0 |

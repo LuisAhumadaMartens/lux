@@ -1483,8 +1483,8 @@ lux_status lux_theme_register(lux_handle player,
               sizeof(registration->expected_digest_size) ||
       (registration->flags & ~kKnownFlags) != 0 ||
       registration->bundle == nullptr || registration->bundle_size == 0 ||
-      (registration->expected_digest == nullptr &&
-       registration->expected_digest_size != 0)) {
+      (registration->expected_digest == nullptr) !=
+          (registration->expected_digest_size == 0)) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
   const std::shared_ptr<PlayerThemes> themes = ThemesOf(player, *bridge.player);

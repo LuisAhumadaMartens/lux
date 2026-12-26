@@ -1,0 +1,122 @@
+import LuxConsumer
+import SwiftUI
+import UIKit
+
+public enum LuxFullscreenOrientation: Sendable, Equatable {
+    case landscape
+    case portrait
+    case unchanged
+}
+
+public struct LuxPlayerView<AdLayer: View>: UIViewControllerRepresentable {
+    private let player: LuxPlayer
+    private let model: LuxUIModel
+    private let icons: LuxUIIcons?
+    private let density: DesignTokens.Density
+    private let overrides: DesignTokens.Overrides
+    private let remote: LuxRemoteController?
+    private let fullscreenOrientation: LuxFullscreenOrientation
+    private let allowsPictureInPicture: Bool
+    private let adLayer: AdLayer
+
+    public init(
+        player: LuxPlayer,
+        model: LuxUIModel,
+        icons: LuxUIIcons? = nil,
+        density: DesignTokens.Density = .phone,
+        overrides: DesignTokens.Overrides = DesignTokens.Overrides(),
+        remote: LuxRemoteController? = nil,
+        fullscreenOrientation: LuxFullscreenOrientation = .landscape,
+        allowsPictureInPicture: Bool = false,
+        @ViewBuilder adLayer: () -> AdLayer
+    ) {
+        self.player = player
+        self.model = model
+        self.icons = icons
+        self.density = density
+        self.overrides = overrides
+        self.remote = remote
+        self.fullscreenOrientation = fullscreenOrientation
+        self.allowsPictureInPicture = allowsPictureInPicture
+        self.adLayer = adLayer()
+    }
+
+    public func makeUIViewController(context: Context) -> UIViewController {
+        let controller = LuxPlayerStageController(rootView: stage)
+        controller.configure(model: model, orientation: fullscreenOrientation)
+        return controller
+    }
+
+    public func updateUIViewController(_ controller: UIViewController, context: Context) {
+        guard let controller = controller as? LuxPlayerStageController<LuxPlayerStage<AdLayer>> else { return }
+        controller.stage.rootView = stage
+        controller.configure(model: model, orientation: fullscreenOrientation)
+    }
+
+    public static func dismantleUIViewController(_ controller: UIViewController, coordinator: ()) {
+        (controller as? any LuxPlayerStageTearDown)?.tearDown()
+    }
+
+    private var stage: LuxPlayerStage<AdLayer> {
+        LuxPlayerStage(
+            player: player, model: model, icons: icons, density: density, overrides: overrides, remote: remote,
+            allowsPictureInPicture: allowsPictureInPicture, adLayer: adLayer)
+    }
+}
+
+extension LuxPlayerView where AdLayer == EmptyView {
+    public init(
+        player: LuxPlayer,
+        model: LuxUIModel,
+        icons: LuxUIIcons? = nil,
+        density: DesignTokens.Density = .phone,
+        overrides: DesignTokens.Overrides = DesignTokens.Overrides(),
+        remote: LuxRemoteController? = nil,
+        fullscreenOrientation: LuxFullscreenOrientation = .landscape,
+        allowsPictureInPicture: Bool = false
+    ) {
+        self.init(
+            player: player, model: model, icons: icons, density: density, overrides: overrides, remote: remote,
+            fullscreenOrientation: fullscreenOrientation, allowsPictureInPicture: allowsPictureInPicture
+        ) {
+            EmptyView()
+        }
+    }
+}
+
+struct LuxPlayerStage<AdLayer: View>: View {
+    let player: LuxPlayer
+    let model: LuxUIModel
+    let icons: LuxUIIcons?
+    let density: DesignTokens.Density
+    let overrides: DesignTokens.Overrides
+    let remote: LuxRemoteController?
+    var allowsPictureInPicture = false
+    let adLayer: AdLayer
+
+    @State private var bottomSafeArea: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            LuxVideoView(
+                player: player,
+                captionBottomInset: model.controlBarHeight > 0 ? model.controlBarHeight + bottomSafeArea : 0,
+                captionOverrides: overrides
+            )
+            .presented(
+                by: model, allowsPictureInPicture: allowsPictureInPicture,
+                inPictureInPicture: model.viewModel.modes.pip.suspended)
+            .ignoresSafeArea()
+            adLayer
+                .allowsHitTesting(model.viewModel.modes.ad.active)
+            LuxPlayerControls(model: model, icons: icons, density: density, overrides: overrides, remote: remote)
+                .id(ObjectIdentifier(model))
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.safeAreaInsets.bottom
+        } action: { inset in
+            bottomSafeArea = inset
+        }
+    }
+}

@@ -1,6 +1,6 @@
 package cat.lux.core
 
-internal interface LuxBindings : LuxMediaBindings {
+internal interface LuxBindings : LuxMediaBindings, LuxThemeBindings {
     fun create(listener: Runnable, headless: Boolean): Long
     fun destroy(handle: Long)
     fun getSource(handle: Long): ByteArray
@@ -54,7 +54,10 @@ internal interface LuxBindings : LuxMediaBindings {
     fun settingsResetUser(handle: Long, key: ByteArray)
 }
 
-internal object NativeBindings : LuxBindings, LuxMediaBindings by NativeMediaBindings {
+internal object NativeBindings :
+    LuxBindings,
+    LuxMediaBindings by NativeMediaBindings,
+    LuxThemeBindings by NativeThemeBindings {
     override fun create(listener: Runnable, headless: Boolean): Long = LuxNative.create(listener, headless)
 
     override fun destroy(handle: Long) = LuxNative.destroy(handle)

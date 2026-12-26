@@ -10,6 +10,9 @@
 -keep class cat.lux.core.LuxUiNative {
     native <methods>;
 }
+-keep class cat.lux.core.LuxThemeNative {
+    native <methods>;
+}
 -keep class cat.lux.core.LuxAdTimeMappingAdapter {
     boolean hasMapping();
     double contentTime(double);

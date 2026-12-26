@@ -2,7 +2,8 @@
 
 #include "jni_runtime.h"
 
-extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm,
+                                             [[maybe_unused]] void* reserved) {
   JNIEnv* env = nullptr;
   if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
     return JNI_ERR;
@@ -13,8 +14,9 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
       !antumbra::android::RegisterAdBindings(env) ||
       !antumbra::android::RegisterAdTimeMappingBindings(env) ||
       !antumbra::android::RegisterSignalBindings(env) ||
-      !antumbra::android::RegisterUiBindings(env)) {
-    if (env->ExceptionCheck()) {
+      !antumbra::android::RegisterUiBindings(env) ||
+      !antumbra::android::RegisterThemeBindings(env)) {
+    if (env->ExceptionCheck() != JNI_FALSE) {
       env->ExceptionDescribe();
       env->ExceptionClear();
     }

@@ -44,6 +44,8 @@ struct DashAvailabilityWindow {
   penumbra::MediaTime start;
   penumbra::MediaTime end;
   penumbra::MediaTime available_end;
+  penumbra::MediaTime clock;
+  bool available_early = false;
 };
 
 struct DashRefreshPlan {

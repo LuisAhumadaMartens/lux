@@ -8989,14 +8989,25 @@ TEST(AdaptiveSourceTest, EarlyAvailableSegmentsAreFoundWhenTheyOpen) {
     if (early) {
       ASSERT_EQ(segments.size(), 2U);
       EXPECT_EQ(segments.back(), opened + 1);
-      EXPECT_EQ(sink->live_timelines.size(), published);
+      ASSERT_EQ(sink->live_timelines.size(), published + 1);
+      ASSERT_TRUE(sink->live_timelines.back().has_value());
+      EXPECT_EQ(sink->live_timelines.back()->edge,
+                penumbra::MediaTime::FromSeconds(12));
+      EXPECT_EQ(sink->live_timelines.back()->clock_position,
+                penumbra::MediaTime::FromMilliseconds(10'550));
       now += absl::Seconds(2);
       environment.FastForwardBy(absl::Seconds(2));
       ASSERT_EQ(segments.size(), 3U);
       EXPECT_EQ(segments.back(), opened + 2);
-      EXPECT_EQ(sink->live_timelines.size(), published + 1);
+      ASSERT_GT(sink->live_timelines.size(), published + 1);
+      ASSERT_TRUE(sink->live_timelines.back().has_value());
+      EXPECT_EQ(sink->live_timelines.back()->edge,
+                penumbra::MediaTime::FromSeconds(14));
+      EXPECT_EQ(sink->live_timelines.back()->clock_position,
+                penumbra::MediaTime::FromMilliseconds(12'550));
     } else {
       EXPECT_EQ(segments.size(), 1U);
+      EXPECT_EQ(sink->live_timelines.size(), published);
     }
     EXPECT_FALSE(sink->error.has_value());
     runner->PostTask([&] { source->Close(); });
@@ -13868,6 +13879,11 @@ TEST(AdaptiveSourceTest,
   });
   serve();
 
+  runner->PostTask([&] {
+    EXPECT_EQ(machine->TargetLatency(), penumbra::TimeDelta::FromSeconds(5));
+  });
+  environment.RunUntilIdle();
+  EXPECT_EQ(position_us, 5'200'000);
   int64_t latency_ms = 0;
   int64_t highest_ms = 0;
   for (int step = 0; step < 160; ++step) {
@@ -13890,9 +13906,13 @@ TEST(AdaptiveSourceTest,
     });
     environment.RunUntilIdle();
     highest_ms = std::max(highest_ms, latency_ms);
+    const int64_t clock_us =
+        absl::ToInt64Microseconds(absl::Milliseconds(10'200) +
+                                  (environment.clock().NowTicks() - started));
+    EXPECT_EQ(clock_us - position_us, 5'000'000) << "step " << step;
   }
   EXPECT_GE(known_segments, joined_segments + 3);
-  EXPECT_LE(highest_ms, 6000);
+  EXPECT_LE(highest_ms, 5000);
   EXPECT_FALSE(machine->GetError().has_value());
   runner->PostTask([&] { machine.reset(); });
   environment.RunUntilIdle();

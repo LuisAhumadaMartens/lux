@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -97,7 +98,8 @@ class AdTimelineConformance
         .min_rate = 1.0,
         .max_rate = 1.0,
         .edge_step = penumbra::TimeDelta::FromSeconds(2),
-        .segment_duration = penumbra::TimeDelta::FromSeconds(2)};
+        .segment_duration = penumbra::TimeDelta::FromSeconds(2),
+        .clock_position = std::nullopt};
     source_->description.start_position = penumbra::MediaTime::FromSeconds(0);
   }
 };
