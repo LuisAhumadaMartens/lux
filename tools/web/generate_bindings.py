@@ -126,7 +126,7 @@ export interface LuxStitchedAdBreak extends LuxAdBreakRules {
   readonly duration: number;
 }
 
-export interface LuxInterstitialAdBreak extends LuxAdBreakRules {
+export interface LuxServerGuidedAdBreak extends LuxAdBreakRules {
   readonly id: string;
   readonly contentStart: number;
   readonly duration: number;

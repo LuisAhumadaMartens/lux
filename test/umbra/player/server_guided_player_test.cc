@@ -41,7 +41,7 @@ class ServerGuidedPlayerTest : public PlayerFixture {
     Do([&] { ASSERT_TRUE(player_->SetServerGuidedAdBreaks(Breaks())); });
   }
 
-  static std::vector<InterstitialAdBreak> Breaks() {
+  static std::vector<ServerGuidedAdBreak> Breaks() {
     return {{.id = "replace",
              .content_start = 30.0,
              .duration = 15.0,

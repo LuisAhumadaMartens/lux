@@ -13,7 +13,7 @@ Settled decisions. Open questions live in
 | [0005](0005-drm-scope.md) | DRM in stages: ClearKey/CENC, then platform DRM | Accepted |
 | [0006](0006-platform-order.md) | Platform order: Desktop → Web → Android/Google TV → Apple (platform scope superseded in part by [0031](0031-windows-support-scope-and-toolchain.md)) | Accepted |
 | [0007](0007-ui-architecture.md) | UI: design tokens + headless UI state machine + native renderers | Accepted |
-| [0008](0008-ads-architecture.md) | Ads: vendor-neutral AdManager, IMA per platform, built-in VAST/VMAP | Accepted |
+| [0008](0008-ads-architecture.md) | Ads: vendor-neutral AdManager, IMA per platform, built-in VAST/VMAP (ad model names fixed by the [glossary](../architecture/ad-insertion-models.md)) | Accepted |
 | [0009](0009-toolchain.md) | Toolchain: C++20, CMake presets, vcpkg, Google style, GoogleTest, Abseil (language standard superseded by [0013](0013-cpp-language-standard.md)) | Accepted |
 | [0010](0010-license-and-visibility.md) | Public, Apache-2.0, LGPL/permissive-only dependencies | Accepted |
 | [0011](0011-sources-open-network-stream.md) | Accept any typed source URL (VLC "Open Network Stream") | Accepted |
@@ -48,12 +48,12 @@ Settled decisions. Open questions live in
 | [0040](0040-fullscreen-and-picture-in-picture.md) | Use element or pseudo-fullscreen, and hand off to picture-in-picture by suspending and restoring the UI | Accepted |
 | [0041](0041-releases-and-package-publication.md) | Publish nothing before 1.0.0, release by tag and keep package names provisional | Accepted |
 | [0042](0042-keep-player-chrome-off-the-ad-and-reduce-it-to-an-ad-band.md) | Keep player chrome off the ad and reduce it to an ad band during ad breaks | Accepted |
-| [0043](0043-normalise-ads-in-one-ad-manager-with-capability-negotiating-providers.md) | Normalise ads in one AdManager with capability-negotiating providers | Accepted |
+| [0043](0043-normalise-ads-in-one-ad-manager-with-capability-negotiating-providers.md) | Normalise ads in one AdManager with capability-negotiating providers (model of a load chosen by [0086](0086-commit-one-ad-model-per-load-from-explicit-offers.md)) | Accepted |
 | [0044](0044-use-surfaceview-java-mediacodec-and-audiotrack-on-android.md) | Use SurfaceView, Java MediaCodec and AudioTrack on Android, with opt-in tunnelling | Accepted |
 | [0045](0045-render-apple-playback-from-sample-buffers-with-an-avplayer-capability-in-m7.md) | Render Apple playback from sample buffers and build an AVPlayer capability in M7 | Accepted |
 | [0046](0046-hold-live-latency-with-one-controller-and-a-narrow-catch-up-rate-band.md) | Hold live latency with one controller and a narrow catch-up rate band (behind-window error class amended by [0060](0060-publish-one-live-timeline-from-the-source-and-decide-live-state-in-the-state-machine.md); DASH latency with early availability defined by [0084](0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md)) | Accepted |
 | [0047](0047-shape-drm-like-eme-and-ship-playready-on-edge-and-android-tv.md) | Shape DRM like EME and ship PlayReady on Edge and Android TV | Accepted |
-| [0048](0048-map-ad-timelines-explicitly-and-split-current-time-by-ad-model.md) | Map ad timelines explicitly and split `currentTime` by ad model | Accepted |
+| [0048](0048-map-ad-timelines-explicitly-and-split-current-time-by-ad-model.md) | Map ad timelines explicitly and split `currentTime` by ad model (model of a load chosen by [0086](0086-commit-one-ad-model-per-load-from-explicit-offers.md)) | Accepted |
 | [0049](0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md) | Report port readiness and starvation, pace decoding by decoded output and keep the forward buffer in Umbra | Accepted |
 | [0050](0050-import-hardware-frames-in-the-presenter-and-build-the-native-metal-presenter.md) | Import hardware frames in the presenter and build the native Metal presenter | Accepted |
 | [0051](0051-drive-the-headless-ui-from-one-shared-driver-and-project-it-over-the-c-abi.md) | Drive the headless UI from one shared driver and project it to renderers as versioned sections over the C ABI | Accepted |
@@ -90,5 +90,6 @@ Settled decisions. Open questions live in
 | [0082](0082-composite-the-desktop-overlay-in-extended-srgb-and-let-each-target-offer-its-gamut.md) | Composite the desktop overlay in extended sRGB and let each target offer its gamut | Accepted on merge |
 | [0083](0083-register-native-video-effects-per-renderer-and-draw-them-as-the-final-pass.md) | Register native video effects per renderer and draw them as the final pass | Accepted |
 | [0084](0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md) | Measure DASH latency from the clock when segments are available early | Accepted |
+| [0086](0086-commit-one-ad-model-per-load-from-explicit-offers.md) | Commit one ad model per load from explicit offers and report the choice | Accepted |
 
 New ADRs start from [0000-template.md](0000-template.md).

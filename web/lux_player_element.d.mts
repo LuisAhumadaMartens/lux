@@ -1,4 +1,4 @@
-import type { LuxAdBreak, LuxAdRestriction, LuxAdTimeMapping, LuxClientSideAdBreak, LuxInterstitialAdBreak, LuxPlayer, LuxPlayerEventMap, LuxStitchedAdBreak, LuxTimeRange, LuxTimedMetadata } from "./lux.d.ts";
+import type { LuxAdBreak, LuxAdRestriction, LuxAdTimeMapping, LuxClientSideAdBreak, LuxPlayer, LuxPlayerEventMap, LuxServerGuidedAdBreak, LuxStitchedAdBreak, LuxTimeRange, LuxTimedMetadata } from "./lux.d.ts";
 import type { CaptionLayer } from "./caption_layer.d.mts";
 import type { LuxCaptionSource } from "./lux_captions.d.mts";
 import type { LuxUi, LuxUiControlChanges, LuxUiCreateOptions, LuxUiAdReport, LuxUiCustomControl, LuxUiEffectDetail } from "./lux_ui.d.mts";
@@ -27,7 +27,7 @@ export interface LuxPlayerLike extends EventTarget {
   readonly currentAdBreak?: LuxAdBreak | null;
   readonly currentAdBreakTime?: number;
   setStitchedAdBreaks?(breaks: readonly LuxStitchedAdBreak[]): boolean;
-  setServerGuidedAdBreaks?(breaks: readonly LuxInterstitialAdBreak[]): boolean;
+  setServerGuidedAdBreaks?(breaks: readonly LuxServerGuidedAdBreak[]): boolean;
   setClientSideAdBreaks?(breaks: readonly LuxClientSideAdBreak[]): boolean;
   reportClientSideAdBreak?(id: string, time: number): boolean;
   endClientSideAdBreak?(): void;
@@ -137,7 +137,7 @@ export declare class LuxPlayerElement extends HTMLElement {
   seekToLive(): boolean;
   seekToContentTime(seconds: number): boolean;
   setStitchedAdBreaks(breaks: readonly LuxStitchedAdBreak[]): boolean;
-  setServerGuidedAdBreaks(breaks: readonly LuxInterstitialAdBreak[]): boolean;
+  setServerGuidedAdBreaks(breaks: readonly LuxServerGuidedAdBreak[]): boolean;
   setClientSideAdBreaks(breaks: readonly LuxClientSideAdBreak[]): boolean;
   reportClientSideAdBreak(id: string, time: number): boolean;
   endClientSideAdBreak(): void;

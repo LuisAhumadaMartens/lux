@@ -1,6 +1,6 @@
 # 0048 — Map ad timelines explicitly and split `currentTime` by ad model
 
-- **Status:** Accepted
+- **Status:** Accepted; ad model names are fixed by the [glossary](../architecture/ad-insertion-models.md) and the model of a load is chosen by [ADR-0086](0086-commit-one-ad-model-per-load-from-explicit-offers.md)
 - **Date:** 2026-11-01
 - **Deciders:** @LuisAhumadaMartens
 - **Definition issue:** #26

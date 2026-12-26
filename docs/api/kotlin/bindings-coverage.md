@@ -175,7 +175,6 @@ Track events carry the track identifier and DRM session events the session as JS
 | `ElementState` | `LuxEvent.currentTime`, `LuxEvent.duration` | Bound | Bound on every event; the other members are player properties. |
 | `EventType` | `LuxEventType` | Bound | Bound. |
 | `FastSeekSnap` | — | Excluded | Excluded because the C ABI does not expose a fast-seek snap configuration. |
-| `InterstitialAdBreak` | `LuxServerGuidedAdBreak` | Bound | Bound. |
 | `KeyStatus` | `LuxQueueEntry$Event.detail` | Bound | Bound as JSON in the event detail. |
 | `KeyStatusEntry` | `LuxQueueEntry$Event.detail` | Bound | Bound as JSON in the event detail. |
 | `LogLevel` | — | Excluded | Excluded because the C ABI does not carry engine logs. |
@@ -195,6 +194,7 @@ Track events carry the track identifier and DRM session events the session as JS
 | `Preload` | `LuxPreload` | Bound | Bound. |
 | `ReadyState` | `LuxPlayer.readyState` | Bound | Bound as the numeric value. |
 | `RenditionCapReason` | `LuxRenditionCapReason` | Bound | Bound. |
+| `ServerGuidedAdBreak` | `LuxServerGuidedAdBreak` | Bound | Bound. |
 | `SettingValue` | `LuxSettingValue`, `LuxSettingKey` | Bound | Bound as typed setting keys. |
 | `Settings` | `LuxPlayer.getSetting`, `LuxPlayer.setSetting` | Bound | Bound. |
 | `SharedBitmapCue` | `LuxPlayer.takeCaptionFrame` | Bound | Bound as part of the caption frame. |

@@ -1,6 +1,6 @@
 # 0043 — Normalise ads in one AdManager with capability-negotiating providers
 
-- **Status:** Accepted
+- **Status:** Accepted; ad model names are fixed by the [glossary](../architecture/ad-insertion-models.md) and the model of a load is chosen by [ADR-0086](0086-commit-one-ad-model-per-load-from-explicit-offers.md)
 - **Date:** 2026-11-01
 - **Deciders:** @LuisAhumadaMartens
 - **Definition issue:** #25

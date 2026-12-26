@@ -373,12 +373,12 @@ when the time is not finite or the seek is refused. Without ad breaks it is the 
 \fn bool umbra::player::Player::SetStitchedAdBreaks(const std::vector<StitchedAdBreak>& breaks)
 Sets the ad breaks stitched into the current stream.
 
-The breaks are in stream time, from a DAI provider or the app's own cue points, in any order. Returns false, and
+The breaks are in stream time, from an SSAI provider such as IMA DAI or the app's own cue points, in any order. Returns false, and
 keeps the previous breaks, when a break has a negative or non-finite start or duration, or when two breaks overlap.
 An empty list clears the breaks. Loading a new source clears them too. It is an experimental extension with no HTML
 counterpart.
 
-\fn bool umbra::player::Player::SetServerGuidedAdBreaks(const std::vector<InterstitialAdBreak>& breaks)
+\fn bool umbra::player::Player::SetServerGuidedAdBreaks(const std::vector<ServerGuidedAdBreak>& breaks)
 Sets the server-guided breaks that the current stream plays in place.
 
 The breaks are in content time, as the interstitials of an HLS playlist place them, in any order. While they are set,

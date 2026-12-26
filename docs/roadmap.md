@@ -126,9 +126,9 @@ Client-side ads that never break the player.
 
 ## M10 · Ads II
 
-- IMA DAI (SSAI): stream-time ↔ content-time mapping, ad-aware seeking and snapback.
+- SSAI with IMA DAI: stream-time ↔ content-time mapping, ad-aware seeking and snapback.
 - SGAI via HLS interstitials (`EXT-X-DATERANGE CLASS="com.apple.hls.interstitial"`) and the DASH equivalent.
-- **Gating definitions:** D-26 DAI/SGAI timeline.
+- **Gating definitions:** D-26 SSAI and SGAI timeline.
 
 ## M11 · Quality & 1.0
 

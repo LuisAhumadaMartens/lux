@@ -1697,7 +1697,7 @@ records of different sizes, a flag other than 0 or 1, identifier sizes that do n
 buffer with a non-zero size. Returns `LUX_STATUS_INVALID_HANDLE` for an unknown or released handle and
 `LUX_STATUS_WRONG_THREAD` off the owner thread.
 
-\fn lux_status lux_player_set_server_guided_ad_breaks(lux_handle player, const lux_interstitial_ad_break* breaks, size_t count, const char* ids, size_t ids_size, uint8_t* accepted)
+\fn lux_status lux_player_set_server_guided_ad_breaks(lux_handle player, const lux_server_guided_ad_break* breaks, size_t count, const char* ids, size_t ids_size, uint8_t* accepted)
 Replaces the server-guided breaks that the current stream plays in place.
 
 The records and identifiers follow the layout of lux_player_set_stitched_ad_breaks(). While breaks are set, the
@@ -2497,48 +2497,48 @@ stays open until the break ends.
 \var lux_stitched_ad_break::restrict_jump
 1 when the break plays even when a seek would jump over it, 0 otherwise.
 
-\struct lux_interstitial_ad_break
+\struct lux_server_guided_ad_break
 Caller-owned description of one server-guided break, such as an HLS interstitial that plays in place. Its identifier
 is stored in a separate byte buffer.
 
-\typedef lux_interstitial_ad_break
+\typedef lux_server_guided_ad_break
 The server-guided ad break record structure.
 
-\var lux_interstitial_ad_break::struct_size
-The caller-supplied structure size in bytes, at least `offsetof(lux_interstitial_ad_break, skip_control_offset)`.
+\var lux_server_guided_ad_break::struct_size
+The caller-supplied structure size in bytes, at least `offsetof(lux_server_guided_ad_break, skip_control_offset)`.
 
-\var lux_interstitial_ad_break::id_size
+\var lux_server_guided_ad_break::id_size
 The identifier's size in bytes.
 
-\var lux_interstitial_ad_break::content_start
+\var lux_server_guided_ad_break::content_start
 The content time in seconds at which the break starts.
 
-\var lux_interstitial_ad_break::duration
+\var lux_server_guided_ad_break::duration
 The length in seconds of the ad media the stream plays for the break.
 
-\var lux_interstitial_ad_break::resume_offset
+\var lux_server_guided_ad_break::resume_offset
 How far content moves on while the break plays, in seconds. Read only when `has_resume_offset` is 1.
 
-\var lux_interstitial_ad_break::has_resume_offset
+\var lux_server_guided_ad_break::has_resume_offset
 1 when `resume_offset` is set, 0 when the break replaces its own duration of content. Any other value is invalid.
 
-\var lux_interstitial_ad_break::skip_control_offset
+\var lux_server_guided_ad_break::skip_control_offset
 Seconds into the break at which the skip control opens. Read only when `has_skip_control_offset` is 1.
 
-\var lux_interstitial_ad_break::skip_control_duration
+\var lux_server_guided_ad_break::skip_control_duration
 How many seconds the skip control stays open. Read only when `has_skip_control_duration` is 1; without it the control
 stays open until the break ends.
 
-\var lux_interstitial_ad_break::has_skip_control_offset
+\var lux_server_guided_ad_break::has_skip_control_offset
 1 when the break has a skip control, 0 otherwise. Any other value is invalid.
 
-\var lux_interstitial_ad_break::has_skip_control_duration
+\var lux_server_guided_ad_break::has_skip_control_duration
 1 when `skip_control_duration` is set, 0 otherwise. Any other value is invalid.
 
-\var lux_interstitial_ad_break::restrict_skip
+\var lux_server_guided_ad_break::restrict_skip
 1 when the viewer may not seek forward or play faster than normal speed inside the break, 0 otherwise.
 
-\var lux_interstitial_ad_break::restrict_jump
+\var lux_server_guided_ad_break::restrict_jump
 1 when the break plays even when a seek would jump over it, 0 otherwise.
 
 \struct lux_client_side_ad_break

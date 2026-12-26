@@ -843,7 +843,7 @@
     },
     {
       "area": "Ads",
-      "capability": "DAI / SSAI",
+      "capability": "SSAI (stitched, including IMA DAI)",
       "platform": "Web",
       "target": "● M10",
       "evidence": {
@@ -853,7 +853,7 @@
     },
     {
       "area": "Ads",
-      "capability": "DAI / SSAI",
+      "capability": "SSAI (stitched, including IMA DAI)",
       "platform": "Android / Google TV",
       "target": "● M10",
       "evidence": {
@@ -863,7 +863,7 @@
     },
     {
       "area": "Ads",
-      "capability": "DAI / SSAI",
+      "capability": "SSAI (stitched, including IMA DAI)",
       "platform": "iOS / tvOS",
       "target": "● M10",
       "evidence": {

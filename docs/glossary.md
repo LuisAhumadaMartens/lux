@@ -87,13 +87,17 @@ uses.
 
 ## Advertising
 
+The [ad insertion models](architecture/ad-insertion-models.md) page defines the three models in full and fixes how
+their names are written.
+
 | Term | Meaning |
 |------|---------|
 | **IMA** | Google Interactive Media Ads SDKs (HTML5, Android, iOS, tvOS, …). There is no C++ IMA SDK. |
 | **VAST / VMAP** | IAB XML standards describing ads (VAST) and ad break schedules (VMAP). |
 | **CSAI** | Client-side ad insertion: the player pauses content and plays separately requested ads. |
-| **SSAI / DAI** | Server-side ad insertion; Google's implementation is Dynamic Ad Insertion. Ads are stitched into the stream. |
-| **SGAI** | Server-guided ad insertion: the server signals breaks in the manifest; the client fetches and plays ad media (e.g. HLS interstitials). |
+| **SSAI** | Server-side ad insertion: the ads are stitched into one stream before it reaches the player. |
+| **IMA DAI** | Google's Dynamic Ad Insertion product and SDKs. A provider, not a model: it delivers stitched (SSAI) streams and, in its server-guided mode, SGAI. |
+| **SGAI** | Server-guided ad insertion: the server signals breaks in the manifest; the client fetches and plays ad media (HLS Interstitials, DASH Alternative MPD events). |
 | **HLS interstitials** | `EXT-X-DATERANGE` entries with `CLASS="com.apple.hls.interstitial"` that schedule separate assets in an HLS timeline. |
 | **SCTE-35** | Standard for signalling ad/splice points in a stream. |
 | **Ad pod** | A group of ads played back to back in one break. |

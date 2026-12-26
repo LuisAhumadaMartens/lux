@@ -60,7 +60,7 @@ bool SetBreaks(Player& player, const AdTimelineFixture& fixture) {
       return player.SetStitchedAdBreaks(breaks);
     }
     case AdTimelineModel::kServerGuided: {
-      std::vector<InterstitialAdBreak> breaks;
+      std::vector<ServerGuidedAdBreak> breaks;
       breaks.reserve(fixture.breaks.size());
       for (const AdTimelineBreak& ad_break : fixture.breaks) {
         breaks.push_back({.id = ad_break.id,

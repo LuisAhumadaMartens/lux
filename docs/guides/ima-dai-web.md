@@ -6,6 +6,9 @@
 This module is part of [#251](https://github.com/LuisAhumadaMartens/Lux/issues/251); the provider adapter of #173
 and the shared ad timeline of #248 are not wired to it yet.
 
+IMA DAI is a provider. The streams this module requests follow the stitched model (SSAI); the
+[ad insertion models](../architecture/ad-insertion-models.md) glossary explains the difference.
+
 ## Loading
 
 The package root and `@lux.cat/player/ui` never import this module, and nothing loads the SDK until

@@ -85,7 +85,7 @@ at the bottom, and setting the track back to `disabled` cleared the cues.
 | DASH | Partial | A `SegmentTemplate` stream plays in real time in the run above, and four remote DASH-IF and Akamai vectors (`SegmentTemplate`, `SegmentBase`, multi-period, one-hour VOD) play to their end after a seek, and seeks within the one-hour VOD were observed. Live playback and a full real-time run of a vector remain open. |
 | Adaptive bitrate | Partial | Bandwidth estimation and selection logic exist with simulation tests; end-to-end switching on the conformance set is not shown. |
 | Text tracks | Partial | WebVTT, SubRip, TTML/IMSC, an ASS/SSA subset and CEA-608/708 parse or decode with unit and golden tests. English captions on the Apple fMP4 vector were shown and cleared in the web demo. Desktop caption rendering has golden tests, and `lux-cli` does not select tracks. |
-| Ads | Partial | VAST 4 parsing, ad scheduling, media-file selection and beacons are built and tested. They are not wired into `lux-cli`. IMA, DAI and SGAI playback integration is planned. |
+| Ads | Partial | VAST 4 parsing, ad scheduling, media-file selection and beacons are built and tested. They are not wired into `lux-cli`. IMA, SSAI and SGAI playback integration is planned. |
 | DRM | Partial | Key-system and session interfaces exist. Protected playback is planned for M9. |
 | Desktop (macOS) | Partial | `lux-cli` with an SDL window and the desktop UI renderer; windowed and headless runs of local MP4 files were observed to play in real time. |
 | Desktop (Linux) | Partial | Built and tested by the CI workflow. On Ubuntu 26.04 with GCC 15, the quick start below built `lux-cli` and played a short H.264 MP4 test fixture headless, with exit 0 (commit de709a5). Linux playback of HLS, DASH and seeks was not observed. |
@@ -104,7 +104,7 @@ and *planned* means not started. Per-milestone detail is in the [roadmap](docs/r
 | Streaming | Progressive (MP4, TS, MKV/WebM), **HLS**, **DASH**, **LL-HLS**, **LL-DASH**; native `rtmp`, `rtsp`, `srt`, `udp` |
 | Codecs | H.264/AVC, H.265/HEVC, VP9, AV1 · AAC, Opus, AC-3/E-AC-3, FLAC, MP3 · HDR10/HLG |
 | Text | WebVTT, SubRip (`.srt`), ASS/SSA, TTML/IMSC1, CEA-608/708 |
-| Ads | Google **IMA** (client-side VAST/VMAP), **DAI/SSAI**, **SGAI** (HLS interstitials); built-in VAST 4/VMAP on desktop; Open Measurement–safe overlays |
+| Ads | Google **IMA** (client-side VAST/VMAP), **SSAI** (stitched streams, including IMA DAI), **SGAI** (HLS Interstitials); built-in VAST 4/VMAP on desktop; Open Measurement–safe overlays |
 | DRM | ClearKey/CENC → Widevine, FairPlay, PlayReady through each platform's native path |
 | Platforms | Desktop (macOS, Linux) → Web (every device: desktop, phone, tablet, TV) → Android & Google TV → iOS, iPadOS & tvOS |
 | UI | One design source of truth (design tokens) + shared headless UI logic + native renderers; styled fullscreen, including during ads |

@@ -1003,11 +1003,11 @@ lux_stitched_ad_break StitchedBreak(size_t id_size, double start,
           .restrict_jump = 0};
 }
 
-lux_interstitial_ad_break InterstitialBreak(size_t id_size,
-                                            double content_start,
-                                            double duration,
-                                            std::optional<double> resume) {
-  return {.struct_size = sizeof(lux_interstitial_ad_break),
+lux_server_guided_ad_break InterstitialBreak(size_t id_size,
+                                             double content_start,
+                                             double duration,
+                                             std::optional<double> resume) {
+  return {.struct_size = sizeof(lux_server_guided_ad_break),
           .id_size = static_cast<uint32_t>(id_size),
           .content_start = content_start,
           .duration = duration,
@@ -1295,7 +1295,7 @@ uint8_t SetFixtureBreaks(
       break;
     }
     case AdTimelineModel::kServerGuided: {
-      std::vector<lux_interstitial_ad_break> breaks;
+      std::vector<lux_server_guided_ad_break> breaks;
       breaks.reserve(fixture.breaks.size());
       for (const AdTimelineBreak& ad_break : fixture.breaks) {
         breaks.push_back(
@@ -1601,7 +1601,7 @@ TEST_F(CApiTextCueTest, AdRuleEntryPointsRejectInvalidArgumentsAndThreads) {
   EXPECT_EQ(lux_player_set_stitched_ad_breaks(handle_, breaks.data(), 1, "a", 1,
                                               &accepted),
             LUX_STATUS_INVALID_ARGUMENT);
-  lux_interstitial_ad_break interstitial =
+  lux_server_guided_ad_break interstitial =
       InterstitialBreak(1, 0.0, 5.0, std::nullopt);
   interstitial.has_skip_control_duration = 3;
   EXPECT_EQ(lux_player_set_server_guided_ad_breaks(handle_, &interstitial, 1,
@@ -1811,7 +1811,7 @@ TEST_F(CApiTextCueTest, ServerGuidedAdBreaksReportContentTime) {
   DrainEventTypes(handle_);
 
   const std::string ids = "premid";
-  const std::array<lux_interstitial_ad_break, 2> breaks{
+  const std::array<lux_server_guided_ad_break, 2> breaks{
       InterstitialBreak(3, 0.0, 10.0, 0.0),
       InterstitialBreak(3, 20.0, 15.0, std::nullopt)};
   uint8_t accepted = 7;
@@ -1840,7 +1840,7 @@ TEST_F(CApiTextCueTest, ServerGuidedAdBreaksReportContentTime) {
   ASSERT_EQ(lux_player_get_content_time(handle_, &seconds), LUX_STATUS_OK);
   EXPECT_DOUBLE_EQ(seconds, 40.0);
 
-  const std::array<lux_interstitial_ad_break, 1> backwards{
+  const std::array<lux_server_guided_ad_break, 1> backwards{
       InterstitialBreak(1, 5.0, 5.0, -1.0)};
   accepted = 7;
   ASSERT_EQ(lux_player_set_server_guided_ad_breaks(
@@ -1929,7 +1929,7 @@ TEST_F(CApiTextCueTest, ClientSideAdBreaksReportTheBreakThatPlays) {
 
 TEST_F(CApiTextCueTest, AdModelEntryPointsRejectInvalidArgumentsAndThreads) {
   uint8_t accepted = 9;
-  const lux_interstitial_ad_break guided =
+  const lux_server_guided_ad_break guided =
       InterstitialBreak(2, 0.0, 5.0, std::nullopt);
   const lux_client_side_ad_break client = ClientSideBreak(2, 0.0);
   EXPECT_EQ(
@@ -1950,12 +1950,12 @@ TEST_F(CApiTextCueTest, AdModelEntryPointsRejectInvalidArgumentsAndThreads) {
   EXPECT_EQ(lux_player_set_server_guided_ad_breaks(handle_, &guided, 1, "abc",
                                                    3, &accepted),
             LUX_STATUS_INVALID_ARGUMENT);
-  lux_interstitial_ad_break flagged = guided;
+  lux_server_guided_ad_break flagged = guided;
   flagged.has_resume_offset = 2;
   EXPECT_EQ(lux_player_set_server_guided_ad_breaks(handle_, &flagged, 1, "ab",
                                                    2, &accepted),
             LUX_STATUS_INVALID_ARGUMENT);
-  lux_interstitial_ad_break small_guided = guided;
+  lux_server_guided_ad_break small_guided = guided;
   small_guided.struct_size = 4;
   EXPECT_EQ(lux_player_set_server_guided_ad_breaks(handle_, &small_guided, 1,
                                                    "ab", 2, &accepted),

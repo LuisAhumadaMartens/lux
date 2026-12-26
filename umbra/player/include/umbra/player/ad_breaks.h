@@ -17,7 +17,7 @@ struct StitchedAdBreak {
   bool restrict_jump = false;
 };
 
-struct InterstitialAdBreak {
+struct ServerGuidedAdBreak {
   std::string id;
   double content_start = 0.0;
   double duration = 0.0;

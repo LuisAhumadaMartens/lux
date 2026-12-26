@@ -36,7 +36,7 @@ std::vector<StitchedAdBreak> StitchedBreaks() {
           {.id = "mid", .start = 30.0, .duration = 15.0}};
 }
 
-std::vector<InterstitialAdBreak> ServerGuidedBreaks() {
+std::vector<ServerGuidedAdBreak> ServerGuidedBreaks() {
   return {{.id = "pre",
            .content_start = 0.0,
            .duration = 10.0,

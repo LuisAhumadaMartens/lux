@@ -1,6 +1,6 @@
 # 0008 — Ads: a vendor-neutral AdManager with an IMA provider per platform and a built-in VAST/VMAP provider
 
-- **Status:** Accepted
+- **Status:** Accepted; ad model names are fixed by the [glossary](../architecture/ad-insertion-models.md) and the model of a load is chosen by [ADR-0086](0086-commit-one-ad-model-per-load-from-explicit-offers.md)
 - **Date:** 2026-10-31
 - **Deciders:** @LuisAhumadaMartens
 

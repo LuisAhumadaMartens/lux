@@ -65,8 +65,8 @@ constexpr uint32_t kStatisticsBaseSize =
     static_cast<uint32_t>(offsetof(lux_statistics, display_width));
 constexpr std::size_t kStitchedAdBreakBaseSize =
     offsetof(lux_stitched_ad_break, skip_control_offset);
-constexpr std::size_t kInterstitialAdBreakBaseSize =
-    offsetof(lux_interstitial_ad_break, skip_control_offset);
+constexpr std::size_t kServerGuidedAdBreakBaseSize =
+    offsetof(lux_server_guided_ad_break, skip_control_offset);
 constexpr std::size_t kAdBreakBaseSize =
     offsetof(lux_ad_break, skip_control_offset);
 constexpr std::size_t kMaxPendingAdRestrictions = 64;
@@ -1577,7 +1577,7 @@ lux_status lux_player_set_stitched_ad_breaks(
 }
 
 lux_status lux_player_set_server_guided_ad_breaks(
-    lux_handle player, const lux_interstitial_ad_break* breaks, size_t count,
+    lux_handle player, const lux_server_guided_ad_break* breaks, size_t count,
     const char* ids, size_t ids_size, uint8_t* accepted) {
   const auto context = FindPlayer(player);
   if (context == nullptr) {
@@ -1587,20 +1587,20 @@ lux_status lux_player_set_server_guided_ad_breaks(
       ValidateBytes(ids, ids_size) != 0) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
-  std::vector<lux_interstitial_ad_break> records;
+  std::vector<lux_server_guided_ad_break> records;
   if (const lux_status status = ReadAdBreakRecords(
-          breaks, count, kInterstitialAdBreakBaseSize, &records);
+          breaks, count, kServerGuidedAdBreakBaseSize, &records);
       status != 0) {
     return status;
   }
-  std::vector<umbra::player::InterstitialAdBreak> converted;
+  std::vector<umbra::player::ServerGuidedAdBreak> converted;
   converted.reserve(count);
   size_t offset = 0;
-  for (const lux_interstitial_ad_break& record : records) {
+  for (const lux_server_guided_ad_break& record : records) {
     if (record.id_size > ids_size - offset || record.has_resume_offset > 1) {
       return LUX_STATUS_INVALID_ARGUMENT;
     }
-    converted.push_back(umbra::player::InterstitialAdBreak{
+    converted.push_back(umbra::player::ServerGuidedAdBreak{
         .id = std::string(
             std::string_view(ids, ids_size).substr(offset, record.id_size)),
         .content_start = record.content_start,

@@ -114,10 +114,10 @@ jboolean SetServerGuidedAdBreaks(JNIEnv* env, jclass, jlong handle,
                   &input)) {
     return JNI_FALSE;
   }
-  std::vector<lux_interstitial_ad_break> breaks(input.id_sizes.size());
+  std::vector<lux_server_guided_ad_break> breaks(input.id_sizes.size());
   for (std::size_t index = 0; index < breaks.size(); ++index) {
     const std::size_t base = index * kServerGuidedDoubleCount;
-    lux_interstitial_ad_break& value = breaks[index];
+    lux_server_guided_ad_break& value = breaks[index];
     value.struct_size = sizeof(value);
     value.id_size = static_cast<uint32_t>(input.id_sizes[index]);
     value.content_start = input.values[base];

@@ -1050,7 +1050,7 @@ tests = [
   "CApiTextCueTest.StitchedAdBreaksReportContentTimeAndTheCurrentBreak",
   "CApiTextCueTest.AdBreakEntryPointsRejectInvalidArgumentsAndThreads",
 ]
-note = "Sets the ad breaks stitched into the stream, in stream time, from a DAI provider or the app's cue points (ADR-0048). Rejects overlapping, negative or non-finite breaks and keeps the previous table. Load clears it. The C ABI, JavaScript and Swift bindings expose it."
+note = "Sets the ad breaks stitched into the stream, in stream time, from an SSAI provider such as IMA DAI or the app's cue points (ADR-0048). Rejects overlapping, negative or non-finite breaks and keeps the previous table. Load clears it. The C ABI, JavaScript and Swift bindings expose it."
 
 [[row]]
 name = "setServerGuidedAdBreaks"

@@ -1032,7 +1032,7 @@ public final class LuxPlayer {
     }
 
     public func setServerGuidedAdBreaks(_ breaks: [LuxServerGuidedAdBreak]) throws -> Bool {
-        var records: [lux_interstitial_ad_break] = []
+        var records: [lux_server_guided_ad_break] = []
         var ids: [CChar] = []
         records.reserveCapacity(breaks.count)
         for adBreak in breaks {
@@ -1040,8 +1040,8 @@ public final class LuxPlayer {
             guard let size = UInt32(exactly: bytes.count) else {
                 throw LuxError.invalidArgument
             }
-            var record = lux_interstitial_ad_break()
-            record.struct_size = UInt32(MemoryLayout<lux_interstitial_ad_break>.size)
+            var record = lux_server_guided_ad_break()
+            record.struct_size = UInt32(MemoryLayout<lux_server_guided_ad_break>.size)
             record.id_size = size
             record.content_start = adBreak.contentStart
             record.duration = adBreak.duration

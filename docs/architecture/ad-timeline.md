@@ -4,7 +4,8 @@
 asks for. It connects the **stream** timeline, which is what plays and what the
 seek bar of a stitched stream shows, to the **content** timeline, which is the
 primary asset's media time. It has no clock, no platform header and no
-allocation after construction.
+allocation after construction. The [ad insertion models](ad-insertion-models.md) glossary defines the three models
+and their names.
 
 ## Break table
 
@@ -28,7 +29,7 @@ Content time never runs backwards. The table is built from one of three sources:
   Any other advance is allowed, so a replacement may be shorter or longer than
   the ad.
 - `FromLiveStreamBreaks` for live stitched streams. IMA defines content time as
-  stream time for live DAI, so both mappings are the identity. The table still
+  stream time for its live stitched streams, so both mappings are the identity. The table still
   answers the break queries.
 
 Breaks are sorted by start. A table is rejected with `InvalidArgument` when a
@@ -149,7 +150,7 @@ The C++ player names are `content_time()`, `current_ad_break()` and
 `current_ad_break_time()`. `ad_breaks()` lists every break in the table, which
 a seek bar needs for its markers.
 
-The player has these for stitched streams today. The app, or the DAI provider,
+The player has these for stitched streams today. The app, or an SSAI provider such as IMA DAI,
 passes the breaks in stream time with `SetStitchedAdBreaks()`, and loading a new
 source clears them. `currentTime` stays stream time, as the table above gives
 for stitched streams. When the duration is infinite the player builds the table
@@ -172,7 +173,7 @@ it starts, is ignored. Loading a new source clears the mapping, as it clears
 the table. The provider mapping has no binding yet.
 
 Server-guided breaks that play in place reach the player through
-`SetServerGuidedAdBreaks()`. Each `InterstitialAdBreak` gives its content start,
+`SetServerGuidedAdBreaks()`. Each `ServerGuidedAdBreak` gives its content start,
 the length of its ad media and an optional resume offset, which the player
 turns into a `ContentBreak` (an absent offset replaces the break's own length
 of content, and 0 inserts it). The player builds the table with

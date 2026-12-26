@@ -96,7 +96,7 @@
     ["getAdBreaks", "(): readonly LuxAdBreak[]"],
     ["getCurrentAdBreak", "(): LuxAdBreak | null"],
     ["setStitchedAdBreaks", "(breaks: readonly LuxStitchedAdBreak[]): boolean"],
-    ["setServerGuidedAdBreaks", "(breaks: readonly LuxInterstitialAdBreak[]): boolean"],
+    ["setServerGuidedAdBreaks", "(breaks: readonly LuxServerGuidedAdBreak[]): boolean"],
     ["setClientSideAdBreaks", "(breaks: readonly LuxClientSideAdBreak[]): boolean"],
     ["reportClientSideAdBreak", "(id: string, time: number): boolean"],
     ["endClientSideAdBreak", "(): void"],

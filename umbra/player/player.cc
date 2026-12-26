@@ -1968,11 +1968,11 @@ class Player::Impl {
     return true;
   }
 
-  bool SetServerGuidedAdBreaks(const std::vector<InterstitialAdBreak>& breaks) {
+  bool SetServerGuidedAdBreaks(const std::vector<ServerGuidedAdBreak>& breaks) {
     std::vector<ads::ContentBreak> converted;
     converted.reserve(breaks.size());
     std::map<std::int64_t, BreakRules> restrictions;
-    for (const InterstitialAdBreak& ad_break : breaks) {
+    for (const ServerGuidedAdBreak& ad_break : breaks) {
       const double advance = ad_break.resume_offset.value_or(ad_break.duration);
       if (!std::isfinite(ad_break.content_start) ||
           !std::isfinite(ad_break.duration) || !std::isfinite(advance) ||
@@ -3547,7 +3547,7 @@ bool Player::SetStitchedAdBreaks(const std::vector<StitchedAdBreak>& breaks) {
 }
 
 bool Player::SetServerGuidedAdBreaks(
-    const std::vector<InterstitialAdBreak>& breaks) {
+    const std::vector<ServerGuidedAdBreak>& breaks) {
   return impl_->SetServerGuidedAdBreaks(breaks);
 }
 

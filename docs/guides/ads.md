@@ -9,7 +9,7 @@ ad models, what an integrator can use today, the settings and the rules for cont
 
 ## What works today
 
-| Model | State |
+| Integration | State |
 |---|---|
 | IMA DAI on the web | `@lux.cat/player/ima` loads the SDK, requests a stitched stream and maps its events. See [IMA DAI on the web](ima-dai-web.md). The provider adapter and the shared ad timeline are not wired to it yet |
 | IMA client-side ads on the web | `attachImaAds` connects IMA HTML5 to the player on the Media Source Extensions (MSE) output, including ManagedMediaSource. On WebCodecs, the session reports that IMA is unavailable and plays content. See [IMA client-side ads on the web](ima-ads-web.md) |
@@ -25,9 +25,14 @@ and [VAST tracking](../architecture/ads-tracking.md) describe what exists. The C
 
 | Model | Who inserts the ad | `currentTime` | `duration` and `seekable` |
 |---|---|---|---|
-| Client-side (VAST and VMAP) | The player, at a scheduled time | Content time | Content |
-| Server-guided (HLS Interstitials, DASH Alternative MPD) | The player, on the manifest's instruction | Content time | Content |
-| Stitched (IMA DAI and other SSAI) | The server, inside the stream | Presentation time | The stitched stream |
+| Client-side, CSAI (VAST and VMAP) | The player, at a scheduled time | Content time | Content |
+| Server-guided, SGAI (HLS Interstitials, DASH Alternative MPD) | The player, on the manifest's instruction | Content time | Content |
+| Stitched, SSAI (from IMA DAI or any other stitcher) | The server, inside the stream | Presentation time | The stitched stream |
+
+The [ad insertion models](../architecture/ad-insertion-models.md) glossary defines the three models and keeps them
+apart from providers such as IMA DAI and from formats such as HLS Interstitials. A load uses one model.
+[ADR-0086](../adr/0086-commit-one-ad-model-per-load-from-explicit-offers.md) decides how the model is chosen, which
+fallbacks an application can offer and how the choice is reported; that behaviour is not built yet.
 
 [ADR-0048](../adr/0048-map-ad-timelines-explicitly-and-split-current-time-by-ad-model.md) explains the split. For client
 and server-guided ads, `currentTime` stays on the content, so a seek bar keeps its meaning while an ad plays. A stitched
@@ -155,7 +160,7 @@ is kept for the length of the schedule.
 
 `ads.enabled` is on by default. When it is false the player does not call a provider.
 `ads.interstitials.enabled` and `ads.dash.alternative_mpd.enabled` switch off the two
-server-guided models on their own; the markers then stay in the metadata and no break is scheduled.
+server-guided formats on their own; the markers then stay in the metadata and no break is scheduled.
 
 ## Settings
 
@@ -249,3 +254,5 @@ create the provider. [Troubleshooting](troubleshooting.md) shows how to record a
 - Interstitial playback, `X-SNAP` and DASH SGAI ([#256](https://github.com/LuisAhumadaMartens/Lux/issues/256) and
   [#249](https://github.com/LuisAhumadaMartens/Lux/issues/249)).
 - IMA on Android, iOS and tvOS, and IMA DAI beyond the web.
+- One committed ad model per load, with explicit fallbacks and a reported reason
+  ([ADR-0086](../adr/0086-commit-one-ad-model-per-load-from-explicit-offers.md)).

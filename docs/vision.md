@@ -27,7 +27,7 @@ It is also a learning project, written in the open: the reasoning behind each de
 - **Performance budgets** that matter on living-room hardware: time to first frame, steady-state memory on
   1 GB-class devices, CPU, dropped frames, rebuffering.
 - **Compatibility** made explicit in a published [compatibility matrix](compatibility.md), backed by tests.
-- **Monetisation done right:** Google IMA integration (client-side, DAI and SGAI) with ad overlays that never
+- **Monetisation done right:** Google IMA integration (CSAI, SSAI through IMA DAI, and SGAI) with ad overlays that never
   mask, or get masked by, the player UI, and that stay viewable for Open Measurement.
 - **Styled, consistent UI** on every platform, including fullscreen during ad breaks, from a single design
   source of truth.

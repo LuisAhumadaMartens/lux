@@ -116,7 +116,7 @@ export interface LuxStitchedAdBreak extends LuxAdBreakRules {
   readonly duration: number;
 }
 
-export interface LuxInterstitialAdBreak extends LuxAdBreakRules {
+export interface LuxServerGuidedAdBreak extends LuxAdBreakRules {
   readonly id: string;
   readonly contentStart: number;
   readonly duration: number;
@@ -585,7 +585,7 @@ export class LuxPlayer extends EventTarget {
   getAdBreaks(): readonly LuxAdBreak[];
   getCurrentAdBreak(): LuxAdBreak | null;
   setStitchedAdBreaks(breaks: readonly LuxStitchedAdBreak[]): boolean;
-  setServerGuidedAdBreaks(breaks: readonly LuxInterstitialAdBreak[]): boolean;
+  setServerGuidedAdBreaks(breaks: readonly LuxServerGuidedAdBreak[]): boolean;
   setClientSideAdBreaks(breaks: readonly LuxClientSideAdBreak[]): boolean;
   reportClientSideAdBreak(id: string, time: number): boolean;
   endClientSideAdBreak(): void;

@@ -136,7 +136,7 @@ PUBLIC_TYPES = {
     "ElementState": (["LuxEvent.currentTime", "LuxEvent.duration"], "Bound on every event; the other members are player properties."),
     "EventType": (["LuxEventType"], "Bound."),
     "FastSeekSnap": (None, "Excluded because the C ABI does not expose a fast-seek snap configuration."),
-    "InterstitialAdBreak": (["LuxServerGuidedAdBreak"], "Bound."),
+    "ServerGuidedAdBreak": (["LuxServerGuidedAdBreak"], "Bound."),
     "KeyStatus": (["LuxQueueEntry$Event.detail"], "Bound as JSON in the event detail."),
     "KeyStatusEntry": (["LuxQueueEntry$Event.detail"], "Bound as JSON in the event detail."),
     "LogLevel": (None, "Excluded because the C ABI does not carry engine logs."),
