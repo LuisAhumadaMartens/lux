@@ -10,6 +10,7 @@ import {
   setRequestHook
 } from "./lux.mjs";
 import { settingKinds } from "./generated/settings.mjs";
+import { useTheme } from "./samples/theme_guide_sample.mjs";
 import { createMediaOutputs, resolveSourceUrl } from "./media_output.mjs";
 import { committedOutputFor, reportOutputCommit } from "./output_commit.mjs";
 
@@ -2676,6 +2677,26 @@ test("a theme bundle is registered with its options and the report comes back pa
   assert.deepEqual(player.getThemeReport(), refused);
   assert.equal(module.allocations.size, allocated);
   assert.throws(() => player.registerTheme("bundle"), TypeError);
+  player.dispose();
+});
+
+test("the design guide sample selects the theme it registered and stops at a refusal", () => {
+  const accepted = { operation: "registration", registered: true, version: "1.0.0", applied: false, id: "com.example.theme.dusk", diagnostics: [] };
+  const refused = { ...accepted, registered: false, id: "" };
+  const module = themeModule([
+    { status: 0, registered: false, report: JSON.stringify(refused) },
+    { status: 0, registered: true, report: JSON.stringify(accepted) }
+  ]);
+  const player = LuxPlayer.create(module);
+  const chosen = [];
+  player.setSetting = (key, value) => {
+    chosen.push([key, value]);
+    module.report = JSON.stringify({ operation: "selection", applied: true, id: value, diagnostics: [] });
+  };
+  assert.deepEqual(useTheme(player, new Uint8Array([1])), refused);
+  assert.deepEqual(chosen, []);
+  assert.deepEqual(useTheme(player, new Uint8Array([2])), { operation: "selection", applied: true, id: accepted.id, diagnostics: [] });
+  assert.deepEqual(chosen, [["ui.theme.id", accepted.id]]);
   player.dispose();
 });
 

@@ -16,6 +16,7 @@ public struct LuxPlayerView<AdLayer: View>: UIViewControllerRepresentable {
     private let overrides: DesignTokens.Overrides
     private let remote: LuxRemoteController?
     private let fullscreenOrientation: LuxFullscreenOrientation
+    private let allowsPictureInPicture: Bool
     private let adLayer: AdLayer
 
     public init(
@@ -26,6 +27,7 @@ public struct LuxPlayerView<AdLayer: View>: UIViewControllerRepresentable {
         overrides: DesignTokens.Overrides = DesignTokens.Overrides(),
         remote: LuxRemoteController? = nil,
         fullscreenOrientation: LuxFullscreenOrientation = .landscape,
+        allowsPictureInPicture: Bool = false,
         @ViewBuilder adLayer: () -> AdLayer
     ) {
         self.player = player
@@ -35,6 +37,7 @@ public struct LuxPlayerView<AdLayer: View>: UIViewControllerRepresentable {
         self.overrides = overrides
         self.remote = remote
         self.fullscreenOrientation = fullscreenOrientation
+        self.allowsPictureInPicture = allowsPictureInPicture
         self.adLayer = adLayer()
     }
 
@@ -57,7 +60,7 @@ public struct LuxPlayerView<AdLayer: View>: UIViewControllerRepresentable {
     private var stage: LuxPlayerStage<AdLayer> {
         LuxPlayerStage(
             player: player, model: model, icons: icons, density: density, overrides: overrides, remote: remote,
-            adLayer: adLayer)
+            allowsPictureInPicture: allowsPictureInPicture, adLayer: adLayer)
     }
 }
 
@@ -69,11 +72,12 @@ extension LuxPlayerView where AdLayer == EmptyView {
         density: DesignTokens.Density = .phone,
         overrides: DesignTokens.Overrides = DesignTokens.Overrides(),
         remote: LuxRemoteController? = nil,
-        fullscreenOrientation: LuxFullscreenOrientation = .landscape
+        fullscreenOrientation: LuxFullscreenOrientation = .landscape,
+        allowsPictureInPicture: Bool = false
     ) {
         self.init(
             player: player, model: model, icons: icons, density: density, overrides: overrides, remote: remote,
-            fullscreenOrientation: fullscreenOrientation
+            fullscreenOrientation: fullscreenOrientation, allowsPictureInPicture: allowsPictureInPicture
         ) {
             EmptyView()
         }
@@ -87,6 +91,7 @@ struct LuxPlayerStage<AdLayer: View>: View {
     let density: DesignTokens.Density
     let overrides: DesignTokens.Overrides
     let remote: LuxRemoteController?
+    var allowsPictureInPicture = false
     let adLayer: AdLayer
 
     @State private var bottomSafeArea: CGFloat = 0
@@ -99,6 +104,9 @@ struct LuxPlayerStage<AdLayer: View>: View {
                 captionBottomInset: model.controlBarHeight > 0 ? model.controlBarHeight + bottomSafeArea : 0,
                 captionOverrides: overrides
             )
+            .presented(
+                by: model, allowsPictureInPicture: allowsPictureInPicture,
+                inPictureInPicture: model.viewModel.modes.pip.suspended)
             .ignoresSafeArea()
             adLayer
                 .allowsHitTesting(model.viewModel.modes.ad.active)

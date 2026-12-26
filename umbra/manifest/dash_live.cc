@@ -444,6 +444,8 @@ void AppendResolvedTracks(const Period& period,
 penumbra::MediaTime TrackAvailableEdge(const Track& track,
                                        absl::Duration elapsed);
 
+bool TrackIsAvailableEarly(const Track& track);
+
 absl::StatusOr<DashAvailabilityWindow> ComputeWindow(
     const Presentation& presentation, absl::Time utc_now,
     absl::Duration utc_offset) {
@@ -463,6 +465,7 @@ absl::StatusOr<DashAvailabilityWindow> ComputeWindow(
   penumbra::MediaTime earliest = penumbra::MediaTime::FromMicroseconds(
       std::numeric_limits<std::int64_t>::max());
   bool has_tracks = false;
+  bool available_early = false;
   for (const auto& period : presentation.periods) {
     if (period == nullptr) {
       continue;
@@ -476,6 +479,7 @@ absl::StatusOr<DashAvailabilityWindow> ComputeWindow(
     penumbra::MediaTime period_edge = penumbra::MediaTime::FromMicroseconds(
         std::numeric_limits<std::int64_t>::max());
     for (const Track* track : tracks) {
+      available_early = available_early || TrackIsAvailableEarly(*track);
       earliest = std::min(earliest, track->segments.Index()->Start());
       period_edge = std::min(period_edge, TrackAvailableEdge(*track, elapsed));
     }
@@ -500,8 +504,11 @@ absl::StatusOr<DashAvailabilityWindow> ComputeWindow(
   if (live.time_shift_depth.has_value() && live.time_shift_depth->is_finite()) {
     start = std::max(start, available_end - *live.time_shift_depth);
   }
-  return DashAvailabilityWindow{
-      .start = start, .end = available_end, .available_end = available_end};
+  return DashAvailabilityWindow{.start = start,
+                                .end = available_end,
+                                .available_end = available_end,
+                                .clock = now,
+                                .available_early = available_early};
 }
 
 void AppendResolvedTracks(const Period& period,
@@ -519,6 +526,14 @@ void AppendResolvedTracks(const Period& period,
       tracks.push_back(track.get());
     }
   }
+}
+
+bool TrackIsAvailableEarly(const Track& track) {
+  const auto* extension = std::get_if<DashTrackExtension>(&track.extension);
+  return extension != nullptr &&
+         (extension->availability_time_offset_infinite ||
+          (extension->availability_time_offset.has_value() &&
+           *extension->availability_time_offset > penumbra::TimeDelta::Zero()));
 }
 
 penumbra::MediaTime TrackAvailableEdge(const Track& track,

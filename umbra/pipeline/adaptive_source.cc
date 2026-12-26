@@ -1010,7 +1010,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   struct PresentationUpdate {
     std::shared_ptr<const manifest::Presentation> presentation;
     std::string manifest_url;
-    bool holds_live_edge = false;
   };
 
  public:
@@ -1325,7 +1324,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         SeekableRange{.start = std::min(start, end), .end = end});
   }
 
-  void ExtendOpenDashSeries(bool holds_live_edge) {
+  void ExtendOpenDashSeries() {
     if (!opened_ || fetcher_ == nullptr || pending_seek_.has_value() ||
         performing_seek_depth_ != 0 || updating_presentation_ ||
         pending_presentation_.has_value()) {
@@ -1342,8 +1341,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     if (const absl::Status status =
             SubmitPresentationUpdate({.presentation = *std::move(extended),
-                                      .manifest_url = config_.manifest_url,
-                                      .holds_live_edge = holds_live_edge});
+                                      .manifest_url = config_.manifest_url});
         !status.ok()) {
       Fail(status);
     }
@@ -1367,8 +1365,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
               owner != nullptr) {
             owner->early_tick_armed_ = false;
             if (!owner->closed_) {
-              owner->ExtendOpenDashSeries(true);
-              owner->ScheduleEarlyAvailabilityTick();
+              owner->ExtendOpenDashSeries();
+              if (!owner->closed_) {
+                owner->PublishLiveTimeline();
+                owner->ScheduleEarlyAvailabilityTick();
+              }
             }
           }
         },
@@ -1396,7 +1397,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
               owner != nullptr) {
             owner->live_tick_armed_ = false;
             if (!owner->closed_) {
-              owner->ExtendOpenDashSeries(false);
+              owner->ExtendOpenDashSeries();
               if (!owner->closed_) {
                 owner->PublishLiveTimeline();
                 owner->ScheduleLiveTimelineTick();
@@ -1882,8 +1883,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   absl::Status UpdatePresentation(
       std::shared_ptr<const manifest::Presentation> presentation) {
     return SubmitPresentationUpdate({.presentation = std::move(presentation),
-                                     .manifest_url = config_.manifest_url,
-                                     .holds_live_edge = false});
+                                     .manifest_url = config_.manifest_url});
   }
 
   absl::Status SubmitPresentationUpdate(PresentationUpdate update) {
@@ -2110,9 +2110,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (ended_live) {
       PublishFinishedLiveRange();
     }
-    if (!update.holds_live_edge) {
-      PublishLiveTimeline();
-    }
+    PublishLiveTimeline();
     RefreshHlsSelection();
     ResumeAwaitingPeriods();
     PublishDashPresentation();
@@ -2191,8 +2189,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
       const absl::Status status = owner->SubmitPresentationUpdate(
           {.presentation = std::move(update.presentation),
-           .manifest_url = std::move(update.manifest_url),
-           .holds_live_edge = false});
+           .manifest_url = std::move(update.manifest_url)});
       if (!status.ok()) {
         owner->Fail(status);
         return;

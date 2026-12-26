@@ -16,6 +16,8 @@ published to the App Store.
 - Generates its settings screen from the [settings schema](../../../settings/schema) with the same descriptors as the
   web settings panel. A value applies to the next stream opened. The app stores the values, and never stores the SRT
   stream ID.
+- Offers Picture in Picture and the AirPlay route button, and publishes the stream to Now Playing. The settings screen
+  switches Picture in Picture (`ui.pip.enabled`, `ui.pip.auto_enter`) and Now Playing (`ui.now_playing.enabled`).
 - Shows playback statistics over the video and keeps a playback log, which iPhone and iPad can share.
 
 ## Build and run
@@ -83,8 +85,9 @@ network or advertising type, calls the C ABI, links a binary, or depends on anot
 
 The UI tests serve [the test stream](../../../test/fixtures/apple_sample) from the test runner. On iPhone and iPad
 they go from the catalogue to playback, seek, change the audio language, enable captions, show the statistics, leave
-the player and open the log. They also enter fullscreen, rotate and leave it, and check that playback, the captions and
-the audio language carry over. On Apple TV they play a stream and return with the remote.
+the player and open the log. On iPad the same flow enters and leaves Picture in Picture; the iPhone simulator has none.
+They also enter fullscreen, rotate and leave it, and check that playback, the captions and the audio language carry
+over. On Apple TV they play a stream and return with the remote.
 
 The conformance tests in the same target play the remote streams of the manifest and need the network. Add
 `-skip-testing:LuxSampleUITests/ConformanceTests` to leave them out, or see
@@ -94,9 +97,9 @@ The conformance tests in the same target play the remote streams of the manifest
 
 These need work in the SDK, not in the app.
 
-- Picture in Picture, Now Playing and the AirPlay route picker are not reachable from the Swift SDK
-  ([#212](https://github.com/LuisAhumadaMartens/Lux/issues/212)), so the app has no switch for them and the UI tests
-  do not cover Picture in Picture.
+- The SDK's controls have no Picture in Picture button
+  ([#2246](https://github.com/LuisAhumadaMartens/Lux/issues/2246)), so the app puts its own in the navigation bar.
+- Now Playing, automatic Picture in Picture and AirPlay have not been checked on a device.
 - There is no IMA product ([#214](https://github.com/LuisAhumadaMartens/Lux/issues/214)), so the app has no
   advertising tags.
 - There is no release pipeline ([#273](https://github.com/LuisAhumadaMartens/Lux/issues/273)). Apple CI keeps the

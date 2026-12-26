@@ -120,6 +120,9 @@ ADR-0046 accepts for HLS. The controller of #219 has tolerances smaller than a s
 value. It may add the time since the timeline arrived, capped at one `edge_step`; that estimate is internal to the
 controller and never reaches `seekable`.
 
+[ADR-0084](0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md) amends this for DASH segments that are available early: the edge then leads the clock, so the source
+publishes the position of its clock and the latency and the live position are measured from it.
+
 ### Seekable range and DVR
 
 While a timeline is present, `seekable` is `window_start` to `edge`. With `live.dvr.enabled` off it is the region

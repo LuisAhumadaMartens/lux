@@ -258,6 +258,9 @@ final class LuxCaptionDriver {
     var overrides = DesignTokens.Overrides() {
         didSet { overlay?.restyle(overrides: overrides) }
     }
+    var suspended = false {
+        didSet { overlay?.isHidden = suspended }
+    }
 
     init(player: LuxPlayer, host: UIView) {
         self.player = player
@@ -355,6 +358,7 @@ final class LuxCaptionDriver {
         view.bottomInset = bottomInset
         view.frame = host.bounds
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.isHidden = suspended
         host.addSubview(view)
         overlay = view
         paintedVersion = nil

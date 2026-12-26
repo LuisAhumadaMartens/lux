@@ -65,8 +65,14 @@ already presented, is answered with `inline`.
 - **Back** in fullscreen, from the Siri Remote or a `backToApp` effect, leaves fullscreen first. The next press
   reaches the app.
 - The VoiceOver escape gesture leaves fullscreen.
-- Picture in Picture requests still reach `effectHandler`. A request to leave it for fullscreen or inline also reaches
-  the app, which has to stop the Picture in Picture controller.
+- With `allowsPictureInPicture`, the view owns a
+  [`LuxPictureInPicture`](apple-system-integration.md#picture-in-picture) for its video layer and carries out the
+  Picture in Picture requests itself, so `effectHandler` does not receive them. That includes a request to leave
+  Picture in Picture for fullscreen or inline. The window closes when the view goes away.
+- Without it, Picture in Picture requests still reach `effectHandler`. A request to leave it for fullscreen or inline
+  also reaches the app, which has to stop its own Picture in Picture controller.
+- While the model is in Picture in Picture, the controls and the captions are hidden, and both return with the
+  previous presentation.
 - On iPhone, fullscreen turns to the `fullscreenOrientation` the app chose, `landscape` by default, through
   `UIWindowScene.requestGeometryUpdate(_:errorHandler:)`, and turns back on the way out. An orientation the app does
   not support is ignored. The player does not know the video's aspect ratio, so an app that plays upright video

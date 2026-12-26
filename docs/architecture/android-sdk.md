@@ -124,6 +124,13 @@ refresh, effects and lifetime against fake bindings, and
 [`LuxUiBindingsTest`](../../antumbra/android/core/src/androidTest/kotlin/cat/lux/core/LuxUiBindingsTest.kt) runs
 against the native library on an emulator.
 
+## Themes
+
+A UI draws the theme that `ui.theme.id` and `ui.theme.options` select, and follows them while it lives.
+`LuxPlayer.registerTheme` adds a `.lux` bundle to the themes of a player and `LuxPlayer.themeReport` says why a
+registration or a selection was refused ([UI projection](ui-projection.md#switching-and-registering-themes)). The
+Compose renderer does not draw theme values yet.
+
 ## API compatibility
 
 The module compiles in Kotlin's explicit API mode. Its public API is recorded in

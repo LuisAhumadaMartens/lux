@@ -10,7 +10,7 @@ timeline from a presentation, and the policy from the settings, are in `umbra/pi
 
 ## The value
 
-`LiveTimeline` has nine fields, all on the media timeline that `currentTime` uses.
+`LiveTimeline` has ten fields, all on the media timeline that `currentTime` uses.
 
 | Field | Meaning |
 |---|---|
@@ -23,6 +23,11 @@ timeline from a presentation, and the policy from the settings, are in `umbra/pi
 | `max_rate` | The highest catch-up rate, from the settings and the manifest |
 | `edge_step` | The longest interval by which the edge advances at once |
 | `segment_duration` | The target duration of a whole segment |
+| `clock_position` | The position of the source's synchronised clock, when the edge is not a measure of it |
+
+The **latency origin** is `clock_position` when the source publishes one and `edge` otherwise. `LiveLatencyOrigin`
+returns it. Only a DASH stream whose segments are available early publishes a clock position, as
+[ADR-0084](../adr/0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md) decides; for every other stream the origin is the edge, as before.
 
 A source fills `SourceDescription::live` when it opens and calls `SampleSink::OnLiveTimelineChanged` afterwards. An
 absent value means that the presentation is not live. A source does not publish a seekable range while it publishes
@@ -44,9 +49,16 @@ longest last segment among the resolved tracks when the MPD omits it. The source
 and from a timer that fires once per edge step (at least every 500 ms, and every 2 s when the step is unknown),
 because the window also moves when no refresh arrives. Before it publishes, each tick extends an open DASH series to
 the current availability window, so a stream without `minimumUpdatePeriod` keeps growing, as [live DASH](dash-live.md)
-describes. The extra wake that finds an early available segment does not publish.
+describes. The extra wake that finds an early available segment publishes too.
 
-A timeline equal to the last published one is not sent again.
+When a resolved track has a positive or unbounded `availabilityTimeOffset`, the edge leads the clock by up to the
+offset. `DashLiveTimeline` then sets `clock_position` to the corrected time minus `availabilityStartTime`, held between
+`window_start` and one edge step past the edge. A healthy stream stays below that bound, because the clock trails the
+edge by less than one segment. A clock past it means that the edge stopped moving or that the device clock is ahead of
+the server, and the bound keeps either from reading as latency without limit.
+
+A timeline equal to the last published one is not sent again. A timeline with a clock position differs on every
+publication.
 
 ### Target latency
 
@@ -60,8 +72,8 @@ instead of `HOLD-BACK`; see [HLS low-latency mode](hls-delivery-directives.md#lo
 
 ### The join
 
-`LivePosition` is `edge − target_latency`, never before `window_start`. The source starts there unless the join has
-a start of its own: `hls.live.start_offset_ms`, `EXT-X-START` or `dash.live.start_delay_ms`. Those go through
+`LivePosition` is the latency origin minus `target_latency`, never before `window_start` and never past `edge`. The
+source starts there unless the join has a start of its own: `hls.live.start_offset_ms`, `EXT-X-START` or `dash.live.start_delay_ms`. Those go through
 `HlsLiveStartPosition` and `DashLiveStartPosition` as before and do not change the live position.
 
 ### The end of a live presentation
@@ -92,7 +104,8 @@ each load.
 | At the live edge | `IsAtLiveEdge` | The playhead is no further behind the live position than the allowance |
 | Behind the window | `IsBehindLiveWindow` | The playhead is before the start of the seekable range |
 | Recovery | `BehindWindowDestination` | Window start plus one segment, capped at the live position; the live position; or nothing for the `error` policy |
-| Latency | `LiveLatency` | `edge` minus the playhead |
+| Latency | `LiveLatency` | The latency origin minus the playhead |
+| Smoothed latency | `SmoothedLiveLatency` | The origin plus the time since it moved, capped at one edge step and at `edge` plus one step, minus the playhead |
 
 The edge step belongs to the allowance because the edge is a step function. A stream that plays at its target is
 behind the live position by up to one step just after the edge advances, and
@@ -133,7 +146,7 @@ changes, so an element-backed port keeps its live seekable range current
 ## Latency control
 
 The machine feeds the [live latency controller](live-latency.md) from the timeline, so the target, the latency band
-and the rate band come from the same resolution as the join. The `timeupdate` timer takes one sample per tick while
+and the rate band come from the same resolution as the join, and the sample is measured from the same latency origin. The `timeupdate` timer takes one sample per tick while
 the element is playing at normal speed and following the live edge. A decision to seek runs the same seek as
 `SeekToLive()`. A decision to change the rate multiplies the rate of the app, which stays visible as `playbackRate`;
 `PlaybackStateMachine::GetLiveCatchUpRate` reports the multiplier.
@@ -151,7 +164,7 @@ the shared UI do not expose them yet.
 ## Tests
 
 - `test/umbra/pipeline/live_timeline_test.cc` covers both builders with fixed clocks, the window slide, the clock
-  offset, the target precedence and every policy rule.
+  offset, the clock position and its bound, the target precedence and every policy rule with both origins.
 - `MachineTest` in `test/umbra/pipeline/playback_state_machine_test.cc` covers the join, the port clock floor, the
   seek to live, the state while paused, the three recovery policies, the range without DVR and the end of a live
   presentation.
@@ -159,6 +172,8 @@ the shared UI do not expose them yet.
   timeline against a simulated livesim2 stream with a 60-second `timeShiftBufferDepth` and device clocks that are 30
   seconds wrong, and the `device` clock source.
 - `DashUtcTimingTest` covers the clock source choices.
+- `LiveClockPositionTest` in `test/umbra/pipeline/playback_state_machine_test.cc` covers a timeline with a clock
+  position: the target held behind the clock, the estimate restarting at each publication and the seek to live.
 - `LiveCatchUpTest` in the same file covers the wiring of the controller: the rate band, the seek beyond the maximum
   latency and its cooldown, the app seeking, pausing and changing the rate, the rate range and step of a port, a
   refusing port, a rebuffer and the end of a live presentation.
