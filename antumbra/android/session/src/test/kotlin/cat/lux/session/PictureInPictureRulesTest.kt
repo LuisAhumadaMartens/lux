@@ -1,5 +1,6 @@
 package cat.lux.session
 
+import cat.lux.core.LuxPlayerError
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,23 +31,42 @@ class PictureInPictureRulesTest {
         )
     }
 
+    private val target = FakeTarget()
+    private val request = HeldRequest(target)
+
     @Test
     fun aHeldRequestIsReleasedOnce() {
-        val request = HeldRequest()
-        request.hold()
-        request.onPlaybackState(state())
+        assertTrue(request.hold())
+        target.play()
+        request.onPlaybackState(target.playbackState.value)
 
         assertTrue(request.release())
         assertFalse(request.release())
     }
 
     @Test
-    fun aHeldRequestIsDroppedWhenPlaybackBecomesUnavailable() {
-        val request = HeldRequest()
-        request.hold()
-        request.onPlaybackState(state(source = ""))
-        request.onPlaybackState(state())
+    fun aHeldRequestCannotCrossALoadEvenWhenThePlaybackSnapshotIsIdentical() {
+        assertTrue(request.hold())
+        target.load()
 
         assertFalse(request.release())
+        assertTrue(request.hold())
+        assertTrue(request.release())
+    }
+
+    @Test
+    fun unavailablePlaybackCannotHoldOrReviveARequest() {
+        for (unavailable in listOf(state(source = ""), state().copy(error = LuxPlayerError(3, "decode")))) {
+            assertTrue(request.hold())
+            target.update(unavailable)
+            request.onPlaybackState(unavailable)
+            target.update(state())
+            assertFalse(request.release())
+
+            target.update(unavailable)
+            assertFalse(request.hold())
+            target.update(state())
+            assertFalse(request.release())
+        }
     }
 }

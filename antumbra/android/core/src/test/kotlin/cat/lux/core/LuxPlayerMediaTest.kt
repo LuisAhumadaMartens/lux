@@ -20,6 +20,21 @@ class LuxPlayerMediaTest {
     private val player = fixture.player
 
     @Test
+    fun everySourceAssignmentAndReloadStartsANewGeneration() {
+        val url = "https://example.test/film.mp4"
+        val before = player.loadGeneration
+        player.source = url
+        player.source = url
+        player.pause()
+        assertEquals(before + 2, player.loadGeneration)
+
+        player.source = ""
+        player.source = url
+        player.load()
+        assertEquals(before + 5, player.loadGeneration)
+    }
+
+    @Test
     fun aTimeMappingIsHandedToNativeCodeAndCleared() {
         val mapping =
             object : LuxAdTimeMapping {

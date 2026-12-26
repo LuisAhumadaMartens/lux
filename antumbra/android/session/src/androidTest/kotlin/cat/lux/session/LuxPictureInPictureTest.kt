@@ -85,6 +85,72 @@ class LuxPictureInPictureTest {
     }
 
     @Test
+    fun cancellingDuringAnAdBreakAllowsAFreshRequestLater() {
+        withController { activity, pictureInPicture ->
+            onMain {
+                pictureInPicture.adBreakActive = true
+                assertTrue(pictureInPicture.enter())
+                pictureInPicture.cancelPendingEntry()
+                pictureInPicture.cancelPendingEntry()
+                pictureInPicture.adBreakActive = false
+                assertEquals(0, activity.entryRequests)
+
+                pictureInPicture.adBreakActive = true
+                assertTrue(pictureInPicture.enter())
+                pictureInPicture.adBreakActive = false
+                pictureInPicture.adBreakActive = false
+                assertEquals(1, activity.entryRequests)
+            }
+            assertTrue(TestActivity.modes.next().first)
+        }
+    }
+
+    @Test
+    fun aSourceReplacementAndASettingRefreshEachDiscardPendingEntry() {
+        withController { activity, pictureInPicture ->
+            onMain {
+                pictureInPicture.adBreakActive = true
+                assertTrue(pictureInPicture.enter())
+                target.load()
+                target.playbackState.value = target.playbackState.value.copy(source = "https://example.test/next.mp4")
+                pictureInPicture.adBreakActive = false
+                assertEquals(0, activity.entryRequests)
+
+                pictureInPicture.adBreakActive = true
+                assertTrue(pictureInPicture.enter())
+                target.settings[LuxSettings.UI_PIP_ENABLED.name] = false
+                pictureInPicture.refresh()
+                target.settings[LuxSettings.UI_PIP_ENABLED.name] = true
+                pictureInPicture.refresh()
+                pictureInPicture.adBreakActive = false
+                assertEquals(0, activity.entryRequests)
+            }
+        }
+    }
+
+    @Test
+    fun refreshAppliesLiveAutoEntrySettingsWhilePlaying() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        withController { activity, pictureInPicture ->
+            onMain {
+                target.play()
+                pictureInPicture.refresh()
+                assertTrue(requireNotNull(activity.lastParameters).isAutoEnterEnabled)
+
+                for (key in listOf(LuxSettings.UI_PIP_AUTO_ENTER, LuxSettings.UI_PIP_ENABLED)) {
+                    target.settings[key.name] = false
+                    pictureInPicture.refresh()
+                    assertFalse(requireNotNull(activity.lastParameters).isAutoEnterEnabled)
+
+                    target.settings[key.name] = true
+                    pictureInPicture.refresh()
+                    assertTrue(requireNotNull(activity.lastParameters).isAutoEnterEnabled)
+                }
+            }
+        }
+    }
+
+    @Test
     fun theSettingTurnsItOff() {
         target.settings[LuxSettings.UI_PIP_ENABLED.name] = false
         withController { activity, pictureInPicture ->

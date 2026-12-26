@@ -42,6 +42,7 @@ internal class FakeTarget : SessionTarget {
     override val playbackState = MutableStateFlow(state())
     override val timeline = MutableStateFlow(timeline())
     override var isClosed = false
+    override var loadGeneration = 0L
     override var pauseRequestCount = 0L
     val calls = mutableListOf<String>()
     var observer: ((LuxPlaybackState) -> Unit)? = null
@@ -73,6 +74,7 @@ internal class FakeTarget : SessionTarget {
     }
 
     override fun load() {
+        loadGeneration++
         calls.add("load")
     }
 

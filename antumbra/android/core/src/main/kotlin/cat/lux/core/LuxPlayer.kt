@@ -67,6 +67,9 @@ public class LuxPlayer internal constructor(
     public var pauseRequestCount: Long = 0
         private set
 
+    public var loadGeneration: Long = 0
+        private set
+
     internal var ui: LuxUi? = null
 
     internal val nativeHandle: Long
@@ -116,8 +119,7 @@ public class LuxPlayer internal constructor(
         get() = bindings.getSource(live()).text()
         set(value) {
             bindings.setSource(live(), value.utf8())
-            pauseRequestCount++
-            supersedePreparation()
+            onNewLoad()
             refreshWithTracks()
         }
 
@@ -213,8 +215,7 @@ public class LuxPlayer internal constructor(
 
     public fun load() {
         bindings.load(live())
-        pauseRequestCount++
-        supersedePreparation()
+        onNewLoad()
         refreshWithTracks()
     }
 
@@ -697,7 +698,9 @@ public class LuxPlayer internal constructor(
         }
     }
 
-    private fun supersedePreparation() {
+    private fun onNewLoad() {
+        loadGeneration++
+        pauseRequestCount++
         val pending = preparation ?: return
         preparation = null
         pending.cancel(CancellationException("A new load replaced this one"))

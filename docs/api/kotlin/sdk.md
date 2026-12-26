@@ -91,6 +91,11 @@ How much to load before playback is asked for, as `preload`.
 
 Whether playback is paused, as `paused`.
 
+## `core.LuxPlayer.loadGeneration`
+
+Identifies the current load on this player. Each source assignment and each call to `load()` advances the count,
+even when the URL stays the same.
+
 ## `core.LuxPlayer.pauseRequestCount`
 
 Counts pause requests, source assignments and reloads. The media session uses this count to avoid
