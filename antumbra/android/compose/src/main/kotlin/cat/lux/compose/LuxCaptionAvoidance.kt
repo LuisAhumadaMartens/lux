@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -23,7 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.delay
 
 private const val MOVE_MILLIS = 135
-private const val CLEAR_MILLIS = 100L
+private const val RELAX_MILLIS = 100L
 private val easeOut = Easing { fraction ->
     val remaining = 1f - fraction
     1f - remaining * remaining * remaining
@@ -136,8 +137,19 @@ public fun <K : Any> rememberLuxCaptionOffsets(
     val offsets = mutableMapOf<K, Offset>()
     for ((id, home) in groups) {
         val blockers = occupied + settled.filterNot { (original, _) -> original.overlaps(home) }.map { it.second }
+        val area =
+            if (blockers.any { it.overlaps(home) }) {
+                safe
+            } else {
+                Rect(
+                    minOf(safe.left, home.left),
+                    minOf(safe.top, home.top),
+                    maxOf(safe.right, home.right),
+                    maxOf(safe.bottom, home.bottom),
+                )
+            }
         val (displayed, target) = key(layout, id) {
-            captionMotion(home, safe, blockers, reducedMotion)
+            captionMotion(home, area, blockers, reducedMotion)
         }
         settled.add(home to home.translate(target))
         offsets[id] = displayed
@@ -146,7 +158,7 @@ public fun <K : Any> rememberLuxCaptionOffsets(
 }
 
 @Composable
-private fun captionMotion(
+internal fun captionMotion(
     home: Rect,
     safe: Rect,
     occupied: List<Rect>,
@@ -164,10 +176,19 @@ private fun captionMotion(
         } else {
             desired
         }
+    val relaxingSince = remember(motion) { mutableStateOf<Long?>(null) }
     LaunchedEffect(motion, next, clear, reducedMotion) {
-        if (next == Offset.Zero && target.value != Offset.Zero && clear) delay(CLEAR_MILLIS)
+        if (next != target.value && clear) {
+            val now = withFrameMillis { it }
+            val since = relaxingSince.value ?: now
+            relaxingSince.value = since
+            delay((since + RELAX_MILLIS - now).coerceAtLeast(0L))
+        } else {
+            relaxingSince.value = null
+        }
         target.value = next
         if (reducedMotion) motion.snapTo(next) else motion.animateTo(next, tween(MOVE_MILLIS, easing = easeOut))
+        relaxingSince.value = null
     }
     fun bounded(offset: Offset): Offset = Offset(
         (home.left + offset.x).coerceIn(safe.left, maxOf(safe.left, safe.right - home.width)) - home.left,

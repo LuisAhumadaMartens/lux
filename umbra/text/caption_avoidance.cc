@@ -14,7 +14,7 @@ namespace umbra::text {
 namespace {
 
 constexpr double kDurationMs = 135;
-constexpr double kReturnHoldMs = 100;
+constexpr double kRelaxHoldMs = 100;
 constexpr float kDeadZone = 1;
 
 bool Painted(CaptionRect rect) {
@@ -125,7 +125,7 @@ CaptionRect CaptionMotion::Target(CaptionRect home, CaptionRect safe) const {
 }
 
 bool CaptionMotion::Active(double now_ms) const {
-  return clear_since_ms_.has_value() ||
+  return relaxing_since_ms_.has_value() ||
          (start_ != target_ && now_ms < started_ms_ + kDurationMs);
 }
 
@@ -142,24 +142,27 @@ CaptionRect CaptionMotion::Update(CaptionRect home, CaptionRect safe,
   CaptionRect previous = home;
   previous.x += target_.x;
   previous.y += target_.y;
-  const bool keep_previous =
-      Inside(previous, safe) == previous && Clear(previous, occupied);
-  if (initialised_ && next == Offset{} && target_ != Offset{} &&
-      keep_previous) {
-    if (!clear_since_ms_) {
-      clear_since_ms_ = now_ms;
-    }
-    if (now_ms - *clear_since_ms_ < kReturnHoldMs) {
-      next = target_;
-    } else {
-      clear_since_ms_.reset();
-    }
-  } else {
-    clear_since_ms_.reset();
-    if (keep_previous && next != Offset{} &&
+  const bool keep_previous = initialised_ &&
+                             Inside(previous, safe) == previous &&
+                             Clear(previous, occupied);
+  bool relaxing = false;
+  if (keep_previous && next != target_) {
+    if (next != Offset{} &&
         std::hypot(next.x - target_.x, next.y - target_.y) <= kDeadZone) {
       next = target_;
+    } else {
+      relaxing = true;
     }
+  }
+  if (relaxing) {
+    if (!relaxing_since_ms_) {
+      relaxing_since_ms_ = now_ms;
+    }
+    if (now_ms - *relaxing_since_ms_ < kRelaxHoldMs) {
+      next = target_;
+    }
+  } else {
+    relaxing_since_ms_.reset();
   }
   if (!initialised_ || reduced_motion) {
     start_ = next;

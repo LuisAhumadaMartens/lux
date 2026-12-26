@@ -32,7 +32,7 @@ class CaptionMotion {
   Offset start_;
   Offset target_;
   double started_ms_ = 0;
-  std::optional<double> clear_since_ms_;
+  std::optional<double> relaxing_since_ms_;
 };
 
 }

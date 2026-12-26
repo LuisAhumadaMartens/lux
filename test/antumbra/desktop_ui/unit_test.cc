@@ -3623,6 +3623,51 @@ TEST_F(CaptionControlsTest, AMenuMovesOnlyTheAuthoredCueItCovers) {
   EXPECT_EQ(with_menu(cue), clear);
 }
 
+TEST_F(CaptionControlsTest, ARegionWithoutASurfaceOccupiesTheBoundsOfItsParts) {
+  constexpr Size kWide{960, 540};
+  theme_layout_ = testing::ExampleLayout("harbour", "hybrid");
+  const Layout layout = Compute(testing::LiveBehind, kWide);
+  ASSERT_TRUE(layout.surfaces.empty());
+  std::vector<Rect> parts;
+  for (const ControlLayout& control : layout.controls) {
+    if (control.region == "bottom") {
+      parts.push_back(control.hit);
+    }
+  }
+  if (layout.time_box.has_value() && layout.time_region == "bottom") {
+    parts.push_back(*layout.time_box);
+  }
+  if (layout.secondary_time_box.has_value() &&
+      layout.secondary_time_region == "bottom") {
+    parts.push_back(*layout.secondary_time_box);
+  }
+  ASSERT_GE(parts.size(), 2U);
+  std::ranges::sort(parts, {}, &Rect::x);
+  Rect bounds = parts.front();
+  Rect gap;
+  for (const Rect& part : parts | std::views::drop(1)) {
+    if (part.x - bounds.Right() > gap.width) {
+      gap = {bounds.Right(), bounds.y, part.x - bounds.Right(), bounds.height};
+    }
+    bounds = bounds.United(part);
+  }
+  auto cue = PercentLineCue("A", gap.Centre().y * 100 / kWide.height);
+  cue.position = gap.Centre().x * 100 / kWide.width;
+  const auto box = [&](float alpha) {
+    return CaptionBoxes(RunCaptions({cue}, 500000, kWide, {}, {}, alpha, {},
+                                    nullptr, testing::LiveBehind))
+        .front();
+  };
+  const Rect home = box(0);
+  ASSERT_FALSE(home.Intersected(bounds).Empty());
+  ASSERT_TRUE(std::ranges::all_of(
+      parts, [&](const Rect& part) { return home.Intersected(part).Empty(); }));
+  const Rect shown = box(1);
+  EXPECT_TRUE(shown.Intersected(bounds).Empty());
+  EXPECT_FLOAT_EQ(shown.x, home.x);
+  EXPECT_LT(shown.y, home.y);
+}
+
 TEST_F(CaptionControlsTest, AdjacentFlowCaptionsKeepTheirStackAboveTheBand) {
   const std::vector cues{BottomCue("First"), BottomCue("Second")};
   const auto hidden = CaptionBoxes(RunCaptions(cues, 500000, kViewport));

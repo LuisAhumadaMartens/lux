@@ -36,6 +36,28 @@ class LuxCaptionAvoidanceTest {
     }
 
     @Test
+    fun aCloserClearPlaceWaitsForTheHold() {
+        val home = Rect(40f, 40f, 60f, 60f)
+        val safe = Rect(0f, 0f, 100f, 100f)
+        val bar = Rect(0f, 55f, 100f, 100f)
+        val menu = Rect(30f, 20f, 70f, 55f)
+        var occupied by mutableStateOf(listOf(bar, menu))
+        var target = Offset.Zero
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val motion = captionMotion(home, safe, occupied, reducedMotion = true)
+            SideEffect { target = motion.second }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(Offset(-30f, -5f), target)
+        compose.runOnUiThread { occupied = listOf(bar) }
+        compose.mainClock.advanceTimeBy(64)
+        assertEquals(Offset(-30f, -5f), target)
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(Offset(0f, -5f), target)
+    }
+
+    @Test
     fun twoViewsOfTheSameUiKeepTheirOwnGeometryThroughDisposal() {
         val fixture = LuxChromeFixture()
         val first = LuxCaptionLayoutState()

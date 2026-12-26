@@ -442,6 +442,35 @@ test("avoidance eases, holds through flicker, and starts its return from the dis
   assert.equal(step(797.5), 480);
 });
 
+test("a move that no collision forces waits for the hold, then follows without a second wait", () => {
+  let now = 0;
+  const { layer } = makeLayer({ layer: { now: () => now, requestFrame: () => 1 } });
+  const bar = { x: 0, y: 470, width: 1000, height: 30 };
+  const menu = { x: 400, y: 300, width: 200, height: 170 };
+  layer.paint(documentOf([cue("a", "AB")]));
+  const node = cueNodes(layer)[0];
+  const step = (time) => {
+    now = time;
+    layer.refresh();
+    const { x, y } = displayedRect(node);
+    return [x, y];
+  };
+  layer.setOccupiedRects([bar, menu]);
+  assert.deepEqual(step(135), [380, 450]);
+  layer.setOccupiedRects([bar]);
+  assert.deepEqual(step(234), [380, 450]);
+  layer.setOccupiedRects([bar, menu]);
+  layer.setOccupiedRects([bar]);
+  assert.deepEqual(step(333), [380, 450]);
+  assert.deepEqual(step(334), [380, 450]);
+  layer.setOccupiedRects([{ ...bar, y: 475 }]);
+  assert.deepEqual(step(469), [490, 455]);
+  layer.setOccupiedRects([]);
+  assert.deepEqual(step(568), [490, 455]);
+  assert.deepEqual(step(569), [490, 455]);
+  assert.deepEqual(step(704), [490, 480]);
+});
+
 test("shrinking the safe area during motion keeps the displayed cue inside it", () => {
   let now = 0;
   const { layer, size } = makeLayer({ layer: { now: () => now, requestFrame: () => 1 } });

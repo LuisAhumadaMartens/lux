@@ -2066,17 +2066,29 @@ export class LuxPlayerElement extends HTMLElement {
     for (const node of [parts.adBand, parts.spinner, parts.stats, parts.error, parts.menu, parts.rotateHint]) {
       publish(node);
     }
+    const publishGroup = (group, selector) => {
+      const bounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+      const include = (node) => {
+        if (!visible(node)) return;
+        const box = node.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) return;
+        bounds.left = Math.min(bounds.left, box.left);
+        bounds.top = Math.min(bounds.top, box.top);
+        bounds.right = Math.max(bounds.right, box.right);
+        bounds.bottom = Math.max(bounds.bottom, box.bottom);
+      };
+      if (paintsSurface(view.getComputedStyle(group))) include(group);
+      for (const node of group.querySelectorAll(selector)) include(node);
+      const backdrop = group.querySelector(".region-backdrop");
+      if (backdrop && paintsSurface(view.getComputedStyle(backdrop))) include(backdrop);
+      addBox({ left: bounds.left, top: bounds.top, width: bounds.right - bounds.left,
+        height: bounds.bottom - bounds.top });
+    };
     if (!this.#themeLayout.active) {
-      if (paintsSurface(view.getComputedStyle(parts.controls))) publish(parts.controls);
-      for (const node of parts.controls.querySelectorAll("button, .seekbar, .volume, .time")) publish(node);
+      publishGroup(parts.controls, "button, .seekbar, .volume, .time");
     } else {
       for (const region of this.#root.querySelectorAll(".region")) {
-        if (paintsSurface(view.getComputedStyle(region))) publish(region);
-        for (const node of region.querySelectorAll(
-          ".glass, .decoration svg, button, .seekbar, .volume, .time, .title",
-        )) publish(node);
-        const backdrop = region.querySelector(".region-backdrop");
-        if (backdrop && paintsSurface(view.getComputedStyle(backdrop))) publish(backdrop);
+        publishGroup(region, ".glass, .decoration svg, button, .seekbar, .volume, .time, .title");
       }
     }
     for (const node of this.#root.querySelectorAll(".seek-feedback > svg, .decoration-layer > svg")) publish(node);

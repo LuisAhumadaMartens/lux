@@ -102,6 +102,36 @@ TEST(CaptionMotionTest, InterruptedReturnRestartsHoldAndRetargetsContinuously) {
   EXPECT_FALSE(motion.Active(485));
 }
 
+TEST(CaptionMotionTest, AnyMoveThatNoCollisionForcesWaitsForTheHold) {
+  constexpr CaptionRect menu{.x = 30, .y = 20, .width = 40, .height = 35};
+  constexpr CaptionRect beside{.x = 10, .y = 35, .width = 20, .height = 20};
+  constexpr CaptionRect above{.x = 40, .y = 35, .width = 20, .height = 20};
+  std::array bar{CaptionRect{.x = 0, .y = 55, .width = 100, .height = 45}};
+  const std::array both{bar[0], menu};
+  CaptionMotion motion;
+  EXPECT_EQ(motion.Update(kHome, kSafe, both, 0, false), beside);
+  EXPECT_EQ(motion.Update(kHome, kSafe, bar, 10, false), beside);
+  EXPECT_TRUE(motion.Active(10));
+  EXPECT_EQ(motion.Update(kHome, kSafe, both, 60, false), beside);
+  EXPECT_FALSE(motion.Active(60));
+  EXPECT_EQ(motion.Update(kHome, kSafe, bar, 70, false), beside);
+  EXPECT_EQ(motion.Update(kHome, kSafe, bar, 169, false), beside);
+  EXPECT_EQ(motion.Target(kHome, kSafe), beside);
+  EXPECT_EQ(motion.Update(kHome, kSafe, bar, 170, false), beside);
+  EXPECT_EQ(motion.Target(kHome, kSafe), above);
+  bar[0].y = 58;
+  motion.Update(kHome, kSafe, bar, 180, false);
+  EXPECT_FLOAT_EQ(motion.Target(kHome, kSafe).y, 38);
+  EXPECT_FLOAT_EQ(motion.Update(kHome, kSafe, bar, 315, false).y, 38);
+  EXPECT_FALSE(motion.Active(315));
+  bar[0].y = 60;
+  EXPECT_FLOAT_EQ(motion.Update(kHome, kSafe, bar, 410, false).y, 38);
+  EXPECT_FLOAT_EQ(motion.Update(kHome, kSafe, bar, 509, false).y, 38);
+  motion.Update(kHome, kSafe, bar, 510, false);
+  EXPECT_EQ(motion.Target(kHome, kSafe), kHome);
+  EXPECT_EQ(motion.Update(kHome, kSafe, bar, 645, false), kHome);
+}
+
 TEST(CaptionMotionTest, DeadZoneHoldsOnlyWhileTheOldTargetIsClear) {
   CaptionMotion motion;
   std::array obstacles{

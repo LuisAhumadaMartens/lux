@@ -86,7 +86,7 @@ function intersects(a, b) {
 
 const origin = Object.freeze({ x: 0, y: 0 });
 const avoidanceDuration = 135;
-const returnDelay = 100;
+const relaxDelay = 100;
 
 function clipped(rect, bounds) {
   const x = Math.max(rect.x, bounds.x);
@@ -164,19 +164,21 @@ function displayedOffset(motion, now) {
 function updateMotion(group, target, area, obstacles, now, instant) {
   let motion = group.motion;
   if (motion === null) {
-    motion = { from: target, target, start: now, clearSince: null };
+    motion = { from: target, target, start: now, relaxingSince: null };
     group.motion = motion;
   }
   const old = motion.target;
-  const returning = target.x === 0 && target.y === 0 && (old.x !== 0 || old.y !== 0);
-  const canHold = clearOffset(group.home, area, obstacles, old);
-  if (returning && canHold) {
-    motion.clearSince ??= now;
-    if (now - motion.clearSince < returnDelay) target = old;
-    else motion.clearSince = null;
+  let relaxing = false;
+  if ((target.x !== old.x || target.y !== old.y) && clearOffset(group.home, area, obstacles, old)) {
+    const home = target.x === 0 && target.y === 0;
+    if (!home && Math.hypot(target.x - old.x, target.y - old.y) <= 1) target = old;
+    else relaxing = true;
+  }
+  if (relaxing) {
+    motion.relaxingSince ??= now;
+    if (now - motion.relaxingSince < relaxDelay) target = old;
   } else {
-    motion.clearSince = null;
-    if (!returning && canHold && Math.hypot(target.x - old.x, target.y - old.y) <= 1) target = old;
+    motion.relaxingSince = null;
   }
   if (target.x !== old.x || target.y !== old.y) {
     motion.from = displayedOffset(motion, now);
@@ -770,7 +772,7 @@ export class CaptionLayer {
       placed.push(group);
       const motion = group.motion;
       this.moving ||= offset.x !== motion.target.x || offset.y !== motion.target.y ||
-        (motion.clearSince !== null && now - motion.clearSince < returnDelay);
+        (motion.relaxingSince !== null && now - motion.relaxingSince < relaxDelay);
       const { home } = group;
       const x = offset.x === 0 ? 0 :
         Math.max(-home.x, Math.min(offset.x, Math.max(0, area.width - home.width) - home.x));

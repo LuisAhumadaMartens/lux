@@ -25,9 +25,9 @@
 #include <utility>
 #include <vector>
 
-#include "caption_motion.h"
 #include "lux/desktop_ui/animation.h"
 #include "lux/desktop_ui/caption_fonts.h"
+#include "lux/desktop_ui/caption_motion.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/font_face.h"
 #include "lux/desktop_ui/generated/icon_ids.h"
@@ -1672,13 +1672,20 @@ class Painter {
       return;
     }
     const Rect clipped = transform_.Bounds(rect).Intersected(clip_);
-    if (clipped.Empty() ||
-        std::ranges::any_of(occupied_, [&](const auto& other) {
-          return clipped.Intersected(AsRect(other)) == clipped;
+    if (group_ != nullptr) {
+      *group_ = group_->United(clipped);
+      return;
+    }
+    AddOccupied(clipped);
+  }
+
+  void AddOccupied(const Rect& rect) {
+    if (rect.Empty() || std::ranges::any_of(occupied_, [&](const auto& other) {
+          return rect.Intersected(AsRect(other)) == rect;
         })) {
       return;
     }
-    occupied_.push_back(AsCaptionRect(clipped));
+    occupied_.push_back(AsCaptionRect(rect));
   }
 
   [[nodiscard]] bool Focused(ControlId id) const {
@@ -2010,9 +2017,10 @@ class Painter {
               Scaled(style_.text_primary, input_.chrome_alpha));
   }
 
+  static constexpr auto kRegions =
+      std::to_array<std::string_view>({"top", "centre", "bottom", "edge"});
+
   [[nodiscard]] static std::size_t RegionIndex(std::string_view region) {
-    constexpr auto kRegions =
-        std::to_array<std::string_view>({"top", "centre", "bottom", "edge"});
     return static_cast<std::size_t>(std::ranges::distance(
         kRegions.begin(), std::ranges::find(kRegions, region)));
   }
@@ -2051,17 +2059,22 @@ class Painter {
 
   template <typename Paint>
   void InRegion(std::string_view region, Paint paint) {
+    const std::size_t index = RegionIndex(region);
+    Rect* const outer = group_;
+    if (index < region_bounds_.size()) {
+      group_ = &region_bounds_[index];
+    }
     if (input_.animator == nullptr) {
       paint();
-      return;
+    } else {
+      const Pose pose = input_.animator->Region(region, index, input_.now_us);
+      if (pose.Still()) {
+        paint();
+      } else {
+        Moved(pose, RegionBox(region), paint);
+      }
     }
-    const Pose pose =
-        input_.animator->Region(region, RegionIndex(region), input_.now_us);
-    if (pose.Still()) {
-      paint();
-      return;
-    }
-    Moved(pose, RegionBox(region), paint);
+    group_ = outer;
   }
 
   template <typename Paint>
@@ -2071,7 +2084,10 @@ class Painter {
       const Pose pose = input_.animator == nullptr
                             ? Pose{}
                             : input_.animator->Items(index, input_.now_us);
-      Moved(pose, box, paint);
+      Moved(pose, box, [&] {
+        Occupy(box, input_.chrome_alpha);
+        paint();
+      });
     });
   }
 
@@ -2103,6 +2119,9 @@ class Painter {
       ++item;
     }
     PaintClock(item);
+    for (const Rect& region : region_bounds_) {
+      AddOccupied(region);
+    }
     for (const auto& [around, radius] : rings_) {
       PaintRing(around, radius);
     }
@@ -2200,6 +2219,8 @@ class Painter {
   const Layout* layout_;
   DrawList list_;
   std::vector<umbra::text::CaptionRect> occupied_;
+  std::array<Rect, kRegions.size()> region_bounds_{};
+  Rect* group_ = nullptr;
   Rect clip_;
   Affine transform_;
   float opacity_ = 1;

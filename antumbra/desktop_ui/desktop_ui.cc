@@ -15,11 +15,11 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "caption_motion.h"
 #include "lux/desktop_ui/accessibility_bridge.h"
 #include "lux/desktop_ui/accessibility_publisher.h"
 #include "lux/desktop_ui/animation.h"
 #include "lux/desktop_ui/caption_fonts.h"
+#include "lux/desktop_ui/caption_motion.h"
 #include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/desktop_theme.h"
 #include "lux/desktop_ui/geometry.h"

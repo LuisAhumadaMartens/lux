@@ -5,7 +5,7 @@ struct LuxCaptionMotion {
     private var start = CGVector.zero
     private(set) var target: CGVector = .zero
     private var movedAt: TimeInterval?
-    private var clearAt: TimeInterval?
+    private var relaxingAt: TimeInterval?
     private var initialised = false
 
     static func overlaps(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
@@ -55,7 +55,7 @@ struct LuxCaptionMotion {
                         dy: target.dy + (start.dy - target.dy) * remaining)
     }
 
-    var active: Bool { movedAt != nil || clearAt != nil }
+    var active: Bool { movedAt != nil || relaxingAt != nil }
 
     mutating func update(
         home: CGRect, safe: CGRect, occupied: [CGRect], now: TimeInterval, reducedMotion: Bool
@@ -63,20 +63,27 @@ struct LuxCaptionMotion {
         var desired = Self.destination(home: home, safe: safe, occupied: occupied)
         let old = home.offsetBy(dx: target.dx, dy: target.dy)
         let oldClear = safe.contains(old) && !occupied.contains(where: { Self.overlaps(old, $0) })
-        if desired == .zero && target != .zero && oldClear {
-            if clearAt == nil { clearAt = now }
-            if let clearAt, now < clearAt + 0.100 { desired = target }
-        } else {
-            clearAt = nil
+        var relaxing = false
+        if initialised && desired != target && oldClear {
             let dx = desired.dx - target.dx
             let dy = desired.dy - target.dy
-            if desired != .zero && oldClear && dx * dx + dy * dy <= 1 { desired = target }
+            if desired != .zero && dx * dx + dy * dy <= 1 {
+                desired = target
+            } else {
+                relaxing = true
+            }
+        }
+        if relaxing {
+            let since = relaxingAt ?? now
+            relaxingAt = since
+            if now < since + 0.100 { desired = target }
+        } else {
+            relaxingAt = nil
         }
         if desired != target {
             start = sample(at: now)
             movedAt = now
             target = desired
-            clearAt = nil
         }
         if !initialised || reducedMotion || movedAt.map({ now >= $0 + 0.135 }) == true {
             movedAt = nil

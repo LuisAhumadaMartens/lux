@@ -158,6 +158,39 @@ final class LuxCaptionLayoutTests: XCTestCase {
         XCTAssertEqual(at(3.25, []), 0)
     }
 
+    func testAMoveThatNoCollisionForcesWaitsForTheHoldThenFollows() {
+        let home = CGRect(x: 40, y: 40, width: 20, height: 20)
+        let safe = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let menu = CGRect(x: 30, y: 20, width: 40, height: 35)
+        var bar = CGRect(x: 0, y: 55, width: 100, height: 45)
+        var motion = LuxCaptionMotion()
+        func at(_ time: Double, _ occupied: [CGRect]) -> CGVector {
+            motion.update(home: home, safe: safe, occupied: occupied, now: time, reducedMotion: false)
+        }
+        let beside = CGVector(dx: -30, dy: -5)
+        XCTAssertEqual(at(0, [bar, menu]), beside)
+        XCTAssertEqual(at(0.010, [bar]), beside)
+        XCTAssertTrue(motion.active)
+        XCTAssertEqual(at(0.060, [bar, menu]), beside)
+        XCTAssertFalse(motion.active)
+        XCTAssertEqual(at(0.070, [bar]), beside)
+        XCTAssertEqual(at(0.169, [bar]), beside)
+        XCTAssertEqual(motion.target, beside)
+        XCTAssertEqual(at(0.171, [bar]), beside)
+        XCTAssertEqual(motion.target, CGVector(dx: 0, dy: -5))
+        bar.origin.y = 58
+        _ = at(0.180, [bar])
+        XCTAssertEqual(motion.target, CGVector(dx: 0, dy: -2))
+        XCTAssertEqual(at(0.320, [bar]), CGVector(dx: 0, dy: -2))
+        XCTAssertFalse(motion.active)
+        bar.origin.y = 60
+        XCTAssertEqual(at(0.410, [bar]), CGVector(dx: 0, dy: -2))
+        XCTAssertEqual(at(0.509, [bar]), CGVector(dx: 0, dy: -2))
+        _ = at(0.511, [bar])
+        XCTAssertEqual(motion.target, .zero)
+        XCTAssertEqual(at(0.650, [bar]), .zero)
+    }
+
     func testTheSafeAreaInsetIsAPercentageOfEachSide() {
         let safe = LuxCaptionLayout.safeArea(in: CGRect(x: 0, y: 0, width: 400, height: 200), insetPercent: 5)
         XCTAssertEqual(safe, CGRect(x: 20, y: 10, width: 360, height: 180))
