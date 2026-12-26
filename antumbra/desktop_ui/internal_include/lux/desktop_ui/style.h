@@ -2,9 +2,14 @@
 #define LUX_DESKTOP_UI_STYLE_H_
 
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
 
 #include "absl/status/statusor.h"
 #include "lux/desktop_ui/geometry.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/theme/feed.h"
 #include "umbra/theme/section_decode.h"
 
@@ -15,7 +20,19 @@ struct ButtonColours {
   Rgba foreground;
 };
 
+struct SurfaceStyle {
+  umbra::theme::SurfaceKind kind = umbra::theme::SurfaceKind::kNone;
+  Rgba colour;
+  Rgba tint;
+  Rgba fallback;
+  penumbra::VideoFilterStack filter;
+  std::optional<float> blur_radius;
+
+  friend bool operator==(const SurfaceStyle&, const SurfaceStyle&) = default;
+};
+
 struct Style {
+  std::map<std::string, SurfaceStyle, std::less<>> surfaces;
   float tight = 0;
   float small = 0;
   float medium = 0;

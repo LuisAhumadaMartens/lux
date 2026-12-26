@@ -1136,7 +1136,83 @@ TEST_F(MachineTest, EncryptedSamplesAreDecryptedBeforeTheyReachThePort) {
   EXPECT_FALSE(Fake()->Samples()[0].encryption.has_value());
   EXPECT_EQ(Fake()->Samples()[0].data.size(), 2);
   EXPECT_EQ(Fake()->Samples()[1].data.size(), 4);
+  EXPECT_TRUE(Fake()->Samples()[0].protected_content);
+  EXPECT_TRUE(Fake()->Samples()[1].protected_content);
   EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, ALoadStaysProtectedFromItsFirstEncryptedSample) {
+  Create();
+  Load();
+  source_->Hold();
+  Open();
+  const auto deliver = [this](std::int64_t pts, bool encrypted) {
+    Do([this, pts, encrypted] {
+      std::vector<penumbra::EncodedSample> samples;
+      samples.push_back(EncryptedVideoSample(pts, 1));
+      if (!encrypted) {
+        samples.back().encryption.reset();
+      }
+      source_->sink->OnSamples(source_->seek_ticket, kVideoTrack,
+                               std::move(samples));
+    });
+    Grant(kVideoTrack, 1);
+  };
+  Do([this] {
+    machine_->SetSampleDecryptor([](penumbra::EncodedSample& sample) {
+      sample.encryption.reset();
+      return absl::OkStatus();
+    });
+  });
+  deliver(0, false);
+  EXPECT_FALSE(machine_->HoldsProtectedSamples());
+  deliver(100, true);
+  EXPECT_TRUE(machine_->HoldsProtectedSamples());
+  deliver(200, false);
+  EXPECT_TRUE(machine_->HoldsProtectedSamples());
+  ASSERT_EQ(Fake()->Samples().size(), 3U);
+  EXPECT_FALSE(Fake()->Samples()[0].protected_content);
+  EXPECT_TRUE(Fake()->Samples()[1].protected_content);
+  EXPECT_TRUE(Fake()->Samples()[2].protected_content);
+  Load();
+  EXPECT_FALSE(machine_->HoldsProtectedSamples());
+}
+
+TEST_F(MachineTest, ARecreatedPlayerIsToldThatTheLoadIsProtected) {
+  Create();
+  Load();
+  source_->Hold();
+  Open();
+  Do([this] {
+    machine_->SetSampleDecryptor([](penumbra::EncodedSample& sample) {
+      sample.encryption.reset();
+      return absl::OkStatus();
+    });
+  });
+  Inject(kAudioTrack, 0, "KKK");
+  Do([this] {
+    std::vector<penumbra::EncodedSample> samples;
+    samples.push_back(EncryptedVideoSample(0, 1));
+    samples.push_back(EncryptedVideoSample(100, 2));
+    samples.back().encryption.reset();
+    samples.push_back(EncryptedVideoSample(200, 3));
+    samples.back().encryption.reset();
+    source_->sink->OnSamples(source_->seek_ticket, kVideoTrack,
+                             std::move(samples));
+  });
+  Grant(kVideoTrack, 1);
+  ASSERT_EQ(WrittenMs(kVideoTrack, 0), (std::vector<int64_t>{0}));
+  SetMediaTime(100);
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_TRUE(source_->seeks.empty());
+  Grant(kVideoTrack, 2);
+  ASSERT_EQ(WrittenMs(kVideoTrack, 0), (std::vector<int64_t>{100, 200}));
+  for (const penumbra::EncodedSample& sample : Fake()->Samples()) {
+    EXPECT_FALSE(sample.encryption.has_value());
+    EXPECT_TRUE(sample.protected_content);
+  }
+  EXPECT_TRUE(machine_->HoldsProtectedSamples());
 }
 
 TEST_F(MachineTest, KeyGateHoldsEncryptedSamplesUntilTheKeyArrives) {

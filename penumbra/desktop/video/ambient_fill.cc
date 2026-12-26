@@ -141,15 +141,21 @@ AmbientFill::AmbientFill(AmbientFillOptions options)
   }
 }
 
+AmbientConditions AmbientFill::Conditions() const {
+  return options_.conditions();
+}
+
 AmbientPlan AmbientFill::Advance(const AmbientPresentation& presentation) {
   if (presentation.source != source_) {
     Discard();
     source_ = presentation.source;
     disabled_ = false;
+    protected_ = false;
   }
+  protected_ = protected_ || presentation.protected_content;
   const PixelSize working = AmbientWorkingSize(presentation.box);
-  if (!presentation.requested || disabled_ || working.width == 0 ||
-      options_.conditions().Any()) {
+  if (!presentation.requested || disabled_ || protected_ ||
+      working.width == 0 || options_.conditions().Any()) {
     Discard();
     return {};
   }

@@ -472,7 +472,8 @@ struct OverlayFixture {
                         .batches = batches,
                         .atlas_updates = updates,
                         .image_updates = {},
-                        .released_images = {}};
+                        .released_images = {},
+                        .glass = {}};
   }
 };
 

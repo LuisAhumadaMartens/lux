@@ -109,6 +109,16 @@ class UiOverlayBuilder final : public penumbra::desktop::OverlaySource {
   std::uint64_t ImageKeyFor(
       const std::shared_ptr<const umbra::player::BitmapCue>& image);
   void AppendImage(const ImageCommand& image, float density);
+  [[nodiscard]] penumbra::desktop::OverlayVertexRange AppendGlassBackdrop(
+      const Rect& rect, float density, const penumbra::desktop::PixelRect& box);
+  [[nodiscard]] penumbra::desktop::OverlayVertexRange AppendGlassSolid(
+      const Rect& rect, const Rgba& colour, float density);
+  void AppendGlass(const GlassCommand& glass,
+                   const penumbra::desktop::OverlayTargetInfo& target,
+                   const penumbra::desktop::PixelRect& scissor);
+  void ApplyUnbatched(const DrawCommand& command,
+                      const penumbra::desktop::OverlayTargetInfo& target,
+                      const penumbra::desktop::PixelRect& scissor);
   void CollectImageUpdates();
   absl::Status EnsureIcons(float density);
   void CollectAtlasUpdates();
@@ -127,6 +137,7 @@ class UiOverlayBuilder final : public penumbra::desktop::OverlaySource {
   BeforeBuild before_build_;
   std::vector<penumbra::desktop::OverlayVertex> vertices_;
   std::vector<penumbra::desktop::OverlayBatch> batches_;
+  std::vector<penumbra::desktop::OverlayGlass> glass_;
   std::vector<penumbra::desktop::OverlayAtlasUpdate> updates_;
   std::vector<std::uint8_t> glyph_region_;
   std::vector<std::uint8_t> icon_region_;

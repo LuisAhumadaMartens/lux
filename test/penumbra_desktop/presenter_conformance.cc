@@ -118,7 +118,8 @@ class CountingOverlay final : public OverlaySource {
                         .batches = batches_,
                         .atlas_updates = updates_,
                         .image_updates = {},
-                        .released_images = {}};
+                        .released_images = {},
+                        .glass = {}};
   }
 
   int calls = 0;
@@ -185,7 +186,8 @@ class ImageOverlay final : public OverlaySource {
                         .batches = batches_,
                         .atlas_updates = atlases_,
                         .image_updates = uploads_,
-                        .released_images = released_};
+                        .released_images = released_,
+                        .glass = {}};
   }
 
   Step step = Step::kUpload;

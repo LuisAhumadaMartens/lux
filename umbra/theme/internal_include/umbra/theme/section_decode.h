@@ -2,6 +2,7 @@
 #define UMBRA_THEME_SECTION_DECODE_H_
 
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -9,6 +10,7 @@
 #include "umbra/theme/animation.h"
 #include "umbra/theme/resolver.h"
 #include "umbra/theme/svg_icon.h"
+#include "umbra/theme/video_filter.h"
 
 namespace umbra::theme {
 
@@ -29,6 +31,22 @@ using IconMap = std::map<std::string, SvgIcon>;
 using AnimationMap = std::map<std::string, ResolvedAnimation>;
 
 [[nodiscard]] absl::StatusOr<AnimationMap> DecodeAnimationsSection(
+    std::string_view body);
+
+struct DecodedSurface {
+  SurfaceKind kind = SurfaceKind::kNone;
+  std::optional<Rgba> colour;
+  std::optional<Rgba> tint;
+  std::optional<Rgba> fallback;
+  std::string filter;
+};
+
+struct SurfaceSet {
+  std::map<std::string, DecodedSurface, std::less<>> surfaces;
+  std::map<std::string, ResolvedFilterStack, std::less<>> filters;
+};
+
+[[nodiscard]] absl::StatusOr<SurfaceSet> DecodeSurfacesSection(
     std::string_view body);
 
 }

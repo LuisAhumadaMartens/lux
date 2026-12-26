@@ -918,6 +918,7 @@ void PlaybackStateMachine::FailDecryption(base::ErrorDetail detail) {
 
 void PlaybackStateMachine::BeginLoad() {
   AbortAndReset();
+  holds_protected_samples_ = false;
   can_autoplay_ = true;
   recreate_attempts_ = 0;
   recreated_at_.reset();
@@ -3538,6 +3539,11 @@ bool PlaybackStateMachine::AdoptConfigurations(
 
 bool PlaybackStateMachine::DecryptSamples(
     uint32_t track_id, std::vector<penumbra::EncodedSample>& samples) {
+  for (penumbra::EncodedSample& sample : samples) {
+    holds_protected_samples_ =
+        holds_protected_samples_ || sample.encryption.has_value();
+    sample.protected_content = holds_protected_samples_;
+  }
   if (!decryptor_) {
     return true;
   }

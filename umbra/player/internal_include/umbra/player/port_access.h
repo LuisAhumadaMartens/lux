@@ -24,6 +24,7 @@ struct PlaybackPressure {
 [[nodiscard]] penumbra::MediaTime PresentationTime(Player& player);
 [[nodiscard]] bool RunsOnControlSequence(Player& player);
 [[nodiscard]] PlaybackPressure ReadPlaybackPressure(Player& player);
+[[nodiscard]] bool ShowsProtectedContent(Player& player);
 [[nodiscard]] bool PostControlTask(Player& player, std::function<void()> task,
                                    absl::Duration delay);
 

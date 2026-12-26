@@ -30,6 +30,9 @@ class DueAtTenMilliseconds final : public VideoFrameSource {
     if (time < MediaTime::FromMilliseconds(10)) {
       return std::nullopt;
     }
+    if (protect_at_take_) {
+      protected_.store(true);
+    }
     DecodedVideoFrame frame;
     frame.presentation_time = MediaTime::FromMilliseconds(10);
     frame.format = format_;
@@ -43,6 +46,14 @@ class DueAtTenMilliseconds final : public VideoFrameSource {
 
   void ReturnFramesWithoutSurfaces() { format_ = PixelFormat::kOpaque; }
 
+  void HoldProtectedFrames() { protected_.store(true); }
+
+  void HoldProtectedFramesFromTheNextTake() { protect_at_take_ = true; }
+
+  [[nodiscard]] bool HoldsProtectedFrames() const noexcept override {
+    return protected_.load();
+  }
+
   [[nodiscard]] int Calls() const { return calls_.load(); }
   [[nodiscard]] int Refused() const { return refused_.load(); }
   [[nodiscard]] MediaTime LastRefused() const { return last_refused_; }
@@ -50,6 +61,8 @@ class DueAtTenMilliseconds final : public VideoFrameSource {
  private:
   std::atomic<int> calls_{0};
   std::atomic<int> refused_{0};
+  std::atomic<bool> protected_{false};
+  bool protect_at_take_ = false;
   PixelFormat format_ = PixelFormat::kI420;
   MediaTime last_refused_ = MediaTime::Unknown();
 };
@@ -167,6 +180,70 @@ TEST(DesktopVideoSinkContract, EachSinkPresentsAsItsOwnSource) {
   EXPECT_NE(source, 0U);
   EXPECT_EQ(first.presenter->LastSource(), source);
   EXPECT_NE(second.presenter->LastSource(), source);
+}
+
+TEST(DesktopVideoSinkContract, AProtectedPictureMarksEveryLaterRequest) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  ASSERT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(5)).ok());
+  EXPECT_FALSE(fixture.presenter->LastProtectedContent());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(10), true).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(20), false).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+  ASSERT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(30)).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+}
+
+TEST(DesktopVideoSinkContract, TheMarkIsKeptFromBeforeTheSinkCanPresent) {
+  Fixture fixture;
+  EXPECT_EQ(fixture.sink.RunFrame(MediaTime::Zero(), true).code(),
+            absl::StatusCode::kFailedPrecondition);
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(10), false).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+}
+
+TEST(DesktopVideoSinkContract, QueuedProtectedFramesMarkTheRequestThemselves) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(5), false).ok());
+  EXPECT_FALSE(fixture.presenter->LastProtectedContent());
+  fixture.source->HoldProtectedFrames();
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(5), false).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(10), false).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+}
+
+TEST(DesktopVideoSinkContract, AMarkSetWhileTheFrameIsTakenMarksThatFrame) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(5), false).ok());
+  EXPECT_FALSE(fixture.presenter->LastProtectedContent());
+  fixture.source->HoldProtectedFramesFromTheNextTake();
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(10), false).ok());
+  EXPECT_EQ(fixture.presenter->Stats().presented_frames, 1U);
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+}
+
+TEST(DesktopVideoSinkContract, TheNextSinkStartsWithoutTheMark) {
+  Fixture first;
+  Fixture second;
+  ASSERT_TRUE(first.sink.Start(first.source).ok());
+  ASSERT_TRUE(second.sink.Start(second.source).ok());
+  ASSERT_TRUE(first.sink.RunFrame(MediaTime::FromMilliseconds(10), true).ok());
+  ASSERT_TRUE(second.sink.RunFrame(MediaTime::FromMilliseconds(10)).ok());
+  EXPECT_TRUE(first.presenter->LastProtectedContent());
+  EXPECT_FALSE(second.presenter->LastProtectedContent());
 }
 
 TEST(DesktopVideoSinkContract, FrameSamplingIsWhatThePresenterDeclares) {

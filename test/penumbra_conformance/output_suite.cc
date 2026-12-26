@@ -114,6 +114,29 @@ TEST_P(OutputConformance, SnapshotStartsWithZeroCounters) {
   EXPECT_EQ(snapshot->frames.corrupted, 0U);
 }
 
+TEST_P(OutputConformance, ASampleThatUmbraDecryptedEndsFrameSampling) {
+  LUX_PORT_REQUIRE(Capability::kTextureOutput);
+  LUX_PORT_REQUIRE_GRANTS();
+  ASSERT_TRUE(Create().ok());
+  ASSERT_TRUE(Grant(kVideoTrack, 1));
+  auto sample = MakeSample(kVideoTrack, 0);
+  sample.protected_content = true;
+  absl::Status write;
+  absl::StatusOr<PlaybackSnapshot> written;
+  Run([&] {
+    write = CurrentPlayer().WriteSamples(Ticket(), kVideoTrack, {&sample, 1});
+    written = CurrentPlayer().GetSnapshot();
+  });
+  ASSERT_TRUE(write.ok()) << write;
+  ASSERT_TRUE(written.ok()) << written.status();
+  EXPECT_EQ(written->frame_sampling, FrameSampling::kNone);
+  ASSERT_TRUE(DoFlush(2).ok());
+  absl::StatusOr<PlaybackSnapshot> flushed;
+  Run([&] { flushed = CurrentPlayer().GetSnapshot(); });
+  ASSERT_TRUE(flushed.ok()) << flushed.status();
+  EXPECT_EQ(flushed->frame_sampling, FrameSampling::kNone);
+}
+
 TEST_P(OutputConformance,
        OutputConditionsAreWellFormedAndStartWithoutOverload) {
   ASSERT_TRUE(Create().ok());

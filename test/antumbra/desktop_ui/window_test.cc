@@ -53,6 +53,7 @@
 #include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
+#include "penumbra/interface/encryption_info.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
@@ -830,6 +831,47 @@ TEST_F(DesktopWindowLifetimeTest, TheThemeSettingsReachTheNextFrame) {
       nullptr);
 }
 
+TEST_F(DesktopWindowLifetimeTest, TheGlassDockIsSolidOnALowMemoryMachine) {
+  auto sink = CreateSink();
+  if (sink == nullptr) {
+    GTEST_SKIP() << "Windowed GPU presenter unavailable";
+  }
+  penumbra::desktop::AmbientConditions machine;
+  internal::DesktopWindowAccess::SetConditionsReader(
+      *window_, [&machine] { return machine; });
+  ASSERT_FALSE(player_->settings().Set("ui.theme.id",
+                                       std::string("cat.lux.theme.edge")));
+  const auto glass_surfaces = [this] {
+    for (int frame = 0; frame < 4; ++frame) {
+      clock_.Advance(absl::Microseconds(kMachineConditionsRefreshUs));
+      RunPendingTasks();
+      static_cast<void>(window_->RenderFrame());
+    }
+    const DrawList* commands =
+        internal::DesktopWindowAccess::DrawCommands(*window_);
+    if (commands == nullptr) {
+      return std::ptrdiff_t{-1};
+    }
+
+    return std::ranges::count_if(
+        commands->Commands(), [](const DrawCommand& command) {
+          return std::holds_alternative<GlassCommand>(command);
+        });
+  };
+  EXPECT_EQ(glass_surfaces(), 1);
+
+  ASSERT_FALSE(player_->settings().Set("ui.surface.glass.enabled", false));
+  EXPECT_EQ(glass_surfaces(), 0);
+
+  ASSERT_FALSE(player_->settings().Set("ui.surface.glass.enabled", true));
+  EXPECT_EQ(glass_surfaces(), 1);
+
+  machine.low_memory = true;
+  EXPECT_EQ(glass_surfaces(), 0);
+  machine.low_memory = false;
+  EXPECT_EQ(glass_surfaces(), 1);
+}
+
 TEST_F(DesktopWindowLifetimeTest,
        ThePlayerTakesTheThemeSettingsWhileTheWindowShowsTheTheme) {
   auto sink = CreateSink();
@@ -918,7 +960,8 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
     if (std::string_view(SDL_GetPlatform()) == "Linux") {
       SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     }
-    auto port = penumbra::desktop::CreatePort({}, std::move(appearance));
+    auto port =
+        penumbra::desktop::CreatePort(port_options_, std::move(appearance));
     ASSERT_TRUE(port.ok()) << port.status();
     desktop_port_ = std::move(*port);
     Do([this] { player_ = MakePlayer(); });
@@ -975,8 +1018,15 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
       return frame;
     }
 
+    void HoldProtectedFrames() { protected_.store(true); }
+
+    [[nodiscard]] bool HoldsProtectedFrames() const noexcept override {
+      return protected_.load();
+    }
+
    private:
     penumbra::DecodedVideoFrame frame_;
+    std::atomic<bool> protected_{false};
   };
 
   std::unique_ptr<umbra::player::Player> MakePlayer() {
@@ -1103,12 +1153,225 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
     return Fake()->Seeks().back();
   }
 
+  penumbra::desktop::DesktopPortOptions port_options_;
   std::shared_ptr<penumbra::Port> desktop_port_;
   std::unique_ptr<penumbra::VideoSink> sink_;
   std::unique_ptr<penumbra::desktop::testing::TestFrame> backdrop_;
   std::shared_ptr<BackdropFrames> frames_;
   std::unique_ptr<DesktopWindow> window_;
 };
+
+class DesktopWindowProtectedPictureTest : public DesktopWindowSeekTest {
+ protected:
+  DesktopWindowProtectedPictureTest() {
+    port_options_.presenter_preference =
+        penumbra::desktop::PresenterPreference::kSdlGpu;
+    port_options_.ambient.conditions = [] {
+      return penumbra::desktop::AmbientConditions{};
+    };
+  }
+
+  bool ShowTheGlassDock() {
+    internal::DesktopWindowAccess::SetConditionsReader(
+        *window_, [] { return penumbra::desktop::AmbientConditions{}; });
+    Do([this] {
+      ASSERT_FALSE(player_->settings().Set("ui.theme.id",
+                                           std::string("cat.lux.theme.edge")));
+      ASSERT_FALSE(player_->settings().Set(
+          "drm.clearkey.keys",
+          std::vector<std::string>{"00112233445566778899aabbccddeeff:"
+                                   "ffeeddccbbaa99887766554433221100"}));
+    });
+    KeepOnTop();
+    constexpr std::uint64_t kVisibilityTimeoutNs = 2'000'000'000;
+    const std::uint64_t deadline = SDL_GetTicksNS() + kVisibilityTimeoutNs;
+    bool open = true;
+    do {
+      Do([this, &open] { open = window_->PumpEvents(); });
+    } while (open && !penumbra::desktop::IsWindowOnScreen(OnlyWindow()) &&
+             SDL_GetTicksNS() < deadline);
+    env_.FastForwardBy(absl::Microseconds(kMachineConditionsRefreshUs));
+    return open && penumbra::desktop::IsWindowOnScreen(OnlyWindow());
+  }
+
+  void BeginLoad(bool encrypted) {
+    SetSrc("https://example.test/a.mp4", 600000);
+    if (encrypted) {
+      source_->encryption = Encryption();
+    }
+  }
+
+  static penumbra::EncryptionInfo Encryption() {
+    return penumbra::EncryptionInfo{
+        .scheme = penumbra::EncryptionScheme::kCenc,
+        .key_id = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99,
+                   0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff},
+        .iv = std::vector<std::uint8_t>(8, 1),
+        .subsamples = {},
+        .pattern = std::nullopt};
+  }
+
+  void BuildOutput() {
+    sink_.reset();
+    auto sink = desktop_port_->CreateVideoSink(penumbra::OutputMode::kTexture);
+    ASSERT_TRUE(sink.ok()) << sink.status();
+    sink_ = std::move(*sink);
+    ASSERT_TRUE(sink_->Start(frames_).ok());
+  }
+
+  void BuildOutputWhoseQueueHoldsProtectedFrames() {
+    sink_.reset();
+    auto sink = desktop_port_->CreateVideoSink(penumbra::OutputMode::kTexture);
+    ASSERT_TRUE(sink.ok()) << sink.status();
+    sink_ = std::move(*sink);
+    auto frames = std::make_shared<BackdropFrames>(backdrop_->Frame());
+    frames->HoldProtectedFrames();
+    ASSERT_TRUE(sink_->Start(std::move(frames)).ok());
+  }
+
+  void WriteSamples() {
+    Open();
+    Preroll();
+    Dispatch();
+    Do([this] { EXPECT_FALSE(player_->error().has_value()); });
+  }
+
+  void Frames(int count) {
+    constexpr std::int64_t kRefreshMs = 40;
+    for (int frame = 0; frame < count; ++frame) {
+      env_.FastForwardBy(absl::Milliseconds(kRefreshMs));
+      Frame();
+    }
+  }
+
+  bool Protected() {
+    bool held = false;
+    Do([this, &held] {
+      held = umbra::player::internal::PlayerAccess::ShowsProtectedContent(
+          *player_);
+    });
+    return held;
+  }
+
+  std::uint64_t PictureSamples() {
+    auto* control = penumbra::desktop::GetDesktopWindowControl(*desktop_port_);
+    const auto statistics =
+        control == nullptr ? std::nullopt : control->GetPresenterStatistics();
+    if (!statistics.has_value()) {
+      ADD_FAILURE() << "the window has no presenter";
+      return 0;
+    }
+    return statistics->stats.picture_samples;
+  }
+
+  std::ptrdiff_t GlassSurfaces() {
+    const DrawList* commands =
+        internal::DesktopWindowAccess::DrawCommands(*window_);
+    if (commands == nullptr) {
+      return -1;
+    }
+    return std::ranges::count_if(
+        commands->Commands(), [](const DrawCommand& command) {
+          return std::holds_alternative<GlassCommand>(command);
+        });
+  }
+};
+
+TEST_F(DesktopWindowProtectedPictureTest,
+       GlassSamplesNoPictureOfAProtectedLoadBetweenClearOnes) {
+  if (!ShowTheGlassDock()) {
+    GTEST_SKIP() << "The glass dock cannot be shown on this machine";
+  }
+  BeginLoad(false);
+  BuildOutput();
+  WriteSamples();
+  EXPECT_FALSE(Protected());
+  Frames(4);
+  ASSERT_EQ(GlassSurfaces(), 1);
+  const std::uint64_t first_clear = PictureSamples();
+  EXPECT_GT(first_clear, 0U);
+
+  BeginLoad(true);
+  BuildOutput();
+  EXPECT_FALSE(Protected());
+  WriteSamples();
+  EXPECT_TRUE(Protected());
+  const std::uint64_t before_protected = PictureSamples();
+  Frames(4);
+  EXPECT_EQ(GlassSurfaces(), 1);
+  EXPECT_EQ(PictureSamples(), before_protected);
+
+  BeginLoad(false);
+  EXPECT_FALSE(Protected());
+  Frames(4);
+  EXPECT_EQ(PictureSamples(), before_protected);
+
+  BuildOutput();
+  WriteSamples();
+  EXPECT_FALSE(Protected());
+  Frames(4);
+  EXPECT_EQ(GlassSurfaces(), 1);
+  EXPECT_GT(PictureSamples(), before_protected);
+}
+
+TEST_F(DesktopWindowProtectedPictureTest,
+       ASinkLeftBeforeItsFirstProtectedPresentationIsNeverSampled) {
+  if (!ShowTheGlassDock()) {
+    GTEST_SKIP() << "The glass dock cannot be shown on this machine";
+  }
+  BeginLoad(false);
+  BuildOutput();
+  WriteSamples();
+  Frames(4);
+  ASSERT_EQ(GlassSurfaces(), 1);
+  EXPECT_GT(PictureSamples(), 0U);
+
+  BeginLoad(true);
+  BuildOutputWhoseQueueHoldsProtectedFrames();
+  WriteSamples();
+  EXPECT_TRUE(Protected());
+  const std::uint64_t before_protected = PictureSamples();
+
+  BeginLoad(false);
+  EXPECT_FALSE(Protected());
+  Frames(4);
+  EXPECT_EQ(GlassSurfaces(), 1);
+  EXPECT_EQ(PictureSamples(), before_protected);
+}
+
+TEST_F(DesktopWindowProtectedPictureTest,
+       AClearLeadIsSampledUntilTheFirstEncryptedSampleIsHeld) {
+  if (!ShowTheGlassDock()) {
+    GTEST_SKIP() << "The glass dock cannot be shown on this machine";
+  }
+  BeginLoad(false);
+  BuildOutput();
+  source_->Hold();
+  Open();
+  Preroll();
+  DeliverBatch(umbra::player::test::kVideoTrack, 3);
+  DeliverBatch(umbra::player::test::kAudioTrack, 3);
+  Dispatch();
+  Frames(4);
+  const std::uint64_t lead = PictureSamples();
+  EXPECT_GT(lead, 0U);
+  EXPECT_FALSE(Protected());
+
+  source_->encryption = Encryption();
+  DeliverBatch(umbra::player::test::kVideoTrack, 3);
+  constexpr int kMostGrants = 8;
+  for (int grant = 0; grant < kMostGrants && !Protected(); ++grant) {
+    Do([this] {
+      static_cast<void>(
+          Fake()->RequestData(umbra::player::test::kVideoTrack, 3));
+    });
+  }
+  Do([this] { EXPECT_FALSE(player_->error().has_value()); });
+  ASSERT_TRUE(Protected());
+  const std::uint64_t at_first_encrypted_sample = PictureSamples();
+  Frames(4);
+  EXPECT_EQ(PictureSamples(), at_first_encrypted_sample);
+}
 
 #ifdef __APPLE__
 class DesktopWindowMacCaptionTest : public DesktopWindowSeekTest {

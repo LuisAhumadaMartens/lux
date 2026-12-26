@@ -48,11 +48,25 @@ class GpuOverlayRenderer {
             float sdr_white_level);
 
   absl::Status PrepareBackdrop(SDL_GPUCommandBuffer* commands,
-                               SDL_GPUTextureFormat target_format);
+                               SDL_GPUTextureFormat target_format,
+                               bool constant_opacity = true);
   void DrawBackdrop(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass,
                     SDL_GPUTexture* texture, const PixelRect& box,
                     float opacity, PixelSize target, HdrOutput output,
                     float sdr_white_level);
+
+  struct LayerTarget {
+    PixelSize size;
+    HdrOutput output = HdrOutput::kSdr;
+    float sdr_white_level = 1.0F;
+  };
+  void DrawGlassBackdrop(SDL_GPUCommandBuffer* commands,
+                         SDL_GPURenderPass* pass, const OverlayGlass& glass,
+                         SDL_GPUTexture* texture, float opacity,
+                         const LayerTarget& target);
+  void DrawGlassSolid(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass,
+                      const OverlayVertexRange& layer, const PixelRect& scissor,
+                      const LayerTarget& target);
 
  private:
   using TexturePtr =
@@ -84,6 +98,11 @@ class GpuOverlayRenderer {
   absl::StatusOr<SDL_GPUGraphicsPipeline*> PipelineFor(
       SDL_GPUTextureFormat format, bool constant_opacity);
   absl::Status EnsureBackdropQuad(SDL_GPUCommandBuffer* commands);
+  absl::Status EnsureGlassLayers(SDL_GPUTextureFormat target_format);
+  void DrawLayer(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass,
+                 SDL_GPUGraphicsPipeline* pipeline,
+                 const OverlayVertexRange& layer, const PixelRect& scissor,
+                 SDL_GPUTexture* image, const LayerTarget& target);
   absl::Status EnsureAtlasTextures(const OverlayFrame& frame);
   absl::StatusOr<TexturePtr> CreateAtlasTexture(PixelSize size,
                                                 SDL_GPUTextureFormat format);
@@ -116,6 +135,9 @@ class GpuOverlayRenderer {
   std::map<std::pair<SDL_GPUTextureFormat, bool>, PipelinePtr> pipelines_;
   SDL_GPUGraphicsPipeline* current_pipeline_ = nullptr;
   SDL_GPUGraphicsPipeline* backdrop_pipeline_ = nullptr;
+  SDL_GPUGraphicsPipeline* glass_solid_pipeline_ = nullptr;
+  SDL_GPUGraphicsPipeline* glass_backdrop_pipeline_ = nullptr;
+  TexturePtr unused_sampler_texture_;
   BufferPtr backdrop_quad_;
 };
 

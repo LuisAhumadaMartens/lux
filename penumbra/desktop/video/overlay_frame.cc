@@ -6,6 +6,7 @@
 
 #include "absl/status/status.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/interface/port_types.h"
 
 namespace penumbra::desktop {
 namespace {
@@ -88,6 +89,43 @@ absl::Status ValidateImageUpdates(const OverlayFrame& frame) {
   return absl::OkStatus();
 }
 
+bool Unit(float value) { return value >= 0.0F && value <= 1.0F; }
+
+bool WholeTriangles(const OverlayVertexRange& range, size_t vertices) {
+  return range.vertex_count % kOverlayVerticesPerTriangle == 0 &&
+         static_cast<uint64_t>(range.first_vertex) + range.vertex_count <=
+             vertices;
+}
+
+absl::Status ValidateGlass(const OverlayFrame& frame,
+                           const OverlayTargetInfo& target) {
+  if (frame.glass.size() > kMaxOverlayGlass) {
+    return absl::InvalidArgumentError("An overlay has too many glass surfaces");
+  }
+  for (const OverlayGlass& glass : frame.glass) {
+    if (!Inside(glass.box, target.pixels) || glass.box.width == 0 ||
+        glass.box.height == 0 || !Inside(glass.scissor, target.pixels)) {
+      return absl::InvalidArgumentError("A glass surface leaves the target");
+    }
+    if (glass.backdrop.Empty() ||
+        !WholeTriangles(glass.backdrop, frame.vertices.size()) ||
+        !WholeTriangles(glass.tint, frame.vertices.size()) ||
+        !WholeTriangles(glass.fallback, frame.vertices.size())) {
+      return absl::InvalidArgumentError(
+          "A glass surface must draw whole triangles of the overlay");
+    }
+    if (glass.filter.operation_count > kMaxVideoFilterOperations ||
+        !std::isfinite(glass.filter.blur_percent) ||
+        glass.filter.blur_percent < 0.0F) {
+      return absl::InvalidArgumentError("A glass surface has no valid filter");
+    }
+    if (!Unit(glass.opacity)) {
+      return absl::InvalidArgumentError("A glass surface has no valid opacity");
+    }
+  }
+  return absl::OkStatus();
+}
+
 }
 
 absl::Status ValidateOverlayFrame(const OverlayFrame& frame,
@@ -103,6 +141,9 @@ absl::Status ValidateOverlayFrame(const OverlayFrame& frame,
     }
   }
   if (absl::Status status = ValidateBatches(frame, target); !status.ok()) {
+    return status;
+  }
+  if (absl::Status status = ValidateGlass(frame, target); !status.ok()) {
     return status;
   }
   if (absl::Status status = ValidateAtlasUpdates(frame); !status.ok()) {

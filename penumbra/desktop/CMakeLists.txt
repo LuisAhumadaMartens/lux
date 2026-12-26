@@ -30,6 +30,7 @@ add_library(penumbra_desktop STATIC
   video/ambient_fill.cc
   video/ambient_filter.cc
   video/color_conversion.cc
+  video/glass_backdrop.cc
   video/headless_video_sink.cc
   video/overlay_frame.cc
   video/plane_layout.cc

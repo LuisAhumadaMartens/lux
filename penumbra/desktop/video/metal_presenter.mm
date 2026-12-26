@@ -40,6 +40,7 @@
 #include "penumbra/desktop/video/ambient_filter.h"
 #include "penumbra/desktop/video/color_conversion.h"
 #include "penumbra/desktop/video/core_video_surface.h"
+#include "penumbra/desktop/video/glass_backdrop.h"
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/plane_layout.h"
 #include "penumbra/desktop/video/present_feedback.h"
@@ -407,7 +408,27 @@ class MetalOverlay {
         (atlases_.at(kGlyphSlot).texture == nullptr || atlases_.at(kIconSlot).texture == nullptr)) {
       return absl::FailedPreconditionError("The overlay never supplied both atlases it draws from");
     }
+    if (!frame.glass.empty()) {
+      if (absl::Status status = EnsureGlassLayers(); !status.ok()) {
+        return status;
+      }
+    }
     return UploadVertices(frame);
+  }
+
+  void DrawGlassBackdrop(id<MTLRenderCommandEncoder> encoder, const OverlayGlass& glass,
+                         id<MTLTexture> texture, float opacity, PixelSize target) {
+    if (texture == nil || opacity <= 0.0F || glass_backdrop_pipeline_ == nullptr) {
+      return;
+    }
+    [encoder setBlendColorRed:opacity green:opacity blue:opacity alpha:opacity];
+    DrawLayer(encoder, glass_backdrop_pipeline_->Get(), glass.backdrop, glass.scissor, texture,
+              target);
+  }
+
+  void DrawGlassSolid(id<MTLRenderCommandEncoder> encoder, const OverlayVertexRange& layer,
+                      const PixelRect& scissor, PixelSize target) {
+    DrawLayer(encoder, pipeline_->Get(), layer, scissor, nil, target);
   }
 
   void Draw(id<MTLRenderCommandEncoder> encoder, const OverlayFrame& frame, PixelSize target) {
@@ -508,6 +529,70 @@ class MetalOverlay {
  private:
   static constexpr size_t kVertexRingSize = 3;
 
+  absl::Status EnsureGlassLayers() {
+    if (glass_backdrop_pipeline_ == nullptr) {
+      absl::StatusOr<std::shared_ptr<PipelineRef>> pipeline = MakePipeline(true);
+      if (!pipeline.ok()) {
+        return pipeline.status();
+      }
+      glass_backdrop_pipeline_ = *std::move(pipeline);
+    }
+    if (unused_sampler_texture_ == nullptr) {
+      absl::StatusOr<std::shared_ptr<TextureRef>> texture =
+          CreateAtlasTexture(PixelSize{.width = 1, .height = 1});
+      if (!texture.ok()) {
+        return texture.status();
+      }
+      unused_sampler_texture_ = *std::move(texture);
+    }
+    return absl::OkStatus();
+  }
+
+  void DrawLayer(id<MTLRenderCommandEncoder> encoder, id<MTLRenderPipelineState> pipeline,
+                 const OverlayVertexRange& layer, const PixelRect& scissor, id<MTLTexture> image,
+                 PixelSize target) {
+    const PixelRect visible = IntersectPixelRects(
+        scissor, PixelRect{.x = 0, .y = 0, .width = target.width, .height = target.height});
+    if (layer.Empty() || visible.width <= 0 || visible.height <= 0 ||
+        unused_sampler_texture_ == nullptr || vertex_ring_.at(current_slot_).buffer == nullptr) {
+      return;
+    }
+    [encoder setRenderPipelineState:pipeline];
+    const MTLViewport viewport = {.originX = 0.0,
+                                  .originY = 0.0,
+                                  .width = static_cast<double>(target.width),
+                                  .height = static_cast<double>(target.height),
+                                  .znear = 0.0,
+                                  .zfar = 1.0};
+    [encoder setViewport:viewport];
+    const MTLScissorRect clip = {.x = static_cast<NSUInteger>(visible.x),
+                                 .y = static_cast<NSUInteger>(visible.y),
+                                 .width = static_cast<NSUInteger>(visible.width),
+                                 .height = static_cast<NSUInteger>(visible.height)};
+    [encoder setScissorRect:clip];
+    [encoder setVertexBuffer:vertex_ring_.at(current_slot_).buffer->Get()
+                      offset:0
+                     atIndex:kOverlayVertexSlot];
+    const std::array<float, 4> uniform = {static_cast<float>(target.width),
+                                          static_cast<float>(target.height), 0.0F, 0.0F};
+    [encoder setVertexBytes:uniform.data() length:sizeof(uniform) atIndex:kOverlayUniformSlot];
+    const std::array<float, 4> output_encoding = {0.0F, 0.0F, 0.0F, 0.0F};
+    [encoder setFragmentBytes:output_encoding.data()
+                       length:sizeof(output_encoding)
+                      atIndex:kFragmentUniformSlot];
+    id<MTLTexture> const unused = unused_sampler_texture_->Get();
+    for (NSUInteger index = 0; index < kOverlayAtlasCount; ++index) {
+      const std::shared_ptr<TextureRef>& atlas = atlases_.at(index).texture;
+      [encoder setFragmentTexture:(atlas != nullptr ? atlas->Get() : unused) atIndex:index];
+      [encoder setFragmentSamplerState:sampler_->Get() atIndex:index];
+    }
+    [encoder setFragmentTexture:(image != nil ? image : unused) atIndex:kOverlayImageSlot];
+    [encoder setFragmentSamplerState:sampler_->Get() atIndex:kOverlayImageSlot];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:layer.first_vertex
+                vertexCount:layer.vertex_count];
+  }
+
   struct AtlasTexture {
     std::shared_ptr<TextureRef> texture;
     PixelSize size;
@@ -535,6 +620,28 @@ class MetalOverlay {
     }
     vertex_library_ = *std::move(vertex);
     fragment_library_ = *std::move(fragment);
+    target_format_ = target_format;
+    absl::StatusOr<std::shared_ptr<PipelineRef>> pipeline = MakePipeline(constant_opacity_);
+    if (!pipeline.ok()) {
+      return pipeline.status();
+    }
+    pipeline_ = *std::move(pipeline);
+    MTLSamplerDescriptor* const sampler = [[MTLSamplerDescriptor alloc] init];
+    sampler.minFilter = MTLSamplerMinMagFilterLinear;
+    sampler.magFilter = MTLSamplerMinMagFilterLinear;
+    sampler.mipFilter = MTLSamplerMipFilterNotMipmapped;
+    sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
+    sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
+    id<MTLSamplerState> const sampler_state = [device_ newSamplerStateWithDescriptor:sampler];
+    if (sampler_state == nil) {
+      return absl::UnavailableError("newSamplerStateWithDescriptor failed (overlay)");
+    }
+    sampler_ =
+        std::make_shared<SamplerRef>(sampler_state, counters_, &MetalResourceCounters::samplers);
+    return absl::OkStatus();
+  }
+
+  absl::StatusOr<std::shared_ptr<PipelineRef>> MakePipeline(bool constant_opacity) {
     NSString* const entry = EntryPointName();
     id<MTLFunction> const vertex_function = [vertex_library_->Get() newFunctionWithName:entry];
     id<MTLFunction> const fragment_function = [fragment_library_->Get() newFunctionWithName:entry];
@@ -558,7 +665,7 @@ class MetalOverlay {
     descriptor.fragmentFunction = fragment_function;
     descriptor.vertexDescriptor = layout;
     MTLRenderPipelineColorAttachmentDescriptor* const color = descriptor.colorAttachments[0];
-    color.pixelFormat = target_format;
+    color.pixelFormat = target_format_;
     color.blendingEnabled = YES;
     color.sourceRGBBlendFactor = MTLBlendFactorOne;
     color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
@@ -566,7 +673,7 @@ class MetalOverlay {
     color.sourceAlphaBlendFactor = MTLBlendFactorOne;
     color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     color.alphaBlendOperation = MTLBlendOperationAdd;
-    if (constant_opacity_) {
+    if (constant_opacity) {
       color.sourceRGBBlendFactor = MTLBlendFactorBlendColor;
       color.destinationRGBBlendFactor = MTLBlendFactorOneMinusBlendColor;
       color.sourceAlphaBlendFactor = MTLBlendFactorBlendAlpha;
@@ -578,20 +685,7 @@ class MetalOverlay {
     if (state == nil) {
       return MetalError("newRenderPipelineStateWithDescriptor (overlay)", error);
     }
-    pipeline_ = std::make_shared<PipelineRef>(state, counters_, &MetalResourceCounters::pipelines);
-    MTLSamplerDescriptor* const sampler = [[MTLSamplerDescriptor alloc] init];
-    sampler.minFilter = MTLSamplerMinMagFilterLinear;
-    sampler.magFilter = MTLSamplerMinMagFilterLinear;
-    sampler.mipFilter = MTLSamplerMipFilterNotMipmapped;
-    sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
-    sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
-    id<MTLSamplerState> const sampler_state = [device_ newSamplerStateWithDescriptor:sampler];
-    if (sampler_state == nil) {
-      return absl::UnavailableError("newSamplerStateWithDescriptor failed (overlay)");
-    }
-    sampler_ =
-        std::make_shared<SamplerRef>(sampler_state, counters_, &MetalResourceCounters::samplers);
-    return absl::OkStatus();
+    return std::make_shared<PipelineRef>(state, counters_, &MetalResourceCounters::pipelines);
   }
 
   absl::StatusOr<std::shared_ptr<TextureRef>> CreateAtlasTexture(PixelSize size) {
@@ -702,7 +796,10 @@ class MetalOverlay {
   std::shared_ptr<LibraryRef> vertex_library_;
   std::shared_ptr<LibraryRef> fragment_library_;
   std::shared_ptr<PipelineRef> pipeline_;
+  std::shared_ptr<PipelineRef> glass_backdrop_pipeline_;
+  std::shared_ptr<TextureRef> unused_sampler_texture_;
   std::shared_ptr<SamplerRef> sampler_;
+  MTLPixelFormat target_format_ = MTLPixelFormatInvalid;
   std::array<AtlasTexture, kOverlayAtlasCount> atlases_;
   std::unordered_map<uint64_t, AtlasTexture> images_;
   std::array<VertexSlot, kVertexRingSize> vertex_ring_;
@@ -804,13 +901,25 @@ class MetalPresenter::Impl {
     AmbientPlan plan;
     PixelRect box;
   };
+  using ScratchSet = std::array<std::shared_ptr<TextureRef>, kAmbientMaxFilterPasses>;
+  struct GlassSlot {
+    std::shared_ptr<TextureRef> backdrop;
+    ScratchSet scratch;
+  };
+  struct GlassDraw {
+    float backdrop_opacity = 0;
+  };
+  struct SampleConversion {
+    ConversionParams params;
+    std::optional<ToneMapParams> tone_map;
+  };
 
   AmbientDraw PrepareAmbient(id<MTLCommandBuffer> commands, const PresentRequest& request);
   absl::Status EncodeAmbientSample(id<MTLCommandBuffer> commands, const PresentRequest& request,
                                    const AmbientDraw& ambient);
   void ReleaseAmbient();
   absl::StatusOr<std::shared_ptr<TextureRef>> MakeAmbientTexture(PixelSize size);
-  absl::StatusOr<id<MTLTexture>> ScratchTexture(size_t index, PixelSize size);
+  absl::StatusOr<id<MTLTexture>> ScratchTexture(ScratchSet& set, size_t index, PixelSize size);
   absl::Status EnsureFilterPipeline();
   struct EffectPipeline {
     std::shared_ptr<LibraryRef> library;
@@ -819,10 +928,19 @@ class MetalPresenter::Impl {
   [[nodiscard]] PipelineRef* EffectPipelineFor(const std::shared_ptr<const AmbientEffect>& effect);
   absl::Status EncodeAmbientFilter(id<MTLCommandBuffer> commands, id<MTLTexture> source,
                                    id<MTLTexture> destination,
-                                   std::span<const AmbientFilterPass> passes);
+                                   std::span<const AmbientFilterPass> passes, ScratchSet& scratch);
+  absl::StatusOr<SampleConversion> ConvertForSample(const PresentRequest& request) const;
+  absl::Status EnsureBackdrop(std::unique_ptr<MetalOverlay>& backdrop, bool constant_opacity);
+  std::vector<GlassDraw> PrepareGlass(id<MTLCommandBuffer> commands, const PresentRequest& request,
+                                      const OverlayFrame& overlay, const AmbientDraw& ambient);
+  absl::Status EncodeGlassSample(id<MTLCommandBuffer> commands, const PresentRequest& request,
+                                 const AmbientDraw& ambient, const PixelRect& box,
+                                 const VideoFilterStack& filter, GlassSlot& slot);
+  void DrawGlass(id<MTLRenderCommandEncoder> encoder, const OverlayFrame& overlay,
+                 std::span<const GlassDraw> glass);
   PixelRect EncodeVideoPass(id<MTLCommandBuffer> commands, id<MTLTexture> target,
                             const PresentRequest& request, const OverlayFrame& overlay,
-                            const AmbientDraw& ambient);
+                            const AmbientDraw& ambient, std::span<const GlassDraw> glass);
   void DrawVideo(id<MTLRenderCommandEncoder> encoder, const BoundFrame& frame,
                  const ConversionParams& params, const std::optional<ToneMapParams>& tone_map,
                  const VideoPlacement& placement, PixelSize extent);
@@ -846,7 +964,8 @@ class MetalPresenter::Impl {
   AmbientFill ambient_;
   std::array<std::shared_ptr<TextureRef>, kAmbientSlotCount> ambient_slots_;
   PixelSize ambient_size_;
-  std::array<std::shared_ptr<TextureRef>, kAmbientMaxFilterPasses> ambient_scratch_;
+  ScratchSet ambient_scratch_;
+  std::array<GlassSlot, kMaxOverlayGlass> glass_slots_;
   std::shared_ptr<LibraryRef> filter_library_;
   std::shared_ptr<PipelineRef> filter_pipeline_;
   AmbientEffects ambient_effects_;
@@ -931,6 +1050,7 @@ MetalPresenter::Impl::~Impl() {
     target_.reset();
     overlay_.reset();
     backdrop_.reset();
+    glass_slots_ = {};
     ReleaseAmbient();
     filter_pipeline_.reset();
     filter_library_.reset();
@@ -1725,8 +1845,9 @@ absl::StatusOr<std::shared_ptr<TextureRef>> MetalPresenter::Impl::MakeAmbientTex
   return std::make_shared<TextureRef>(texture, counters_, &MetalResourceCounters::textures);
 }
 
-absl::StatusOr<id<MTLTexture>> MetalPresenter::Impl::ScratchTexture(size_t index, PixelSize size) {
-  std::shared_ptr<TextureRef>& scratch = ambient_scratch_.at(index);
+absl::StatusOr<id<MTLTexture>> MetalPresenter::Impl::ScratchTexture(ScratchSet& set, size_t index,
+                                                                    PixelSize size) {
+  std::shared_ptr<TextureRef>& scratch = set.at(index);
   if (scratch == nullptr || scratch->Get().width != static_cast<NSUInteger>(size.width) ||
       scratch->Get().height != static_cast<NSUInteger>(size.height)) {
     absl::StatusOr<std::shared_ptr<TextureRef>> texture = MakeAmbientTexture(size);
@@ -1794,7 +1915,8 @@ PipelineRef* MetalPresenter::Impl::EffectPipelineFor(
 absl::Status MetalPresenter::Impl::EncodeAmbientFilter(id<MTLCommandBuffer> commands,
                                                        id<MTLTexture> source,
                                                        id<MTLTexture> destination,
-                                                       std::span<const AmbientFilterPass> passes) {
+                                                       std::span<const AmbientFilterPass> passes,
+                                                       ScratchSet& scratches) {
   if (passes.empty() || passes.size() >= kAmbientMaxFilterPasses) {
     return absl::InternalError("The ambient filter plan has an unusable length");
   }
@@ -1811,7 +1933,7 @@ absl::Status MetalPresenter::Impl::EncodeAmbientFilter(id<MTLCommandBuffer> comm
     }
     id<MTLTexture> output = destination;
     if (index + 1 < passes.size()) {
-      absl::StatusOr<id<MTLTexture>> scratch = ScratchTexture(index + 1, step.size);
+      absl::StatusOr<id<MTLTexture>> scratch = ScratchTexture(scratches, index + 1, step.size);
       if (!scratch.ok()) {
         return scratch.status();
       }
@@ -1883,8 +2005,8 @@ absl::StatusOr<RgbaImage> MetalPresenter::Impl::FilterImage(
     if (commands == nil) {
       return absl::UnavailableError("The Metal queue returned no command buffer");
     }
-    if (absl::Status status =
-            EncodeAmbientFilter(commands, source.Get(), (*destination)->Get(), passes);
+    if (absl::Status status = EncodeAmbientFilter(commands, source.Get(), (*destination)->Get(),
+                                                  passes, ambient_scratch_);
         !status.ok()) {
       return status;
     }
@@ -1942,22 +2064,15 @@ absl::Status MetalPresenter::Impl::EncodeAmbientSample(id<MTLCommandBuffer> comm
       PixelSize{.width = ambient.box.width, .height = ambient.box.height}, effect);
   id<MTLTexture> sampled = slot->Get();
   if (!filter.empty()) {
-    absl::StatusOr<id<MTLTexture>> scratch = ScratchTexture(0, working);
+    absl::StatusOr<id<MTLTexture>> scratch = ScratchTexture(ambient_scratch_, 0, working);
     if (!scratch.ok()) {
       return scratch.status();
     }
     sampled = *scratch;
   }
-  const std::optional<ConversionParams> params = ComputeConversionParams(
-      current_->format, current_->color, current_->size.width, current_->size.height);
-  if (!params.has_value()) {
-    return absl::InternalError("The frame has no colour conversion");
-  }
-  std::optional<ToneMapParams> tone_map;
-  const HdrTransfer transfer = ClassifyTransfer(current_->color.transfer);
-  if (transfer != HdrTransfer::kSdr) {
-    tone_map = ComputeToneMapParams(transfer, SourceRange(transfer, request.hdr_static_metadata),
-                                    request.tone_mapping, kReferenceWhiteNits);
+  const absl::StatusOr<SampleConversion> conversion = ConvertForSample(request);
+  if (!conversion.ok()) {
+    return conversion.status();
   }
   MTLRenderPassDescriptor* const pass = [MTLRenderPassDescriptor renderPassDescriptor];
   pass.colorAttachments[0].texture = sampled;
@@ -1971,13 +2086,159 @@ absl::Status MetalPresenter::Impl::EncodeAmbientSample(id<MTLCommandBuffer> comm
       current_->size, request.sample_aspect_ratio,
       PixelSize{.width = ambient.box.width, .height = ambient.box.height}, working);
   if (placement.visible.width > 0 && placement.visible.height > 0) {
-    DrawVideo(encoder, *current_, *params, tone_map, placement, working);
+    DrawVideo(encoder, *current_, conversion->params, conversion->tone_map, placement, working);
+    ++stats_.picture_samples;
   }
   [encoder endEncoding];
   if (filter.empty()) {
     return absl::OkStatus();
   }
-  return EncodeAmbientFilter(commands, sampled, slot->Get(), filter);
+  return EncodeAmbientFilter(commands, sampled, slot->Get(), filter, ambient_scratch_);
+}
+
+absl::StatusOr<MetalPresenter::Impl::SampleConversion> MetalPresenter::Impl::ConvertForSample(
+    const PresentRequest& request) const {
+  const std::optional<ConversionParams> params = ComputeConversionParams(
+      current_->format, current_->color, current_->size.width, current_->size.height);
+  if (!params.has_value()) {
+    return absl::InternalError("The frame has no colour conversion");
+  }
+  SampleConversion conversion{.params = *params, .tone_map = std::nullopt};
+  const HdrTransfer transfer = ClassifyTransfer(current_->color.transfer);
+  if (transfer != HdrTransfer::kSdr) {
+    conversion.tone_map =
+        ComputeToneMapParams(transfer, SourceRange(transfer, request.hdr_static_metadata),
+                             request.tone_mapping, kReferenceWhiteNits);
+  }
+  return conversion;
+}
+
+absl::Status MetalPresenter::Impl::EnsureBackdrop(std::unique_ptr<MetalOverlay>& backdrop,
+                                                  bool constant_opacity) {
+  if (backdrop != nullptr) {
+    return absl::OkStatus();
+  }
+  absl::StatusOr<std::unique_ptr<MetalOverlay>> created = MetalOverlay::Create(
+      device_, target_format_, counters_, [this] { WaitIdle(); }, constant_opacity);
+  if (!created.ok()) {
+    return created.status();
+  }
+  backdrop = *std::move(created);
+  return absl::OkStatus();
+}
+
+absl::Status MetalPresenter::Impl::EncodeGlassSample(
+    id<MTLCommandBuffer> commands, const PresentRequest& request, const AmbientDraw& ambient,
+    const PixelRect& box, const VideoFilterStack& filter, GlassSlot& slot) {
+  const PixelSize size{.width = box.width, .height = box.height};
+  const PixelSize working = AmbientWorkingSize(size);
+  const absl::StatusOr<SampleConversion> conversion = ConvertForSample(request);
+  if (!conversion.ok()) {
+    return conversion.status();
+  }
+  if (slot.backdrop == nullptr ||
+      slot.backdrop->Get().width != static_cast<NSUInteger>(working.width) ||
+      slot.backdrop->Get().height != static_cast<NSUInteger>(working.height)) {
+    absl::StatusOr<std::shared_ptr<TextureRef>> texture = MakeAmbientTexture(working);
+    if (!texture.ok()) {
+      return texture.status();
+    }
+    slot.backdrop = *std::move(texture);
+  }
+  const std::vector<AmbientFilterPass> passes =
+      PlanAmbientFilter(filter, request.fill.colour, working, size);
+  id<MTLTexture> sampled = slot.backdrop->Get();
+  if (!passes.empty()) {
+    absl::StatusOr<id<MTLTexture>> scratch = ScratchTexture(slot.scratch, 0, working);
+    if (!scratch.ok()) {
+      return scratch.status();
+    }
+    sampled = *scratch;
+  }
+  constexpr double kMaxChannel = 255.0;
+  const VideoColour& fill = request.fill.colour;
+  MTLRenderPassDescriptor* const pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = sampled;
+  pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  pass.colorAttachments[0].clearColor =
+      MTLClearColorMake(fill.red / kMaxChannel, fill.green / kMaxChannel, fill.blue / kMaxChannel,
+                        fill.alpha / kMaxChannel);
+  id<MTLRenderCommandEncoder> const encoder = [commands renderCommandEncoderWithDescriptor:pass];
+  if (encoder == nil) {
+    return absl::UnavailableError("The Metal queue returned no glass encoder");
+  }
+  if (ambient.plan.Draws()) {
+    const PixelRect behind = PlaceInGlass(ambient.box, box, working);
+    if (ambient.plan.under.has_value()) {
+      backdrop_->DrawBackdrop(encoder, ambient_slots_.at(*ambient.plan.under)->Get(), behind, 1.0F,
+                              working);
+    }
+    if (ambient.plan.over.has_value()) {
+      backdrop_->DrawBackdrop(encoder, ambient_slots_.at(*ambient.plan.over)->Get(), behind,
+                              ambient.plan.over_opacity, working);
+    }
+  }
+  const VideoPlacement placement =
+      PlaceGlassSample(PlaceVideoInTarget(current_->size, target_pixels_,
+                                          request.sample_aspect_ratio, request.bounds, request.fit),
+                       box, working);
+  if (placement.visible.width > 0 && placement.visible.height > 0) {
+    DrawVideo(encoder, *current_, conversion->params, conversion->tone_map, placement, working);
+    ++stats_.picture_samples;
+  }
+  [encoder endEncoding];
+  if (passes.empty()) {
+    return absl::OkStatus();
+  }
+  return EncodeAmbientFilter(commands, sampled, slot.backdrop->Get(), passes, slot.scratch);
+}
+
+std::vector<MetalPresenter::Impl::GlassDraw> MetalPresenter::Impl::PrepareGlass(
+    id<MTLCommandBuffer> commands, const PresentRequest& request, const OverlayFrame& overlay,
+    const AmbientDraw& ambient) {
+  std::vector<GlassDraw> draws;
+  const bool can_sample = !overlay.glass.empty() && current_.has_value() &&
+                          current_source_ == request.source && !request.protected_content &&
+                          !ambient_.SourceProtected() && GlassMaySample(ambient_.Conditions());
+  for (size_t index = 0; index < glass_slots_.size(); ++index) {
+    GlassSlot& slot = glass_slots_.at(index);
+    if (index >= overlay.glass.size()) {
+      slot = GlassSlot{};
+      continue;
+    }
+    const OverlayGlass& glass = overlay.glass[index];
+    const GlassLook look = PlanGlassLook(glass, can_sample);
+    GlassDraw draw{.backdrop_opacity = 0};
+    if (look.Samples() && EnsureBackdrop(backdrop_, true).ok() &&
+        EncodeGlassSample(commands, request, ambient, glass.box, look.filter, slot).ok()) {
+      draw.backdrop_opacity = look.backdrop_opacity;
+    }
+    if (draw.backdrop_opacity <= 0.0F) {
+      slot = GlassSlot{};
+    }
+    draws.push_back(draw);
+  }
+  return draws;
+}
+
+void MetalPresenter::Impl::DrawGlass(id<MTLRenderCommandEncoder> encoder,
+                                     const OverlayFrame& overlay,
+                                     std::span<const GlassDraw> glass) {
+  if (overlay_ == nullptr) {
+    return;
+  }
+  for (size_t index = 0; index < glass.size(); ++index) {
+    const OverlayGlass& surface = overlay.glass[index];
+    const float opacity = glass[index].backdrop_opacity;
+    if (opacity <= 0.0F) {
+      overlay_->DrawGlassSolid(encoder, surface.fallback, surface.scissor, target_pixels_);
+      continue;
+    }
+    overlay_->DrawGlassBackdrop(encoder, surface, glass_slots_.at(index).backdrop->Get(), opacity,
+                                target_pixels_);
+    overlay_->DrawGlassSolid(encoder, surface.tint, surface.scissor, target_pixels_);
+  }
 }
 
 MetalPresenter::Impl::AmbientDraw MetalPresenter::Impl::PrepareAmbient(
@@ -1990,6 +2251,7 @@ MetalPresenter::Impl::AmbientDraw MetalPresenter::Impl::PrepareAmbient(
   AmbientPresentation presentation;
   presentation.requested = request.fill.mode == VideoFillMode::kAmbient;
   presentation.source = request.source;
+  presentation.protected_content = request.protected_content;
   presentation.new_frame = request.frame != nullptr;
   if (request.frame != nullptr) {
     presentation.media_time = request.frame->presentation_time;
@@ -2003,16 +2265,7 @@ MetalPresenter::Impl::AmbientDraw MetalPresenter::Impl::PrepareAmbient(
     ReleaseAmbient();
     return ambient;
   }
-  absl::Status status;
-  if (backdrop_ == nullptr) {
-    absl::StatusOr<std::unique_ptr<MetalOverlay>> backdrop =
-        MetalOverlay::Create(device_, target_format_, counters_, [this] { WaitIdle(); }, true);
-    if (backdrop.ok()) {
-      backdrop_ = *std::move(backdrop);
-    } else {
-      status = backdrop.status();
-    }
-  }
+  absl::Status status = EnsureBackdrop(backdrop_, true);
   if (status.ok() && ambient.plan.sample.has_value()) {
     status = EncodeAmbientSample(commands, request, ambient);
   }
@@ -2024,11 +2277,9 @@ MetalPresenter::Impl::AmbientDraw MetalPresenter::Impl::PrepareAmbient(
   return ambient;
 }
 
-PixelRect MetalPresenter::Impl::EncodeVideoPass(id<MTLCommandBuffer> commands,
-                                                id<MTLTexture> target,
-                                                const PresentRequest& request,
-                                                const OverlayFrame& overlay,
-                                                const AmbientDraw& ambient) {
+PixelRect MetalPresenter::Impl::EncodeVideoPass(
+    id<MTLCommandBuffer> commands, id<MTLTexture> target, const PresentRequest& request,
+    const OverlayFrame& overlay, const AmbientDraw& ambient, std::span<const GlassDraw> glass) {
   MTLRenderPassDescriptor* const pass = [MTLRenderPassDescriptor renderPassDescriptor];
   pass.colorAttachments[0].texture = target;
   pass.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -2066,6 +2317,7 @@ PixelRect MetalPresenter::Impl::EncodeVideoPass(id<MTLCommandBuffer> commands,
       DrawVideo(encoder, *current_, *params, tone_map, placement, target_pixels_);
     }
   }
+  DrawGlass(encoder, overlay, glass);
   if (overlay_ != nullptr) {
     overlay_->Draw(encoder, overlay, target_pixels_);
   }
@@ -2254,7 +2506,9 @@ absl::Status MetalPresenter::Impl::Present(const PresentRequest& request) {
     }
     const int64_t acquire_ticks = NowTicks();
     const AmbientDraw ambient = PrepareAmbient(commands, request);
-    const PixelRect video_rect = EncodeVideoPass(commands, target, request, *overlay, ambient);
+    const std::vector<GlassDraw> glass = PrepareGlass(commands, request, *overlay, ambient);
+    const PixelRect video_rect =
+        EncodeVideoPass(commands, target, request, *overlay, ambient, glass);
     if (drawable != nil) {
       if (open_drawable_ != nil) {
         WatchPresented(drawable);

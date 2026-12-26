@@ -18,6 +18,7 @@
 #include "umbra/theme/compiled.h"
 #include "umbra/theme/contexts.h"
 #include "umbra/theme/feed.h"
+#include "umbra/theme/resolver.h"
 #include "umbra/theme/svg_icon.h"
 #include "umbra/theme/theme_files.h"
 
@@ -40,6 +41,45 @@ TEST(SectionDecodeTest, ReadsTheTokensOfEachType) {
   EXPECT_EQ(tokens->at("b").type, "dimension");
   EXPECT_TRUE(tokens->at("b").colours.empty());
   EXPECT_EQ(tokens->at("c").colours.size(), 1U);
+}
+
+TEST(SectionDecodeTest, ReadsSurfacesAndTheirFilterStacks) {
+  const auto set = DecodeSurfacesSection(
+      R"({"surfaces":{)"
+      R"("band":{"kind":"scrim","color":{"space":"srgb","red":0,)"
+      R"("green":0,"blue":0,"alpha":0.5}},)"
+      R"("dock":{"kind":"glass","filter":"frost",)"
+      R"("tint":{"space":"srgb","red":1,"green":0,"blue":0,"alpha":1},)"
+      R"("fallback":{"space":"srgb","red":0,"green":1,"blue":0,"alpha":1}},)"
+      R"("bare":{"kind":"none"}},)"
+      R"("filters":{"frost":{"operations":[)"
+      R"({"op":"blur","radius_px":24},{"op":"saturate","amount":1.5}]}}})");
+  ASSERT_TRUE(set.ok()) << set.status();
+  EXPECT_EQ(set->surfaces.at("band").kind, SurfaceKind::kScrim);
+  ASSERT_TRUE(set->surfaces.at("band").colour.has_value());
+  EXPECT_DOUBLE_EQ(set->surfaces.at("band").colour->alpha, 0.5);
+  EXPECT_EQ(set->surfaces.at("dock").kind, SurfaceKind::kGlass);
+  EXPECT_EQ(set->surfaces.at("dock").filter, "frost");
+  EXPECT_TRUE(set->surfaces.at("dock").tint.has_value());
+  EXPECT_TRUE(set->surfaces.at("dock").fallback.has_value());
+  EXPECT_EQ(set->surfaces.at("bare").kind, SurfaceKind::kNone);
+  ASSERT_EQ(set->filters.at("frost").operations.size(), 2U);
+  EXPECT_EQ(set->filters.at("frost").operations.at(0).op, "blur");
+  EXPECT_EQ(
+      set->filters.at("frost").operations.at(0).parameters.at("radius_px"), 24);
+  EXPECT_EQ(set->filters.at("frost").operations.at(1).op, "saturate");
+}
+
+TEST(SectionDecodeTest, RejectsMalformedSurfaces) {
+  for (const std::string_view body :
+       {std::string_view("["), std::string_view(R"({"surfaces":{}})"),
+        std::string_view(R"({"filters":{}})"),
+        std::string_view(R"({"surfaces":{"a":{}},"filters":{}})"),
+        std::string_view(R"({"surfaces":{},"filters":{"a":{}}})"),
+        std::string_view(
+            R"({"surfaces":{},"filters":{"a":{"operations":[1]}}})")}) {
+    EXPECT_FALSE(DecodeSurfacesSection(body).ok()) << body;
+  }
 }
 
 TEST(SectionDecodeTest, ReadsAnIconWithItsCommands) {

@@ -94,7 +94,7 @@ class LinkDriver final : public penumbra::desktop::PresenterObserver {
       const penumbra::desktop::RefreshDeadline& deadline) override {
     static_cast<void>(deadline);
     status = penumbra::desktop::PresentDesktopWindowFrame(
-        *port_, window_, penumbra::MediaTime::Zero());
+        *port_, window_, penumbra::MediaTime::Zero(), false);
     ran = true;
   }
 
@@ -227,7 +227,7 @@ class PresenterWindowTest : public ::testing::Test {
         presenter->Capabilities().refresh_drive !=
             penumbra::desktop::RefreshDrive::kDisplayLink) {
       return penumbra::desktop::PresentDesktopWindowFrame(
-          *port_, Window(), penumbra::MediaTime::Zero());
+          *port_, Window(), penumbra::MediaTime::Zero(), false);
     }
     if (driver_ == nullptr) {
       SDL_SetWindowAlwaysOnTop(Window(), true);

@@ -181,6 +181,9 @@ class PlaybackStateMachine {
   [[nodiscard]] bool IsLowMemory() const {
     return memory_profile_.IsLowMemory();
   }
+  [[nodiscard]] bool HoldsProtectedSamples() const {
+    return holds_protected_samples_;
+  }
   [[nodiscard]] bool IsMemoryConstrained() const {
     return memory_profile_.RenditionHeightCap().has_value();
   }
@@ -571,6 +574,7 @@ class PlaybackStateMachine {
   penumbra::AudioSessionSettings audio_session_settings_;
   bool port_paused_ = false;
   SampleDecryptor decryptor_;
+  bool holds_protected_samples_ = false;
   SampleStore::SampleGate key_gate_;
   double default_rate_ = 1.0;
   double applied_rate_ = 0.0;

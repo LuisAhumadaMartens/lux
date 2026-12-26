@@ -259,6 +259,14 @@ class FrameQueue final : public VideoFrameSource {
            expired_frames_.load(std::memory_order_relaxed);
   }
 
+  void MarkProtected() noexcept {
+    protected_.store(true, std::memory_order_release);
+  }
+
+  [[nodiscard]] bool HoldsProtectedFrames() const noexcept override {
+    return protected_.load(std::memory_order_acquire);
+  }
+
  private:
   static constexpr int64_t kNothingTaken = std::numeric_limits<int64_t>::min();
   static constexpr int64_t kMaxPresentationLeadUs = 1'000'000;
@@ -516,6 +524,7 @@ class FrameQueue final : public VideoFrameSource {
   Recording recording_;
   std::atomic<uint64_t> dropped_frames_{0};
   std::atomic<uint64_t> expired_frames_{0};
+  std::atomic<bool> protected_{false};
   std::atomic<uint64_t> frames_due_{0};
   std::atomic<uint64_t> decode_late_{0};
   std::atomic<uint64_t> present_late_{0};
@@ -658,6 +667,7 @@ class PlayerCore final : public Player,
   [[nodiscard]] const Track* AudioMaster() const;
   absl::Status InitialiseTrack(StreamConfig& stream);
   [[nodiscard]] bool HoldsProtectedTrack() const;
+  void HoldProtectedSamples();
   [[nodiscard]] DisplaySettings SinkDisplay(bool joining_protected) const;
   void ApplyDisplaySettings();
   absl::Status InitialiseDecoders();
@@ -682,6 +692,7 @@ class PlayerCore final : public Player,
   MediaTime generation_position_ = MediaTime::Unknown();
   double volume_ = 1.0;
   bool stopped_ = false;
+  bool holds_protected_samples_ = false;
   std::optional<PresentationController> controller_;
   std::vector<uint32_t> grantable_;
   bool clock_running_ = false;
@@ -1507,6 +1518,9 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
                               .monotonic_micros = monotonic_micros_,
                               .track_id = stream.info.track_id,
                               .consumed = ConsumptionNotifier()});
+    if (holds_protected_samples_) {
+      track.frames->MarkProtected();
+    }
     auto sink = port_.get().CreateVideoSink(stream.output_mode);
     if (!sink.ok()) {
       return sink.status();
@@ -1648,6 +1662,9 @@ absl::Status PlayerCore::WriteSamples(SeekTicket ticket, uint32_t track_id,
   }
   if (track->decoder == nullptr) {
     return absl::InvalidArgumentError("track has no decoder");
+  }
+  if (std::ranges::any_of(samples, &EncodedSample::protected_content)) {
+    HoldProtectedSamples();
   }
   status = track->decoder->WriteSamples(ticket_, samples);
   if (!status.ok()) {
@@ -1912,9 +1929,23 @@ absl::Status PlayerCore::SetDisplaySettings(const DisplaySettings& display) {
 }
 
 bool PlayerCore::HoldsProtectedTrack() const {
-  return std::ranges::any_of(tracks_, [](const Track& track) {
-    return track.stream.encryption_scheme.has_value();
-  });
+  return holds_protected_samples_ ||
+         std::ranges::any_of(tracks_, [](const Track& track) {
+           return track.stream.encryption_scheme.has_value();
+         });
+}
+
+void PlayerCore::HoldProtectedSamples() {
+  if (holds_protected_samples_) {
+    return;
+  }
+  holds_protected_samples_ = true;
+  for (const Track& track : tracks_) {
+    if (track.frames != nullptr) {
+      track.frames->MarkProtected();
+    }
+  }
+  ApplyDisplaySettings();
 }
 
 DisplaySettings PlayerCore::SinkDisplay(bool joining_protected) const {

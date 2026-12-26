@@ -52,6 +52,9 @@ class VideoFrameSource {
     static_cast<void>(lead);
     return TakeDueFrameAtCurrentTime(fallback);
   }
+  [[nodiscard]] virtual bool HoldsProtectedFrames() const noexcept {
+    return false;
+  }
 };
 
 struct DisplayBox {

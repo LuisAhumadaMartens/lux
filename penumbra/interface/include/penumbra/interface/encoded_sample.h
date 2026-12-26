@@ -26,6 +26,7 @@ struct EncodedSample {
   Timestamp trim_end;
   SharedBytes hdr_dynamic_metadata;
   std::optional<EncryptionInfo> encryption;
+  bool protected_content = false;
 
   [[nodiscard]] std::string ToString() const {
     std::string text = "track=" + std::to_string(track_id) +
@@ -43,6 +44,9 @@ struct EncodedSample {
     }
     if (encryption.has_value()) {
       text += encryption->scheme == EncryptionScheme::kCbcs ? " cbcs" : " cenc";
+    }
+    if (protected_content) {
+      text += " protected";
     }
     return text;
   }

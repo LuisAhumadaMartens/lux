@@ -538,7 +538,8 @@ absl::Status GpuOverlayRenderer::EnsureBackdropQuad(
 }
 
 absl::Status GpuOverlayRenderer::PrepareBackdrop(
-    SDL_GPUCommandBuffer* commands, SDL_GPUTextureFormat target_format) {
+    SDL_GPUCommandBuffer* commands, SDL_GPUTextureFormat target_format,
+    bool constant_opacity) {
   backdrop_pipeline_ = nullptr;
   if (absl::Status status = EnsureShadersAndSampler(); !status.ok()) {
     return status;
@@ -547,7 +548,7 @@ absl::Status GpuOverlayRenderer::PrepareBackdrop(
     return status;
   }
   const absl::StatusOr<SDL_GPUGraphicsPipeline*> pipeline =
-      PipelineFor(target_format, true);
+      PipelineFor(target_format, constant_opacity);
   if (!pipeline.ok()) {
     return pipeline.status();
   }
@@ -598,10 +599,109 @@ void GpuOverlayRenderer::DrawBackdrop(SDL_GPUCommandBuffer* commands,
   SDL_DrawGPUPrimitives(pass, kAmbientQuadVertexCount, 1, 0, 0);
 }
 
+absl::Status GpuOverlayRenderer::EnsureGlassLayers(
+    SDL_GPUTextureFormat target_format) {
+  if (unused_sampler_texture_ == nullptr) {
+    absl::StatusOr<TexturePtr> texture =
+        CreateAtlasTexture(PixelSize{.width = 1, .height = 1}, kAtlasFormat);
+    if (!texture.ok()) {
+      return texture.status();
+    }
+    unused_sampler_texture_ = *std::move(texture);
+  }
+  const absl::StatusOr<SDL_GPUGraphicsPipeline*> solid =
+      PipelineFor(target_format, false);
+  if (!solid.ok()) {
+    return solid.status();
+  }
+  const absl::StatusOr<SDL_GPUGraphicsPipeline*> backdrop =
+      PipelineFor(target_format, true);
+  if (!backdrop.ok()) {
+    return backdrop.status();
+  }
+  glass_solid_pipeline_ = *solid;
+  glass_backdrop_pipeline_ = *backdrop;
+  return absl::OkStatus();
+}
+
+void GpuOverlayRenderer::DrawLayer(SDL_GPUCommandBuffer* commands,
+                                   SDL_GPURenderPass* pass,
+                                   SDL_GPUGraphicsPipeline* pipeline,
+                                   const OverlayVertexRange& layer,
+                                   const PixelRect& scissor,
+                                   SDL_GPUTexture* image,
+                                   const LayerTarget& target) {
+  const PixelRect visible =
+      IntersectPixelRects(scissor, PixelRect{.x = 0,
+                                             .y = 0,
+                                             .width = target.size.width,
+                                             .height = target.size.height});
+  if (pipeline == nullptr || layer.Empty() || visible.width <= 0 ||
+      visible.height <= 0) {
+    return;
+  }
+  SDL_BindGPUGraphicsPipeline(pass, pipeline);
+  SDL_GPUViewport viewport{};
+  viewport.w = static_cast<float>(target.size.width);
+  viewport.h = static_cast<float>(target.size.height);
+  viewport.max_depth = 1.0F;
+  SDL_SetGPUViewport(pass, &viewport);
+  const SDL_Rect clip{
+      .x = visible.x, .y = visible.y, .w = visible.width, .h = visible.height};
+  SDL_SetGPUScissor(pass, &clip);
+  SDL_GPUBufferBinding vertex_binding{};
+  vertex_binding.buffer = vertex_buffer_.get();
+  SDL_BindGPUVertexBuffers(pass, 0, &vertex_binding, 1);
+  std::array<SDL_GPUTextureSamplerBinding, kFragmentSamplerCount> samplers{};
+  for (std::size_t slot = 0; slot < samplers.size(); ++slot) {
+    const TexturePtr& atlas = atlases_.at(std::min(slot, kIconSlot)).texture;
+    samplers.at(slot).texture =
+        atlas != nullptr ? atlas.get() : unused_sampler_texture_.get();
+    samplers.at(slot).sampler = sampler_.get();
+  }
+  if (image != nullptr) {
+    samplers.at(kImageSamplerSlot).texture = image;
+  }
+  SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), kFragmentSamplerCount);
+  const std::array<float, 4> uniform = {viewport.w, viewport.h, 0.0F, 0.0F};
+  SDL_PushGPUVertexUniformData(commands, 0, uniform.data(), sizeof(uniform));
+  const std::array<float, 4> encoding =
+      OutputEncoding(target.output, target.sdr_white_level);
+  SDL_PushGPUFragmentUniformData(commands, 0, encoding.data(),
+                                 sizeof(encoding));
+  SDL_DrawGPUPrimitives(pass, layer.vertex_count, 1, layer.first_vertex, 0);
+}
+
+void GpuOverlayRenderer::DrawGlassBackdrop(SDL_GPUCommandBuffer* commands,
+                                           SDL_GPURenderPass* pass,
+                                           const OverlayGlass& glass,
+                                           SDL_GPUTexture* texture,
+                                           float opacity,
+                                           const LayerTarget& target) {
+  if (texture == nullptr || opacity <= 0.0F) {
+    return;
+  }
+  SDL_SetGPUBlendConstants(
+      pass, SDL_FColor{.r = opacity, .g = opacity, .b = opacity, .a = opacity});
+  DrawLayer(commands, pass, glass_backdrop_pipeline_, glass.backdrop,
+            glass.scissor, texture, target);
+}
+
+void GpuOverlayRenderer::DrawGlassSolid(SDL_GPUCommandBuffer* commands,
+                                        SDL_GPURenderPass* pass,
+                                        const OverlayVertexRange& layer,
+                                        const PixelRect& scissor,
+                                        const LayerTarget& target) {
+  DrawLayer(commands, pass, glass_solid_pipeline_, layer, scissor, nullptr,
+            target);
+}
+
 absl::Status GpuOverlayRenderer::Prepare(SDL_GPUCommandBuffer* commands,
                                          const OverlayFrame& frame,
                                          SDL_GPUTextureFormat target_format) {
   current_pipeline_ = nullptr;
+  glass_solid_pipeline_ = nullptr;
+  glass_backdrop_pipeline_ = nullptr;
   if (frame.vertices.empty() && frame.atlas_updates.empty() &&
       frame.image_updates.empty() && frame.released_images.empty()) {
     return absl::OkStatus();
@@ -631,13 +731,23 @@ absl::Status GpuOverlayRenderer::Prepare(SDL_GPUCommandBuffer* commands,
     }
     current_pipeline_ = *pipeline;
   }
-  if (absl::Status status = StageAtlasUpdates(frame); !status.ok()) {
+  if (!frame.glass.empty()) {
+    if (absl::Status status = EnsureGlassLayers(target_format); !status.ok()) {
+      current_pipeline_ = nullptr;
+      return status;
+    }
+  }
+  const auto fail = [this](absl::Status status) {
     current_pipeline_ = nullptr;
+    glass_solid_pipeline_ = nullptr;
+    glass_backdrop_pipeline_ = nullptr;
     return status;
+  };
+  if (absl::Status status = StageAtlasUpdates(frame); !status.ok()) {
+    return fail(std::move(status));
   }
   if (absl::Status status = StageVertices(frame); !status.ok()) {
-    current_pipeline_ = nullptr;
-    return status;
+    return fail(std::move(status));
   }
   if (frame.atlas_updates.empty() && frame.image_updates.empty() &&
       frame.vertices.empty()) {
@@ -645,8 +755,7 @@ absl::Status GpuOverlayRenderer::Prepare(SDL_GPUCommandBuffer* commands,
   }
   SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
   if (copy == nullptr) {
-    current_pipeline_ = nullptr;
-    return SdlError("SDL_BeginGPUCopyPass (overlay)");
+    return fail(SdlError("SDL_BeginGPUCopyPass (overlay)"));
   }
   RecordCopies(copy, frame);
   SDL_EndGPUCopyPass(copy);

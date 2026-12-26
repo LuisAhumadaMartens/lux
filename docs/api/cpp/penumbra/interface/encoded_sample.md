@@ -52,6 +52,16 @@ encoded sample to the platform decoder.
 \var std::optional<EncryptionInfo> penumbra::EncodedSample::encryption
 Encryption metadata, or empty for a clear sample.
 
+\var bool penumbra::EncodedSample::protected_content
+Whether the sample belongs to a protected load.
+
+Umbra sets it before the write on every sample that reached it encrypted, and on every sample it writes after the
+first of those until the next load, clear ones included. It stays set on a sample that Umbra decrypted itself, which
+then carries clear bytes and no encryption metadata. A port plays the sample as its bytes say and treats its player
+as protected from that write on: it reports FrameSampling::kNone and never reads the pictures of that player back
+for an ambient fill, a glass surface or any other decoration. A player that Umbra creates later in the same load
+hears of it with the first sample it is given.
+
 \fn std::string penumbra::EncodedSample::ToString() const
 Formats the track, timestamps, size and flags for diagnostics, without the sample bytes.
 

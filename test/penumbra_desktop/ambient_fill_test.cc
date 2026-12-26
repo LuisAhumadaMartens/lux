@@ -259,6 +259,50 @@ TEST_F(AmbientFillTest, AProtectedLoadBetweenClearOnesShowsNoStaleFrame) {
   EXPECT_FALSE(fresh.under.has_value());
 }
 
+TEST_F(AmbientFillTest, AProtectedPictureIsNeverSampled) {
+  AmbientFill fill = MakeFill();
+  Settle(fill, 1);
+  EXPECT_FALSE(fill.SourceProtected());
+  AmbientPresentation marked = Picture(1, 1);
+  marked.protected_content = true;
+  const AmbientPlan plan = fill.Advance(marked);
+  EXPECT_TRUE(fill.SourceProtected());
+  EXPECT_FALSE(plan.sample.has_value());
+  EXPECT_FALSE(plan.over.has_value());
+  EXPECT_FALSE(plan.under.has_value());
+  EXPECT_FALSE(plan.Draws());
+}
+
+TEST_F(AmbientFillTest, AProtectedSourceStaysSolidWithoutTheMark) {
+  AmbientFill fill = MakeFill();
+  AmbientPresentation first = Picture(1, 0);
+  first.protected_content = true;
+  EXPECT_FALSE(fill.Advance(first).sample.has_value());
+  for (int64_t frame = 1; frame < 4; ++frame) {
+    now_ns_ += kAmbientSampleIntervalNs;
+    const AmbientPlan plan = fill.Advance(Picture(1, frame));
+    EXPECT_TRUE(fill.SourceProtected()) << frame;
+    EXPECT_FALSE(plan.sample.has_value()) << frame;
+    EXPECT_FALSE(plan.over.has_value()) << frame;
+  }
+  const AmbientPlan repeated = fill.Advance(Repeat(1));
+  EXPECT_FALSE(repeated.sample.has_value());
+  EXPECT_FALSE(repeated.over.has_value());
+}
+
+TEST_F(AmbientFillTest, TheSourceAfterAProtectedOneStartsFromAFreshSample) {
+  AmbientFill fill = MakeFill();
+  Settle(fill, 1);
+  AmbientPresentation marked = Picture(2, 0);
+  marked.protected_content = true;
+  EXPECT_FALSE(fill.Advance(marked).over.has_value());
+  const AmbientPlan fresh = fill.Advance(Picture(3, 0));
+  EXPECT_FALSE(fill.SourceProtected());
+  EXPECT_TRUE(fresh.sample.has_value());
+  EXPECT_EQ(fresh.over_opacity, 0.0F);
+  EXPECT_FALSE(fresh.under.has_value());
+}
+
 TEST_F(AmbientFillTest, AMissedFrameKeepsTheLoadSolid) {
   AmbientFill fill = MakeFill();
   Settle(fill, 1);

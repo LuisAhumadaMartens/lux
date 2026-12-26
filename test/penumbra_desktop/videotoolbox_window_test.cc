@@ -77,7 +77,8 @@ class LinkDriver final : public PresenterObserver {
   void OnRefreshDue(const RefreshDeadline& /*deadline*/) override {
     if (submit) {
       const uint64_t start = SDL_GetTicksNS();
-      status = PresentDesktopWindowFrame(*port_, window_, MediaTime::Zero());
+      status =
+          PresentDesktopWindowFrame(*port_, window_, MediaTime::Zero(), false);
       present_ns = SDL_GetTicksNS() - start;
     }
     ran = true;

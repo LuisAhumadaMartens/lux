@@ -45,7 +45,7 @@ class DesktopVideoSink final : public VideoSink {
   void SetVideoInfo(const VideoInfo& info) override;
   void SetDisplaySettings(const DisplaySettings& display) override;
 
-  absl::Status RunFrame(MediaTime media_time);
+  absl::Status RunFrame(MediaTime media_time, bool protected_content = false);
   [[nodiscard]] VideoPlaybackQuality PlaybackQuality() const;
   [[nodiscard]] SurfacePathCounters SurfacePaths() const {
     return paths_->Snapshot();
@@ -67,6 +67,7 @@ class DesktopVideoSink final : public VideoSink {
   VideoFit fit_ = VideoFit::kContain;
   VideoFill fill_;
   uint64_t source_ = 0;
+  bool protected_content_ = false;
 };
 
 }

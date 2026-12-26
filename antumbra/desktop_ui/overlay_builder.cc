@@ -27,6 +27,7 @@
 #include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/observability/log.h"
 #include "umbra/player/text_track.h"
 #include "umbra/theme/svg_icon.h"
@@ -388,6 +389,109 @@ void UiOverlayBuilder::AppendImage(const ImageCommand& image, float density) {
   AppendQuad(quad, prototype);
 }
 
+penumbra::desktop::OverlayVertexRange UiOverlayBuilder::AppendGlassBackdrop(
+    const Rect& rect, float density, const PixelRect& box) {
+  const std::size_t first = vertices_.size();
+  OverlayVertex prototype;
+  prototype.red = 1.0F;
+  prototype.green = 1.0F;
+  prototype.blue = 1.0F;
+  prototype.alpha = 1.0F;
+  prototype.kind = kKindImage;
+  Quad quad;
+  quad.left = rect.x * density;
+  quad.top = rect.y * density;
+  quad.right = rect.Right() * density;
+  quad.bottom = rect.Bottom() * density;
+  quad.centre_x = (quad.left + quad.right) / 2;
+  quad.centre_y = (quad.top + quad.bottom) / 2;
+  AppendQuad(quad, prototype);
+  for (std::size_t index = first; index < vertices_.size(); ++index) {
+    OverlayVertex& vertex = vertices_[index];
+    vertex.alpha = 1.0F;
+    vertex.u =
+        (vertex.x - static_cast<float>(box.x)) / static_cast<float>(box.width);
+    vertex.v =
+        (vertex.y - static_cast<float>(box.y)) / static_cast<float>(box.height);
+  }
+  return {.first_vertex = static_cast<std::uint32_t>(first),
+          .vertex_count = static_cast<std::uint32_t>(vertices_.size() - first)};
+}
+
+penumbra::desktop::OverlayVertexRange UiOverlayBuilder::AppendGlassSolid(
+    const Rect& rect, const Rgba& colour, float density) {
+  const std::size_t first = vertices_.size();
+  if (colour.alpha > 0.0F) {
+    AppendBox(RoundedRectCommand{.rect = rect,
+                                 .radius = 0.0F,
+                                 .fill = colour,
+                                 .border_width = 0.0F,
+                                 .border = Rgba{}},
+              density);
+  }
+  return {.first_vertex = static_cast<std::uint32_t>(first),
+          .vertex_count = static_cast<std::uint32_t>(vertices_.size() - first)};
+}
+
+void UiOverlayBuilder::AppendGlass(const GlassCommand& glass,
+                                   const OverlayTargetInfo& target,
+                                   const PixelRect& scissor) {
+  const float density = target.pixel_density;
+  const auto pixel = [density](float value) {
+    return static_cast<int>(std::lround(value * density));
+  };
+  const Rect bounds = Moved(glass.rect, density);
+  const float motion = motions_.empty() ? 1.0F : motions_.back().opacity;
+  const PixelRect box =
+      Intersect(PixelRect{.x = pixel(bounds.x),
+                          .y = pixel(bounds.y),
+                          .width = pixel(bounds.Right()) - pixel(bounds.x),
+                          .height = pixel(bounds.Bottom()) - pixel(bounds.y)},
+                PixelRect{.x = 0,
+                          .y = 0,
+                          .width = target.pixels.width,
+                          .height = target.pixels.height});
+  const PixelRect visible = Intersect(box, scissor);
+  if (visible.width <= 0 || visible.height <= 0 ||
+      glass_.size() >= penumbra::desktop::kMaxOverlayGlass) {
+    return;
+  }
+  penumbra::VideoFilterStack filter = glass.filter;
+  if (glass.blur_radius.has_value()) {
+    constexpr float kPercent = 100.0F;
+    filter.blur_percent = std::max(0.0F, *glass.blur_radius) * density *
+                          kPercent /
+                          static_cast<float>(std::min(box.width, box.height));
+  }
+  CloseBatch(scissor);
+  penumbra::desktop::OverlayGlass surface;
+  surface.box = box;
+  surface.scissor = scissor;
+  surface.filter = filter;
+  surface.backdrop = AppendGlassBackdrop(glass.rect, density, box);
+  surface.tint =
+      AppendGlassSolid(glass.rect, Scaled(glass.tint, glass.opacity), density);
+  surface.fallback = AppendGlassSolid(
+      glass.rect, Scaled(glass.fallback, glass.opacity), density);
+  surface.opacity = std::clamp(glass.opacity * motion, 0.0F, 1.0F);
+  batch_start_ = static_cast<std::uint32_t>(vertices_.size());
+  glass_.push_back(surface);
+}
+
+void UiOverlayBuilder::ApplyUnbatched(const DrawCommand& command,
+                                      const OverlayTargetInfo& target,
+                                      const PixelRect& scissor) {
+  if (const auto* glass = std::get_if<GlassCommand>(&command)) {
+    AppendGlass(*glass, target, scissor);
+  } else if (const auto* motion = std::get_if<PushMotionCommand>(&command)) {
+    PushMotion(*motion, target.pixel_density);
+  } else if (std::holds_alternative<PopMotionCommand>(command)) {
+    if (!motions_.empty()) {
+      motions_.pop_back();
+    }
+  }
+}
+
 void UiOverlayBuilder::CollectImageUpdates() {
   image_updates_.clear();
   image_pixels_.clear();
@@ -510,6 +614,7 @@ bool UiOverlayBuilder::Build(const OverlayTargetInfo& target,
                              bool allow_failure) {
   vertices_.clear();
   batches_.clear();
+  glass_.clear();
   batch_start_ = 0;
   batch_image_ = 0;
   for (auto& [pointer, resident] : images_) {
@@ -554,12 +659,8 @@ bool UiOverlayBuilder::Build(const OverlayTargetInfo& target,
       if (!clips.empty()) {
         clips.pop_back();
       }
-    } else if (const auto* motion = std::get_if<PushMotionCommand>(&command)) {
-      PushMotion(*motion, density);
-    } else if (std::holds_alternative<PopMotionCommand>(command)) {
-      if (!motions_.empty()) {
-        motions_.pop_back();
-      }
+    } else {
+      ApplyUnbatched(command, target, current());
     }
   }
   CloseBatch(current());
@@ -652,7 +753,8 @@ absl::StatusOr<OverlayFrame> UiOverlayBuilder::BuildOverlay(
                       .batches = batches_,
                       .atlas_updates = updates_,
                       .image_updates = image_updates_,
-                      .released_images = released_images_};
+                      .released_images = released_images_,
+                      .glass = glass_};
 }
 
 }

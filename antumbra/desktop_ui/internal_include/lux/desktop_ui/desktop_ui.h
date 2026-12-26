@@ -72,6 +72,7 @@ class DesktopUi {
   absl::Status SetTheme(std::shared_ptr<umbra::theme::ThemeFeed> theme,
                         const umbra::theme::Contexts& contexts);
   void SetReducedMotion(bool reduced);
+  void SetGlassSurfaces(bool enabled) { glass_surfaces_ = enabled; }
   absl::Status SetInterfaceFont(std::vector<std::uint8_t> data);
   absl::Status SetSystemFont(std::vector<std::uint8_t> data);
   absl::Status SetSystemFontProvider(
@@ -122,6 +123,7 @@ class DesktopUi {
   ThemeAnimator animator_;
   std::uint16_t animated_slots_ = 0;
   std::uint16_t reduced_animation_slots_ = 0;
+  bool glass_surfaces_ = false;
   StringCatalogue catalogue_;
   std::shared_ptr<const std::vector<std::uint8_t>> inherited_font_;
   std::shared_ptr<const std::vector<std::uint8_t>> system_font_;

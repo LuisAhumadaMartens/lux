@@ -121,6 +121,7 @@ TEST(EncodedSampleTest, DefaultsToUnknownTimestamps) {
   EXPECT_FALSE(sample.duration.is_known());
   EXPECT_FALSE(sample.trim_start.is_known());
   EXPECT_FALSE(sample.encryption.has_value());
+  EXPECT_FALSE(sample.protected_content);
 }
 
 TEST(EncodedSampleTest, Stringifies) {
@@ -134,6 +135,10 @@ TEST(EncodedSampleTest, Stringifies) {
   EXPECT_EQ(absl::StrCat(sample),
             "track=2 pts=3003@1/90000 dts=0@1/90000 duration=3003@1/90000 "
             "size=16 key");
+  sample.protected_content = true;
+  EXPECT_EQ(absl::StrCat(sample),
+            "track=2 pts=3003@1/90000 dts=0@1/90000 duration=3003@1/90000 "
+            "size=16 key protected");
 }
 
 }

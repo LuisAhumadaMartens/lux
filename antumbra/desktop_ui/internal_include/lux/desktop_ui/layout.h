@@ -70,12 +70,19 @@ struct MenuLayout {
   [[nodiscard]] std::optional<std::size_t> HitRow(Point point) const;
 };
 
+struct SurfaceArea {
+  Rect area;
+  std::string surface;
+  std::string_view region;
+
+  friend bool operator==(const SurfaceArea&, const SurfaceArea&) = default;
+};
+
 struct Layout {
   Size viewport;
   Rect band;
   Rect provider_reserved;
-  std::vector<Rect> surfaces;
-  std::vector<std::string_view> surface_regions;
+  std::vector<SurfaceArea> surfaces;
   std::vector<Rect> areas;
   std::vector<ControlLayout> controls;
   std::optional<Rect> time_box;

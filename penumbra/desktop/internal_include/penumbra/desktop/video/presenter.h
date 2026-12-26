@@ -137,6 +137,7 @@ struct PresenterCapabilities {
 struct PresenterStats {
   uint64_t presented_frames = 0;
   uint64_t dropped_frames = 0;
+  uint64_t picture_samples = 0;
   uint64_t repeated_refreshes = 0;
   uint64_t submitted_refreshes = 0;
   uint64_t shown_refreshes = 0;
@@ -191,6 +192,7 @@ struct PresentRequest {
   VideoFit fit = VideoFit::kContain;
   VideoFill fill = {};
   uint64_t source = 0;
+  bool protected_content = false;
 };
 
 struct RgbaImage {

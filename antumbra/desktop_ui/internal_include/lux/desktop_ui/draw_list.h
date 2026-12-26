@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "lux/desktop_ui/font_face.h"
 #include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/icons.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/player/text_track.h"
 #include "umbra/theme/svg_icon.h"
 
@@ -59,6 +61,16 @@ struct ImageCommand {
   friend bool operator==(const ImageCommand&, const ImageCommand&) = default;
 };
 
+struct GlassCommand {
+  Rect rect;
+  penumbra::VideoFilterStack filter;
+  std::optional<float> blur_radius;
+  Rgba tint;
+  Rgba fallback;
+  float opacity = 1.0F;
+  friend bool operator==(const GlassCommand&, const GlassCommand&) = default;
+};
+
 struct PushClipCommand {
   Rect rect;
   friend bool operator==(const PushClipCommand&,
@@ -82,9 +94,10 @@ struct PopMotionCommand {
                          const PopMotionCommand&) = default;
 };
 
-using DrawCommand = std::variant<RoundedRectCommand, IconCommand, GlyphCommand,
-                                 ImageCommand, PushClipCommand, PopClipCommand,
-                                 PushMotionCommand, PopMotionCommand>;
+using DrawCommand =
+    std::variant<RoundedRectCommand, IconCommand, GlyphCommand, ImageCommand,
+                 PushClipCommand, PopClipCommand, GlassCommand,
+                 PushMotionCommand, PopMotionCommand>;
 
 class DrawList {
  public:
@@ -109,6 +122,7 @@ class DrawList {
   void DrawImage(const Rect& rect,
                  std::shared_ptr<const umbra::player::BitmapCue> image,
                  float opacity = 1.0F);
+  void DrawGlass(const GlassCommand& glass);
   void PushClip(const Rect& rect);
   void PopClip();
 

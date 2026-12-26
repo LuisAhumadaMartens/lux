@@ -200,7 +200,6 @@ fragment shader, `ambient_filter.frag`:
 
 Every intermediate fits within the working image. A stack without a blur or an operation adds no pass. A new stack,
 or a new fill colour under a stack, samples the current picture again and cross-fades to it, also while paused.
-Glass surfaces are not drawn yet.
 
 ### Registered effects
 
@@ -302,12 +301,96 @@ Registering an effect samples the current picture again and cross-fades to it, a
 
 The player sends `kSolid` in place of `kAmbient` under reduced motion or the high-contrast context of the UI, when
 `ui.motion.reduce` is `always`, and under the low-memory profile. `ui.motion.reduce` set to `never` does not override
-the macOS reduced-motion preference for this decoration. The reference player sends `kSolid` for every protected load.
+the macOS reduced-motion preference for this decoration. The reference player sends `kSolid` for every stream that
+declares an encryption scheme, and a [protected picture](#protected-pictures) is drawn solid whatever the mode.
+
+## Protected pictures
+
+[ADR-0070](../adr/0070-size-the-player-from-a-preferred-aspect-ratio-and-fill-the-frame-through-bounded-filter-stacks.md#fill)
+never reads protected content for decoration. On desktop the pipeline decrypts ClearKey samples itself and gives the
+port clear streams, so no stream declares an encryption scheme. The mark therefore travels with the samples and stays
+with the pictures decoded from them:
+
+1. `PlaybackStateMachine::DecryptSamples` sets `EncodedSample::protected_content` on every sample that reaches it
+   with encryption information, and on every sample after the first of those until the next load, on the control
+   sequence and before the write to the port. The mark stays on the sample after it is decrypted
+   ([port contract](port-contract.md#frame-sampling)). A port player that the pipeline creates in the middle of a
+   protected load, after a change it could not make in place or a platform failure, is therefore marked by the first
+   sample it is given, also when it resumes in a clear period.
+2. The reference player marks the frame queue of every video track in the `WriteSamples` call that carries the first
+   marked sample, before the sample reaches a decoder, so no frame of it can be queued unmarked. The queue keeps the
+   mark for as long as it lives. A flush does not clear it, and neither does a `Stop` that fails: when an audio sink
+   refuses to stop, the player and its video sink stay as they were, with frames still queued, and the queue still
+   answers `HoldsProtectedFrames`.
+3. `DesktopVideoSink` asks the queue after it takes the due frame, in the same call and before it presents, and
+   once more when it stops, and keeps the answer for as long as it lives. Asking after the take means a mark that
+   is set while the frame is taken still covers that frame. The sink sets `PresentRequest::protected_content` on
+   every request from then on. A sink belongs to one port player, and a player to one load, so the mark of a sink
+   never comes off. A sink that outlives its load, because its player could not stop at once, is marked whether or
+   not it presented a frame before the next load began.
+4. `AmbientFill` records the mark for the presenting source, and both presenters ask it before they sample. A marked
+   source gets the solid fill and the solid fallback of each glass surface, the cached images are discarded on that
+   presentation, and the picture is not drawn into any other image. A request without the mark does not clear it.
+   The next source starts unmarked and samples nothing before it has presented a frame of its own.
+
+The window adds what the queue cannot know. `PlaybackStateMachine::HoldsProtectedSamples()` turns true with the first
+marked sample and lasts until the next load, and the player answers `ShowsProtectedContent` for the content pipeline
+and the ad pipeline together. The desktop window passes that answer to `PresentDesktopWindowFrame` for each
+presentation, and the sink keeps it like the mark of its queue. This is what draws a clear creative solid while it
+plays inside a protected load. It is a second source of the mark and never the only one: the answer follows the load
+that Umbra is on, and the frames in a queue can be older than that.
+
+The mark follows samples that reach the pipeline encrypted, which is what Encrypted Media Extensions call protected
+and what the [web player](web-player-element.md) checks. HLS `AES-128` and `SAMPLE-AES` with a key from the playlist
+are decrypted inside the source and carry no mark, on desktop as in a browser. A load with a clear lead is sampled
+until its first encrypted sample is held.
+
+`PresenterStats::picture_samples` counts each time a presenter draws the picture into an ambient or glass image.
+It does not move while a protected picture is presented, which is how the tests check the rule from end to end.
+
+## Glass surfaces
+
+A theme surface of kind `glass` reaches the presenters as an `OverlayGlass` in the `OverlayFrame`, at most
+`kMaxOverlayGlass` of them. Its three layers are ranges of the overlay's own vertices, which no batch draws:
+
+| Layer | Vertices | Drawn |
+|-------|----------|-------|
+| `backdrop` | The surface as an image quad whose texture coordinates run across `box`. | With the filtered image, at the opacity of the controls. |
+| `tint` | The surface as a box in the tint colour; empty without a tint. | Over the backdrop. |
+| `fallback` | The surface as a box in the fallback colour. | In place of the other two. |
+
+`box` is the part of the target that the backdrop image holds: the bounds of the surface on the target, in pixels.
+`scissor` clips all three layers, and the surface also carries its [filter stack](port-contract.md#filter-stacks) and
+the opacity of the controls. Both presenters draw the layers after the picture and the ambient fill and before the
+batches of the overlay.
+
+The [desktop UI](desktop-ui.md) builds the layers where it builds every other quad, so they take the motion of their
+region. A surface that an animation turns or scales is drawn in its own shape: the bounds are only what is sampled,
+and the pixels of the bounds outside the surface keep the picture. The tint and the fallback are the box that a
+solid surface of the same area and colour would be, vertex for vertex, and the presenter draws them through the
+overlay's pipeline. A fallback that the presenter chooses is therefore the pixel that the UI paints when glass is
+off, in the same colour on a wide-gamut or HDR target, where a colour of the theme can lie outside sRGB.
+
+For each surface the presenter composes what lies under the box (the fill colour, the ambient copy where one is drawn
+and the picture) into a working image of at most 256 pixels on its longer side, then runs the passes of
+`PlanAmbientFilter` over it. It does so on every presentation, so the glass follows the picture, and each surface
+keeps its own images. An `opacity` operation is not a pass: it lets the unfiltered picture through the filtered one.
+The backdrop holds no captions or controls.
+
+A surface takes its fallback layer, and its images are released, on the first presentation where any of these holds:
+
+- the system asks for reduced transparency or increased contrast, or reports low memory;
+- there is no picture of the presenting source to sample;
+- the presenting source shows a [protected picture](#protected-pictures);
+- sampling fails.
+
+A surface that is no longer in the frame releases its images too. The UI sends no glass at all, and paints the
+fallback itself, while glass is off.
 
 ## Frame counts and timing hooks
 
 `PresenterStats` carries `presented_frames` (new frames shown), `dropped_frames` (frames that failed to upload or
-present), `repeated_refreshes`, `submitted_refreshes` and the acquire and submit times of the last refresh. On a
+present), `picture_samples` ([protected pictures](#protected-pictures)), `repeated_refreshes`, `submitted_refreshes` and the acquire and submit times of the last refresh. On a
 display-link presenter, `shown_refreshes` counts the refreshes the display reported as shown, `discarded_refreshes`
 counts those it handed back unshown, and `refresh_link_running` says whether the link is unpaused, so a link that stalls
 while the presenter believes it is running can be told apart from one the presenter paused, and the counts show whether
@@ -369,8 +452,8 @@ lavapipe (`mesa-vulkan-drivers`, `libvulkan1`) because CI has no GPU.
 |--------|--------|
 | `penumbra_desktop_video_test` | Matrix, range and siting maths, plane layouts, display aspect ratio, letterboxing, the placement of a picture under each fit, pixel density. No GPU. |
 | `penumbra_desktop_tone_mapping_test` | PQ and HLG curves, the BT.2020 and BT.709 matrices, output selection, the BT.2390 EETF, the HDR10, extended-linear and sRGB encodings and the tone-mapping shader's parameters. No GPU. |
-| `penumbra_desktop_ambient_fill_test` | The working-size formula, the sample placement, the fade and sampling schedule, each fallback condition, a protected load between clear ones and late frames, with a fake clock, the filter pass plan, and the plan of a registered effect: its single final pass, the blur it may ask for, its parameter slots and each case that keeps the fallback. No GPU. |
-| `penumbra_desktop_golden_test` (label `golden`) | Colour bars in BT.601 and BT.709, limited and full range, in I420, NV12 and P010, within +/-4 of the reference RGB. Detailed frames against an independent double-precision CPU reference (max error 4, mean error 1). Chroma siting, anamorphic display aspect ratio, letterboxing, bounds, a 4:3 and a 21:9 picture in a 16:9 box under each fit against an independent placement, the visible rectangle recorded for each fit, scaling filter, opaque surfaces, counters, observer records. A 200-step resize and pixel-density stress test with resource counters. PQ and HLG bars in P010 against `ToneMapToSdr` (within +/-3), `MaxCLL` darkening the tone map, and SDR frames keeping the SDR conversion. On an offscreen HDR10 target: PQ and HLG bars against `EncodeHdr10` (within +/-3 after the 10-bit values are scaled to 8 bits), `HdrOutputMode::kSdr` still tone-mapping, an SDR frame returning the target to SDR, and overlay colours at the reference white, with the same overlay unchanged on an SDR target. On an offscreen half-float target: PQ and HLG bars against `EncodeExtendedLinear` at SDR white levels of 1.0 and 2.5, with no headroom and with a headroom of 2 under the EETF and clipping (within 1% plus 0.005), highlights held under the headroom's peak while the reference white stays put, HDR10 preferred when both are offered, `HdrOutputMode::kSdr` still tone-mapping, overlay colours at the SDR white level, and the 8-bit readback clamping. Ambient fill on every backend: the fade from the solid colour to the cropped picture, the cross-fade, a protected load, a condition and the release of its images, and on the HDR10 and half-float targets a fill no brighter than reference white. The ambient filter shader on every backend against each vector in `test/fixtures/video_filter_vectors.json`, a blurred edge, a translucent result over the fill colour, and a stack changed while paused. A registered effect on every backend: the sample effect in place of its fallback, the fallback without a registration, with a parameter the effect does not declare and with a shader that does not build, the declared parameter slots, the extent and the fill colour in the shader, the blur only for an effect that asks for it, and a registration made while paused. On macOS the native Metal presenter renders the same PQ and HLG bars, uploaded and as imported CoreVideo buffers, against `ToneMapToSdr` and within +/-1 of the SDL_GPU presenter. |
+| `penumbra_desktop_ambient_fill_test` | The working-size formula, the sample placement, the fade and sampling schedule, each fallback condition, a protected load between clear ones, a protected picture and the source after it, and late frames, with a fake clock, the filter pass plan, and the plan of a registered effect: its single final pass, the blur it may ask for, its parameter slots and each case that keeps the fallback. No GPU. |
+| `penumbra_desktop_golden_test` (label `golden`) | Glass surfaces on every backend: the filtered picture and fill behind the box only, a blur across an edge, the tint, opacity, the control fade, the fallback under each condition, released images, and a protected picture: solid from its first frame, after a clear lead, without the mark on later requests, between clear loads and under an ambient fill. Colour bars in BT.601 and BT.709, limited and full range, in I420, NV12 and P010, within +/-4 of the reference RGB. Detailed frames against an independent double-precision CPU reference (max error 4, mean error 1). Chroma siting, anamorphic display aspect ratio, letterboxing, bounds, a 4:3 and a 21:9 picture in a 16:9 box under each fit against an independent placement, the visible rectangle recorded for each fit, scaling filter, opaque surfaces, counters, observer records. A 200-step resize and pixel-density stress test with resource counters. PQ and HLG bars in P010 against `ToneMapToSdr` (within +/-3), `MaxCLL` darkening the tone map, and SDR frames keeping the SDR conversion. On an offscreen HDR10 target: PQ and HLG bars against `EncodeHdr10` (within +/-3 after the 10-bit values are scaled to 8 bits), `HdrOutputMode::kSdr` still tone-mapping, an SDR frame returning the target to SDR, and overlay colours at the reference white, with the same overlay unchanged on an SDR target. On an offscreen half-float target: PQ and HLG bars against `EncodeExtendedLinear` at SDR white levels of 1.0 and 2.5, with no headroom and with a headroom of 2 under the EETF and clipping (within 1% plus 0.005), highlights held under the headroom's peak while the reference white stays put, HDR10 preferred when both are offered, `HdrOutputMode::kSdr` still tone-mapping, overlay colours at the SDR white level, and the 8-bit readback clamping. Ambient fill on every backend: the fade from the solid colour to the cropped picture, the cross-fade, a protected load, a condition and the release of its images, and on the HDR10 and half-float targets a fill no brighter than reference white. The ambient filter shader on every backend against each vector in `test/fixtures/video_filter_vectors.json`, a blurred edge, a translucent result over the fill colour, and a stack changed while paused. A registered effect on every backend: the sample effect in place of its fallback, the fallback without a registration, with a parameter the effect does not declare and with a shader that does not build, the declared parameter slots, the extent and the fill colour in the shader, the blur only for an effect that asks for it, and a registration made while paused. On macOS the native Metal presenter renders the same PQ and HLG bars, uploaded and as imported CoreVideo buffers, against `ToneMapToSdr` and within +/-1 of the SDL_GPU presenter. |
 | `shader_generator.unit`, `shader_outputs_match_sources` | The generator, and the drift check on `x64-linux`. |
 
 The GPU tests run through the same SDL_GPU code path on Metal (macOS) and on lavapipe (Linux, selected through SDL's

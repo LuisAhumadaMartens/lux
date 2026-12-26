@@ -17,6 +17,7 @@
 #include "umbra/theme/colour.h"
 #include "umbra/theme/resolver.h"
 #include "umbra/theme/svg_icon.h"
+#include "umbra/theme/video_filter.h"
 
 namespace umbra::theme {
 namespace {
@@ -83,6 +84,57 @@ absl::StatusOr<ResolvedToken> ReadToken(const base::JsonValue& entry) {
     }
   }
   return token;
+}
+
+ResolvedFilterOperation ReadFilterOperation(
+    const base::JsonValue::Object& members) {
+  ResolvedFilterOperation operation;
+  for (const base::JsonMember& member : members) {
+    if (const std::string* text = AsString(&member.value)) {
+      if (member.key == "op") {
+        operation.op = *text;
+      }
+      continue;
+    }
+    if (const std::optional<double> number = AsNumber(&member.value)) {
+      operation.parameters.emplace(member.key, *number);
+      continue;
+    }
+    if (const std::optional<Rgba> colour = ReadColour(&member.value)) {
+      operation.colours.emplace(member.key, *colour);
+    }
+  }
+  return operation;
+}
+
+void ReadFilterEffect(const base::JsonValue* effect,
+                      ResolvedFilterStack& stack) {
+  const std::string* name =
+      effect != nullptr ? AsString(effect->Find("name")) : nullptr;
+  if (name == nullptr) {
+    return;
+  }
+  stack.effect = *name;
+  const base::JsonValue::Object* parameters =
+      AsObject(effect->Find("parameters"));
+  if (parameters == nullptr) {
+    return;
+  }
+  for (const base::JsonMember& parameter : *parameters) {
+    if (const std::optional<double> number = AsNumber(&parameter.value)) {
+      stack.effect_parameters.emplace(parameter.key, *number);
+    }
+  }
+}
+
+SurfaceKind SurfaceKindOf(std::string_view name) {
+  if (name == "solid") {
+    return SurfaceKind::kSolid;
+  }
+  if (name == "scrim") {
+    return SurfaceKind::kScrim;
+  }
+  return name == "glass" ? SurfaceKind::kGlass : SurfaceKind::kNone;
 }
 
 bool ReadNumbers(const base::JsonValue::Array& items, size_t first,
@@ -398,6 +450,51 @@ absl::StatusOr<ResolvedAnimation> ReadAnimation(const std::string& slot,
   return animation;
 }
 
+}
+
+absl::StatusOr<SurfaceSet> DecodeSurfacesSection(std::string_view body) {
+  const absl::StatusOr<base::JsonValue> parsed = Parse(body);
+  if (!parsed.ok()) {
+    return parsed.status();
+  }
+  const base::JsonValue::Object* surfaces = AsObject(parsed->Find("surfaces"));
+  const base::JsonValue::Object* filters = AsObject(parsed->Find("filters"));
+  if (surfaces == nullptr || filters == nullptr) {
+    return Malformed();
+  }
+  SurfaceSet set;
+  for (const base::JsonMember& filter : *filters) {
+    const base::JsonValue::Array* operations =
+        AsArray(filter.value.Find("operations"));
+    if (operations == nullptr) {
+      return Malformed();
+    }
+    ResolvedFilterStack stack;
+    for (const base::JsonValue& entry : *operations) {
+      const base::JsonValue::Object* members = AsObject(&entry);
+      if (members == nullptr) {
+        return Malformed();
+      }
+      stack.operations.push_back(ReadFilterOperation(*members));
+    }
+    ReadFilterEffect(filter.value.Find("effect"), stack);
+    set.filters.emplace(filter.key, std::move(stack));
+  }
+  for (const base::JsonMember& member : *surfaces) {
+    const std::string* kind = AsString(member.value.Find("kind"));
+    if (kind == nullptr) {
+      return Malformed();
+    }
+    const std::string* filter = AsString(member.value.Find("filter"));
+    set.surfaces.emplace(
+        member.key,
+        DecodedSurface{.kind = SurfaceKindOf(*kind),
+                       .colour = ReadColour(member.value.Find("color")),
+                       .tint = ReadColour(member.value.Find("tint")),
+                       .fallback = ReadColour(member.value.Find("fallback")),
+                       .filter = filter == nullptr ? std::string() : *filter});
+  }
+  return set;
 }
 
 absl::StatusOr<std::string> DecodeThemeId(std::string_view palette_body) {

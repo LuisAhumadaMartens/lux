@@ -56,6 +56,7 @@ absl::StatusOr<std::unique_ptr<WindowPresenter>> CreateSdlGpu(
   options.scaling_filter = ScalingFilter::kLinear;
   options.frames_in_flight = 1;
   options.display_rate_match = request.display_rate_match;
+  options.ambient = request.ambient;
   options.debug_mode = false;
   absl::StatusOr<std::unique_ptr<GpuPresenter>> presenter =
       GpuPresenter::Create(options);
@@ -74,6 +75,7 @@ absl::StatusOr<std::unique_ptr<WindowPresenter>> CreateMetal(
   options.offscreen_pixel_density = 1.0F;
   options.scaling_filter = ScalingFilter::kLinear;
   options.display_rate_match = request.display_rate_match;
+  options.ambient = request.ambient;
   absl::StatusOr<std::unique_ptr<MetalPresenter>> presenter =
       MetalPresenter::Create(options);
   if (!presenter.ok()) {

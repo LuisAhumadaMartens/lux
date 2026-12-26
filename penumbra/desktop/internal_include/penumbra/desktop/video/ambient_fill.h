@@ -81,6 +81,7 @@ inline AmbientFillOptions WithSystemAmbientConditions(
 struct AmbientPresentation {
   bool requested = false;
   uint64_t source = 0;
+  bool protected_content = false;
   bool new_frame = false;
   MediaTime media_time = MediaTime::Unknown();
   Rational content_frame_rate;
@@ -107,6 +108,8 @@ class AmbientFill {
   explicit AmbientFill(AmbientFillOptions options = {});
 
   [[nodiscard]] AmbientPlan Advance(const AmbientPresentation& presentation);
+  [[nodiscard]] AmbientConditions Conditions() const;
+  [[nodiscard]] bool SourceProtected() const { return protected_; }
   void Disable();
   void Restyle();
 
@@ -117,6 +120,7 @@ class AmbientFill {
   AmbientFillOptions options_;
   uint64_t source_ = 0;
   bool disabled_ = false;
+  bool protected_ = false;
   bool stale_ = false;
   PixelSize working_;
   std::optional<size_t> older_;

@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "absl/status/statusor.h"
+#include "penumbra/desktop/video/ambient_fill.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/presenter_selection.h"
@@ -19,6 +20,7 @@ struct PresenterRequest {
   PresenterPreference preference = PresenterPreference::kAuto;
   DisplayRateMatch display_rate_match = DisplayRateMatch::kSeamless;
   PixelSize offscreen_logical_size{.width = 640, .height = 360};
+  AmbientFillOptions ambient = {};
 };
 
 struct CreatedPresenter {

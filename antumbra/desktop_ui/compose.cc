@@ -43,6 +43,7 @@
 #include "umbra/text/caption_layout.h"
 #include "umbra/text/layout.h"
 #include "umbra/text/vertical_orientation.h"
+#include "umbra/theme/resolver.h"
 #include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
@@ -1844,9 +1845,9 @@ class Painter {
   }
 
   [[nodiscard]] Rect RegionBox(std::string_view region) const {
-    for (std::size_t i = 0; i < layout_->surface_regions.size(); ++i) {
-      if (layout_->surface_regions[i] == region) {
-        return layout_->surfaces[i];
+    for (const SurfaceArea& surface : layout_->surfaces) {
+      if (surface.region == region) {
+        return surface.area;
       }
     }
     std::optional<Rect> box;
@@ -1901,13 +1902,42 @@ class Painter {
     });
   }
 
+  void PaintSurface(const SurfaceArea& surface) {
+    const auto found = style_.surfaces.find(surface.surface);
+    if (found == style_.surfaces.end()) {
+      FillSurface(surface.area, style_.scrim);
+      return;
+    }
+    const SurfaceStyle& themed = found->second;
+    switch (themed.kind) {
+      case umbra::theme::SurfaceKind::kNone:
+        break;
+      case umbra::theme::SurfaceKind::kSolid:
+      case umbra::theme::SurfaceKind::kScrim:
+        FillSurface(surface.area, themed.colour);
+        break;
+      case umbra::theme::SurfaceKind::kGlass:
+        if (!input_.glass_surfaces) {
+          FillSurface(surface.area, themed.fallback);
+        } else if (input_.chrome_alpha > 0.0F) {
+          list_.DrawGlass(GlassCommand{.rect = surface.area,
+                                       .filter = themed.filter,
+                                       .blur_radius = themed.blur_radius,
+                                       .tint = themed.tint,
+                                       .fallback = themed.fallback,
+                                       .opacity = input_.chrome_alpha});
+        }
+        break;
+    }
+  }
+
+  void FillSurface(const Rect& area, const Rgba& colour) {
+    list_.FillRoundedRect(area, 0, Scaled(colour, input_.chrome_alpha));
+  }
+
   void PaintChrome() {
-    for (std::size_t i = 0; i < layout_->surfaces.size(); ++i) {
-      const Rect& surface = layout_->surfaces[i];
-      InRegion(layout_->surface_regions[i], [&] {
-        list_.FillRoundedRect(surface, 0,
-                              Scaled(style_.scrim, input_.chrome_alpha));
-      });
+    for (const SurfaceArea& surface : layout_->surfaces) {
+      InRegion(surface.region, [&] { PaintSurface(surface); });
     }
     std::size_t item = 0;
     for (const ControlLayout& control : layout_->controls) {

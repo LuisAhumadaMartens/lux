@@ -16,6 +16,7 @@
 
 #include "absl/status/statusor.h"
 #include "offscreen_presenter.h"
+#include "overlay_quads.h"
 #include "penumbra/desktop/video/ambient_fill.h"
 #include "penumbra/desktop/video/ambient_filter.h"
 #include "penumbra/desktop/video/presenter.h"
@@ -379,6 +380,69 @@ TEST_P(AmbientFilterParityTest, TheLetterboxMatchesTheWebPlayer) {
       for (size_t channel = 0; channel < 3; ++channel) {
         EXPECT_NEAR(image->pixels.at(offset + channel),
                     Number(values.at(channel + 2)), tolerance)
+            << "at " << x << ',' << y << " channel " << channel;
+      }
+    }
+  }
+}
+
+TEST_P(AmbientFilterParityTest, GlassOverThePictureMatchesTheWebPlayer) {
+  const JsonValue parity = ReadJson(LUX_FILTER_PARITY);
+  const JsonValue::Array& parts = Items(Field(parity, "box"));
+  const PixelSize box =
+      testing::Size(static_cast<int32_t>(Number(parts.at(0))),
+                    static_cast<int32_t>(Number(parts.at(1))));
+  const JsonValue::Array& solid = Items(Field(Field(parity, "solid"), "yuv"));
+  const JsonValue::Array& plain = Items(Field(Field(parity, "solid"), "rgb"));
+  const JsonValue::Array& halves = Items(Field(Field(parity, "halves"), "yuv"));
+  OffscreenOptions options;
+  options.logical_size = testing::Size(box.width, box.height);
+  options.ambient.conditions = [] { return AmbientConditions{}; };
+  for (const JsonValue& item : Items(Field(parity, "cases"))) {
+    SCOPED_TRACE(std::get<std::string>(Field(item, "name").value));
+    const bool split =
+        std::get<std::string>(Field(item, "source").value) == "halves";
+    const TestFrame frame =
+        split ? SplitFrame(box, Items(halves.at(0)), Items(halves.at(1)))
+              : SplitFrame(box, solid, solid);
+    const std::unique_ptr<OffscreenPresenter> presenter =
+        CreateOffscreenPresenter(GetParam(), options);
+    if (presenter == nullptr) {
+      GTEST_SKIP() << "The presenter is unavailable";
+    }
+    const VideoFilterStack stack = Stack(Field(item, "stack"));
+    const auto source = std::make_shared<testing::GlassOverlay>();
+    source->surfaces = {testing::GlassSurface{
+        .box = {.x = 0, .y = 0, .width = box.width, .height = box.height},
+        .filter = stack,
+        .tint = {0.0F, 0.0F, 0.0F, 0.0F},
+        .fallback = {0.0F, 0.0F, 0.0F, 1.0F},
+        .opacity = 1.0F,
+        .turned_degrees = 0.0F}};
+    presenter->Get().SetOverlaySource(source);
+    PresentRequest request;
+    request.frame = &frame.Frame();
+    request.source = 1;
+    ASSERT_TRUE(presenter->Get().Present(request).ok());
+    const absl::StatusOr<RgbaImage> image = presenter->ReadbackTarget();
+    ASSERT_TRUE(image.ok()) << image.status();
+    ASSERT_EQ(image->size, box);
+    bool reveals = false;
+    for (std::size_t index = 0; index < stack.operation_count; ++index) {
+      reveals = reveals ||
+                stack.operations.at(index).kind == VideoFilterKind::kOpacity;
+    }
+    const double tolerance = Number(Field(item, "tolerance"));
+    for (const JsonValue& point : Items(Field(item, "points"))) {
+      const JsonValue::Array& values = Items(point);
+      const auto x = static_cast<int32_t>(Number(values.at(0)));
+      const auto y = static_cast<int32_t>(Number(values.at(1)));
+      const size_t offset = Offset(box, x, y);
+      for (size_t channel = 0; channel < 3; ++channel) {
+        const JsonValue& wanted =
+            reveals ? plain.at(channel) : values.at(channel + 2);
+        EXPECT_NEAR(image->pixels.at(offset + channel), Number(wanted),
+                    tolerance)
             << "at " << x << ',' << y << " channel " << channel;
       }
     }

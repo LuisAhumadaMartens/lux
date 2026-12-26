@@ -52,6 +52,7 @@ class PlayerAccess {
   static std::optional<pipeline::PictureInfo> Picture(Player& player);
   static bool RunsOnControlSequence(Player& player);
   static PlaybackPressure ReadPlaybackPressure(Player& player);
+  static bool ShowsProtectedContent(Player& player);
   [[nodiscard]] static Subscription AddSettingsListener(
       Player& player, std::function<void(std::string_view)> listener);
   static bool PostControlTask(Player& player, std::function<void()> task,

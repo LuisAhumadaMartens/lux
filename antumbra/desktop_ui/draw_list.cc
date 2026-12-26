@@ -55,6 +55,15 @@ struct Describer {
                         command.image == nullptr ? 0 : command.image->height,
                         " opacity=", command.opacity);
   }
+  std::string operator()(const GlassCommand& command) const {
+    return absl::StrCat(
+        "glass ", Format(command.rect),
+        " blur=", command.blur_radius.value_or(command.filter.blur_percent),
+        command.blur_radius.has_value() ? "px" : "%",
+        " operations=", static_cast<int>(command.filter.operation_count),
+        " tint=", Format(command.tint), " fallback=", Format(command.fallback),
+        " opacity=", command.opacity);
+  }
   std::string operator()(const PushClipCommand& command) const {
     return absl::StrCat("clip ", Format(command.rect));
   }
@@ -148,6 +157,10 @@ void DrawList::DrawImage(const Rect& rect,
                          float opacity) {
   commands_.emplace_back(ImageCommand{
       .rect = rect, .image = std::move(image), .opacity = opacity});
+}
+
+void DrawList::DrawGlass(const GlassCommand& glass) {
+  commands_.emplace_back(glass);
 }
 
 void DrawList::PushClip(const Rect& rect) {
