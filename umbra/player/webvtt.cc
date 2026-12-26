@@ -1245,7 +1245,8 @@ WebVttResult WebVttParser::ParseMatroskaBlock(std::string_view header,
   Impl& impl = *parser.impl_;
   if (block.size() >
           impl.options.max_cue_text_bytes + (2 * impl.options.max_line_bytes) ||
-      header.size() > impl.options.max_cue_text_bytes) {
+      header.size() > std::max(impl.options.max_cue_text_bytes,
+                               impl.options.max_line_bytes)) {
     result.warnings.push_back({0, "block exceeds configured limit"});
     return result;
   }

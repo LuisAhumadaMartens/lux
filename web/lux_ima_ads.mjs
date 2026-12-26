@@ -137,6 +137,28 @@ function omidAccessModeRules(api, mode) {
   return { [vendor]: value };
 }
 
+function lendSdkObjects(slot, api, key, create) {
+  if (slot.loader && (slot.api !== api || slot.key !== key)) {
+    slot.release();
+  }
+  if (!slot.loader) {
+    const { displayContainer, loader } = create();
+    Object.assign(slot, {
+      api,
+      key,
+      displayContainer,
+      loader,
+      release() {
+        slot.loader?.destroy?.();
+        slot.displayContainer?.destroy?.();
+        slot.loader = null;
+        slot.displayContainer = null;
+      },
+    });
+  }
+  return slot;
+}
+
 function positiveSeconds(value) {
   return Number.isFinite(value) && value >= 0 ? value : Number.NaN;
 }
@@ -166,6 +188,9 @@ export class LuxImaAds extends EventTarget {
   #adContainer;
   #displayContainer;
   #loader;
+  #slot;
+  #ownsSlot;
+  #context = null;
   #manager = null;
   #playback;
   #renderingSettings;
@@ -194,6 +219,7 @@ export class LuxImaAds extends EventTarget {
     vpaidMode,
     maxRedirects,
     customPlayback = false,
+    sdkSlot = null,
   }) {
     super();
     if (!api || typeof api.AdsLoader !== "function" || typeof api.AdDisplayContainer !== "function") {
@@ -217,12 +243,19 @@ export class LuxImaAds extends EventTarget {
         return contentPlayback.duration;
       },
     };
-    applySdkSettings(api, { locale, ppid, playerVersion, vpaidMode, maxRedirects, customPlayback });
-    this.#displayContainer = new api.AdDisplayContainer(adContainer, videoElement ?? undefined);
-    this.#loader = new api.AdsLoader(this.#displayContainer);
+    const sdkSettings = { locale, ppid, playerVersion, vpaidMode, maxRedirects, customPlayback };
+    applySdkSettings(api, sdkSettings);
+    const create = () => {
+      const displayContainer = new api.AdDisplayContainer(adContainer, videoElement ?? undefined);
+      return { displayContainer, loader: new api.AdsLoader(displayContainer) };
+    };
+    this.#ownsSlot = sdkSlot === null;
+    this.#slot = lendSdkObjects(sdkSlot ?? {}, api, JSON.stringify(sdkSettings), create);
+    this.#displayContainer = this.#slot.displayContainer;
+    this.#loader = this.#slot.loader;
     this.#listeners = {
-      loaded: (event) => this.#onManagerLoaded(event),
-      error: (event) => this.#onAdError(event),
+      loaded: (event) => this.#answersThisProvider(event) && this.#onManagerLoaded(event),
+      error: (event) => this.#answersThisProvider(event) && this.#onAdError(event),
     };
     this.#loader.addEventListener(api.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, this.#listeners.loaded, false);
     this.#loader.addEventListener(api.AdErrorEvent.Type.AD_ERROR, this.#listeners.error, false);
@@ -313,7 +346,8 @@ export class LuxImaAds extends EventTarget {
     return new Promise((resolve, reject) => {
       this.#pending = { resolve, reject, width, height };
       try {
-        this.#loader.requestAds(request);
+        this.#context = {};
+        this.#loader.requestAds(request, this.#context);
       } catch (error) {
         this.#pending = null;
         reject(new LuxImaError("request", error?.message || "The IMA SDK refused the ad request"));
@@ -412,8 +446,15 @@ export class LuxImaAds extends EventTarget {
     this.#pending = null;
     this.#loader.removeEventListener?.(this.#api.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, this.#listeners.loaded, false);
     this.#loader.removeEventListener?.(this.#api.AdErrorEvent.Type.AD_ERROR, this.#listeners.error, false);
-    this.#loader.destroy?.();
-    this.#displayContainer.destroy?.();
+    if (this.#ownsSlot) {
+      this.#slot.release();
+    } else {
+      try {
+        this.#loader.contentComplete();
+      } catch {
+        this.#slot.release();
+      }
+    }
     this.#loader = null;
     this.#displayContainer = null;
     this.#cuePoints = [];
@@ -436,6 +477,11 @@ export class LuxImaAds extends EventTarget {
     }
     manager.removeEventListener?.(this.#api.AdErrorEvent.Type.AD_ERROR, this.#managerErrorListener);
     manager.destroy?.();
+  }
+
+  #answersThisProvider(event) {
+    const context = event.getUserRequestContext?.();
+    return !context || context === this.#context;
   }
 
   #onManagerLoaded(event) {

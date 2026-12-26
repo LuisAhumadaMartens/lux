@@ -41,6 +41,13 @@ forwards every provider event listed under [Events](#events), and the same `ader
 once. A new source (`emptied`) destroys the provider and starts the session again. `destroy()` removes every listener
 and the provider.
 
+The session keeps the SDK's `AdsLoader` and display container from one source to the next, and destroys them in
+`destroy()`. A change to the locale, identifier, VPAID mode, redirect limit or custom playback setting replaces both.
+The IMA SDK adds `mousedown`, `mousemove`, `touchmove`, `keydown` and `scroll` listeners to the page for each
+`AdsLoader` and does not remove them when the loader is destroyed. Attach one session for each player and change the
+player's source, rather than attaching a new session for each item. The SDK also adds one `message` listener for each
+ad request, which destroying the session releases.
+
 ### Ad mode in the player
 
 With the element, a linear break puts `<lux-player>` into ad mode: the ad container ends above the ad band and the
@@ -324,6 +331,10 @@ The [Web ad matrix workflow](../process.md#continuous-integration) runs
 The same file also checks the loader against the real SDK in the desktop profile: the settings above reach
 `google.ima.settings` and change on the next load, the Skip control follows the browser language and `ads.ima.locale`,
 a blocked or silent SDK gives one `aderror` and the content starts, and tearing a break down leaves no SDK frame.
+It follows `addEventListener` and `removeEventListener` in the page to check that destroying the session leaves no
+listener of the adapter anywhere and no listener of the SDK on the player, that further sources add no lasting SDK
+listener to the page, and that the ad answer for a replaced source is dropped. Handler properties such as `onmessage`
+and listeners inside the SDK's own frames are outside that check.
 
 It also compares each sample tag with a golden recording in `tools/site/scripts/ad-matrix-golden.json`, in every
 profile of the browser:

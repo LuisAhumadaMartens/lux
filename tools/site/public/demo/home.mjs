@@ -1,9 +1,11 @@
+import { homeSource } from "./home-source.mjs";
+
 const get = id => document.getElementById(id);
 const player = get("player");
 const screen = get("screen");
 const centre = get("centre");
 const message = get("message");
-const source = new URL("./media/vp8-vorbis.webm", import.meta.url).href;
+const source = homeSource(import.meta.url);
 
 function report(text) {
   message.textContent = text;
@@ -14,7 +16,7 @@ async function start() {
   const [{ defineLuxPlayer }, { loadEngine }] = await Promise.all([import("lux/player-element"), import("./engine.mjs")]);
   defineLuxPlayer();
   const engine = await loadEngine({ video: player.videoElement });
-  engine.player.setSetting("engine.output_path", "webcodecs");
+  if (source.outputPath !== null) engine.player.setSetting("engine.output_path", source.outputPath);
   try {
     engine.player.loop = true;
   } catch {
@@ -28,7 +30,7 @@ async function start() {
   centre.onclick = () => {
     screen.classList.add("started");
     get("poster").inert = true;
-    if (!player.hasAttribute("src")) player.setAttribute("src", source);
+    if (!player.hasAttribute("src")) player.setAttribute("src", source.url);
     player.play().catch(error => report(error.message));
     player.focus();
   };

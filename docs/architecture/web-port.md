@@ -38,6 +38,9 @@ decoder error. Pass the `videoElement` of `<lux-player>` to offer both its video
 shows the canvas and hides the video while its frame loop runs. Closing the canvas presenter restores the video for
 the next load.
 
+A relative `src` is resolved against the document base URL, as `<video>` does, and `<lux-player>` resolves its `src`
+attribute against its own `baseURI`. `player.src` then reports the absolute URL.
+
 `player.setSetting`, `setAppSetting` and `resetUserSetting` forward `engine.output_path`, `engine.mse.managed_media_source` and
 `engine.mse.airplay_alternate_source.enabled` to the output. These settings take effect on the next load.
 

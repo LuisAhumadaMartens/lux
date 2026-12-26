@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import {
-  browserTypes, checkDashSeekEvidence, chromium, createFixtureServer, firefox, fixtures, repositoryRoot, skip,
-  skipWebBrowser, webkit,
+  browserTypes, checkDashSeekEvidence, chromium, createFixtureServer, firefox, fixtures, isGStreamerWebKit,
+  repositoryRoot, skip, skipWebBrowser, webkit,
 }
   from "./mse-browser-fixture.mjs";
 
@@ -45,7 +45,7 @@ for (const browserType of [firefox, webkit]) {
 const heldMarginSeconds = 0.5;
 
 async function seekThroughDash(browserType) {
-  const keepsRunningTimeAcrossRemoval = browserType.name() === "webkit" && process.platform === "linux";
+  const keepsRunningTimeAcrossRemoval = isGStreamerWebKit(browserType);
   const { server, origin } = await createFixtureServer();
   let browser;
   try {
@@ -91,10 +91,13 @@ async function seekThroughDash(browserType) {
         const poll = () => {
           if (predicate()) resolve();
           else if (player.error || video.error || performance.now() > deadline) {
+            collect();
             reject(new Error(`${label}: ${JSON.stringify({
               playerTime: player.currentTime, elementTime: video.currentTime,
               playerError: player.error?.message, elementError: video.error?.message,
               seeking: player.seeking, readyState: video.readyState,
+              playerPaused: player.paused, elementPaused: video.paused, elementSeeking: video.seeking,
+              buffered: bufferedRanges(), lastEvents: mediaEvents.slice(-16),
             })}`));
           } else setTimeout(poll, 10);
         };
@@ -103,15 +106,21 @@ async function seekThroughDash(browserType) {
       const lines = [];
       let readLines = 0;
       let lastTicket = 1;
+      let seekedTicket = 1;
       const presentations = new Map();
+      const mediaEvents = [];
       let latestPresentation;
+      let latestAfterSeeked;
       const collect = () => {
         lines.push(...recorder.lines());
         while (readLines < lines.length) {
           const record = JSON.parse(lines[readLines++]);
           if (record.kind === "seek") lastTicket = record.ticket;
+          if (record.kind === "media_event") mediaEvents.push(`${record.event}@${record.current_time_us}`);
+          if (record.kind === "media_event" && record.event === "seeked") seekedTicket = lastTicket;
           if (record.kind === "video_presented") {
             latestPresentation = record;
+            if (record.ticket === seekedTicket) latestAfterSeeked = record;
             if (!presentations.has(record.ticket)) presentations.set(record.ticket, record);
           }
         }
@@ -132,8 +141,8 @@ async function seekThroughDash(browserType) {
       };
       const waitForPlaybackAfter = (seek) => until(() => {
         collect();
-        return latestPresentation?.ticket === seek.first.ticket &&
-          latestPresentation.pts_us >= (seek.target + 0.12) * 1e6;
+        return latestAfterSeeked?.ticket === seek.first.ticket &&
+          latestAfterSeeked.pts_us >= (seek.target + 0.12) * 1e6;
       }, `presented frames after seek to ${seek.target}`);
       const seek = async (...targets) => {
         collect();
@@ -249,13 +258,20 @@ async function seekThroughDash(browserType) {
     }
     assert.deepEqual(result.completedSeekEvents, Array.from({ length: 5 }, () => ["seeking", "seeked"]).flat());
     assert.ok(result.restartedAt < 0.5, `restart at ${result.restartedAt}`);
-    const nativeSeeks = result.evidence.map((line) => JSON.parse(line)).filter((record) => record.kind === "seek");
+    const records = result.evidence.map((line) => JSON.parse(line));
+    const nativeSeeks = records.filter((record) => record.kind === "seek");
     const targets = [result.forward, result.backward, result.paused, result.burst, result.end];
     assert.equal(nativeSeeks.length, targets.length, JSON.stringify(nativeSeeks));
     for (const [index, record] of nativeSeeks.entries()) {
       assert.ok(Math.abs(record.target_us / 1e6 - targets[index].target) <= result.frame, JSON.stringify(record));
+      if (keepsRunningTimeAcrossRemoval && held(targets[index])) continue;
+      const completion = records.slice(records.indexOf(record) + 1).find((later) =>
+        later.kind === "seek" || (later.kind === "media_event" && later.event === "seeked"));
+      const diagnostic = JSON.stringify({ seek: record, completion });
+      assert.equal(completion?.event, "seeked", diagnostic);
+      assert.ok(Math.abs(completion.current_time_us - record.target_us) <= 2 * result.frame * 1e6, diagnostic);
     }
-    await checkDashSeekEvidence(result.evidence);
+    await checkDashSeekEvidence(result.evidence, browserType);
   } finally {
     if (browser !== undefined) {
       await browser.close();
@@ -784,6 +800,91 @@ test("the engine is told the element's size and the height of the decoded video"
     }, undefined, { timeout: 20000 });
     assert.deepEqual(failures, []);
     await page.evaluate(() => window.probe.player.dispose());
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
+});
+
+async function addElementModules(files) {
+  for (const directory of ["web", "web/generated"]) {
+    for (const name of await readdir(resolve(repositoryRoot, directory))) {
+      if (name.endsWith(".mjs") && !name.endsWith(".test.mjs")) {
+        const path = directory === "web" ? `/${name}` : `/generated/${name}`;
+        files.set(path, { body: await readFile(resolve(repositoryRoot, directory, name)), type: "text/javascript" });
+      }
+    }
+  }
+  files.set("/media/clip.webm", files.get("/clip.webm"));
+}
+
+test("a relative src plays by upgrade, by attribute and by property", { skip }, async () => {
+  const { server, origin, requests } = await createFixtureServer({ addFiles: addElementModules });
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
+    const page = await browser.newPage();
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.goto(`${origin}/`);
+    const result = await page.evaluate(async () => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { defineLuxPlayer } = await import("/lux_player_element.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const module = await createModule();
+      const base = document.createElement("base");
+      base.href = "/media/";
+      document.head.append(base);
+      document.body.innerHTML = '<lux-player src="clip.webm?upgrade" muted></lux-player>';
+      defineLuxPlayer();
+      const element = document.querySelector("lux-player");
+      const player = LuxPlayer.create(module, { video: element.videoElement });
+      let loads = 0;
+      const errors = [];
+      player.addEventListener("loadstart", () => loads++);
+      player.addEventListener("error", (event) => errors.push(event.detail.error?.message ?? ""));
+      const loaded = async (select) => {
+        const metadata = new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`no metadata for ${player.src}: ${errors.join()}`)), 20000);
+          player.addEventListener("loadedmetadata", () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
+        select();
+        await metadata;
+        return player.src;
+      };
+      const sources = [
+        await loaded(() => element.attachPlayer(player)),
+        await loaded(() => element.setAttribute("src", "./clip.webm?attribute")),
+        await loaded(() => {
+          player.src = "/media/clip.webm?property";
+          player.load();
+        }),
+      ];
+      element.setAttribute("src", "clip.webm?reattach");
+      await loaded(() => {});
+      const before = loads;
+      element.detachPlayer();
+      element.attachPlayer(player);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const reloads = loads - before;
+      player.dispose();
+      return { sources, errors, reloads };
+    });
+    assert.deepEqual(result, {
+      sources: ["upgrade", "attribute", "property"].map((route) => `${origin}/media/clip.webm?${route}`),
+      errors: [],
+      reloads: 0,
+    });
+    for (const route of ["upgrade", "attribute", "property", "reattach"]) {
+      assert.ok(requests.some((request) => request.url === `/media/clip.webm?${route}`), route);
+    }
+    assert.deepEqual(failures, []);
   } finally {
     if (browser !== undefined) {
       await browser.close();

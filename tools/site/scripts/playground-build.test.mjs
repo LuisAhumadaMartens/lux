@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +31,9 @@ test("publishes the playground and its assets beside the demo under a project ba
   assert.match(html, /href="\.\.\/demo\/design-tokens\.css"/);
   assert.match(html, /src="\.\/main\.mjs"/);
   assert.match(html, /src="\.\/theme-check-panel\.mjs"/);
+  const importMap = html.split('<script type="importmap">')[1].split("</script>")[0];
+  const importMapHash = createHash("sha256").update(importMap).digest("base64");
+  assert.ok(html.includes(`script-src 'self' 'wasm-unsafe-eval' 'sha256-${importMapHash}';`));
   assert.equal(readFileSync(join(page, "checker/theme_check.mjs"), "utf8"),
     readFileSync(join(repositoryRoot, "web/theme_check.mjs"), "utf8"));
   assert.match(readFileSync(join(page, "preview.vtt"), "utf8"), /^WEBVTT/);

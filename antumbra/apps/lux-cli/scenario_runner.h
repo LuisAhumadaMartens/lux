@@ -138,6 +138,9 @@ class ScenarioRunner {
         return SelectAudio(player, step);
       case ScenarioAction::kSelectQuality:
         return SelectQuality(player, step);
+      case ScenarioAction::kTheme:
+        return !player.settings().Set("ui.theme.id", step.theme).has_value() ||
+               Refuse(step, "the player refused the theme");
     }
     return false;
   }

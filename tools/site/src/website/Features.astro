@@ -1,4 +1,7 @@
 ---
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { repositoryRoot } from "../docs.mjs";
 import { repository, sitePath } from "../site.mjs";
 import Devices from "./Devices.astro";
 import { guidePath } from "./guides.mjs";
@@ -6,6 +9,8 @@ import { localeRoot, translator } from "./languages.mjs";
 const { lang } = Astro.props;
 const root = localeRoot(lang);
 const t = translator(lang);
+const readTheme = path => JSON.parse(readFileSync(join(repositoryRoot, "themes", path), "utf8"));
+const themes = readTheme("index.json").themes.map(({ path }) => ({ id: path, name: readTheme(join(path, "theme.json")).name }));
 ---
 <section id="features" class="wrap">
   <div class="device-group">
@@ -18,18 +23,16 @@ const t = translator(lang);
     <div class="feature-copy">
       <h2>{t("Player themes")}</h2>
       <div class="switches" role="group" aria-label={t("Control style concept")}>
-        <label><input type="radio" name="skin" id="line" checked/>{t("Classic")}</label>
-        <label><input type="radio" name="skin" id="float"/>{t("Floating")}</label>
-        <label><input type="radio" name="skin" id="wide"/>{t("Cinema")}</label>
+        {themes.map(({id,name},index) => <label><input type="radio" name="skin" id={"skin-"+id} checked={index===0}/>{name}</label>)}
       </div>
       <a href={repository+"/issues/1692"}>{t("Theme roadmap")} ↗</a>
     </div>
     <div class="still" role="img" aria-label={t("Player control layout preview")}>
       <svg viewBox="0 0 1200 675"><use href="#scene"/></svg>
       <div class="skin-bar" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M5 3 21 12 5 21Z"/></svg>
-        <span>1:12</span><div class="rail"></div><span>3:18</span>
-        <svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+        <svg class="play" viewBox="0 0 24 24"><path d="M5 3 21 12 5 21Z"/></svg>
+        <span class="elapsed">1:12</span><div class="rail"></div><span class="total">3:18</span><span class="remaining">-2:06</span>
+        <svg class="full" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" stroke="currentColor" stroke-width="2" fill="none"/></svg>
       </div>
     </div>
   </div>

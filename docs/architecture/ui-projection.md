@@ -594,6 +594,11 @@ selection that `lux_ui_create` makes:
 | `id` | The identifier of the bundle or of the selected theme |
 | `diagnostics` | An array of objects with `severity` (`error` or `warning`), `rule`, `file`, `member` and `message` |
 
+`applied` says what the operation did, not what the UI draws. A refused registration and a failed selection report
+false and leave the drawn theme alone, also when they name the theme that is drawn. A bundle that is refused for its
+version or its publisher still gives its `id` and `version`, so the report says which theme was refused. A bundle that
+is refused before its manifest is read, for example on a digest mismatch or a contrast error, gives neither.
+
 With `ui.theme.signature` set to `required`, a registration is refused and a selection sees only the themes of the
 build. Setting it while the UI draws a registered theme returns the UI to the build's theme of that `id`, or to the
 build's default theme, without the entries of `ui.theme.options` when they do not apply to it.

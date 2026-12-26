@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,6 +102,9 @@ test("renders an index and one escaped page per export", () => {
   ].join("\n")));
   assert.deepEqual([...pages.keys()].sort(), ["index.html", "interfaces/Box.html"]);
   const box = pages.get("interfaces/Box.html");
+  const stylesheet = box.split("<style>")[1].split("</style>")[0];
+  const stylesheetHash = createHash("sha256").update(stylesheet).digest("base64");
+  assert.ok(box.includes(`content="default-src 'none'; img-src 'self'; style-src 'sha256-${stylesheetHash}'; base-uri 'none'; form-action 'none'"`));
   assert.match(box, /<code>Box&lt;T&gt;<\/code> &amp; more\./);
   assert.match(box, /<p>Second paragraph\.<\/p>/);
   assert.match(box, /<dt id="size"><code>size<\/code><\/dt>/);

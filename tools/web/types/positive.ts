@@ -214,6 +214,15 @@ void element.exitFullscreen();
 const elementControlId: number | null = element.registerControl({ name: "share", labelKey: "control.share" });
 void elementControlId;
 element.updateControl("share", { enabled: false });
+const effectStatus: "registered" | "invalid_name" | "invalid_parameters" | "unsupported_passes" | "missing_shader" =
+  element.registerVideoEffect({
+    name: "cat.lux.effect.glow",
+    fragment: "#version 300 es\nvoid main() {}",
+    parameters: [{ name: "strength", value: 0.5 }, { name: "spread" }],
+    blur: true,
+    passes: 1,
+  });
+void effectStatus;
 element.addEventListener("presentationresize", (event) => {
   const size: number = event.detail.width + event.detail.height;
   void size;

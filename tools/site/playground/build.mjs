@@ -1,7 +1,8 @@
-import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { playgroundPolicy, withPolicy } from "../scripts/content-security-policy.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -16,6 +17,8 @@ export function buildPlayground({ output, checker = null }) {
   ]) {
     cpSync(join(repositoryRoot, "tools/site/playground", name), join(destination, name));
   }
+  const page = join(destination, "index.html");
+  writeFileSync(page, withPolicy(readFileSync(page, "utf8"), playgroundPolicy));
   cpSync(join(repositoryRoot, "themes/classic/tokens"), join(destination, "tokens"), { recursive: true });
   cpSync(join(repositoryRoot, "design/contract/contract.json"), join(destination, "tokens/contract.json"));
   cpSync(join(repositoryRoot, "test/umbra/demux/fixtures/abr_baseline_160x90.mp4"), join(destination, "preview.mp4"));

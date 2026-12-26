@@ -58,10 +58,13 @@ TEST(ScenarioParserTest, ParsesEveryActionAndSeekMode) {
         {"do":"select_quality","index":"auto"},
         {"do":"rate","rate":0.5},
         {"do":"rate","rate":1e0},
+        {"do":"theme","id":"cat.lux.theme.edge"},
         {"do":"pause"}]})");
   ASSERT_TRUE(result.error.empty()) << result.error;
   const auto& steps = result.scenario.steps;
-  ASSERT_EQ(steps.size(), 8U);
+  ASSERT_EQ(steps.size(), 9U);
+  EXPECT_EQ(steps[7].action, ScenarioAction::kTheme);
+  EXPECT_EQ(steps[7].theme, "cat.lux.theme.edge");
   EXPECT_TRUE(steps[0].fast);
   EXPECT_FALSE(steps[1].fast);
   EXPECT_EQ(steps[2].action, ScenarioAction::kSelectAudio);
@@ -153,6 +156,13 @@ TEST(ScenarioParserTest, RefusesMissingAndMalformedParameters) {
             R"(scenario step 1 "rate" must be a number above zero)");
   EXPECT_EQ(Error(R"({"do":"rate","rate":"2"})"),
             R"(scenario step 1 "rate" must be a number above zero)");
+  EXPECT_EQ(Error(R"({"do":"theme"})"),
+            R"(scenario step 1 needs an "id" field)");
+  EXPECT_EQ(Error(R"({"do":"theme","id":3})"),
+            R"(scenario step 1 "id" must be a string)");
+  EXPECT_EQ(
+      Error(R"({"do":"pause","id":"x"})"),
+      R"(scenario step 1 has the field "id", which does not apply to "pause")");
   EXPECT_EQ(Error(R"({"do":"select_audio"})"),
             R"(scenario step 1 needs a "index" field)");
   EXPECT_EQ(Error(R"({"do":"select_audio","index":"auto"})"),
@@ -347,6 +357,7 @@ TEST(ScenarioActionNameTest, NamesEveryAction) {
   EXPECT_EQ(ScenarioActionName(ScenarioAction::kSelectAudio), "select_audio");
   EXPECT_EQ(ScenarioActionName(ScenarioAction::kSelectQuality),
             "select_quality");
+  EXPECT_EQ(ScenarioActionName(ScenarioAction::kTheme), "theme");
   EXPECT_EQ(ScenarioActionName(ScenarioAction::kQuit), "quit");
 }
 

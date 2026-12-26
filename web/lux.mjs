@@ -1,5 +1,5 @@
 import { settingKinds } from "./generated/settings.mjs";
-import { alternateSourceFor, applyMediaOutputSetting, offerMediaOutput } from "./media_output.mjs";
+import { alternateSourceFor, applyMediaOutputSetting, offerMediaOutput, resolveSourceUrl } from "./media_output.mjs";
 import { committedOutputFor, observeOutputCommit, reportOutputCommit } from "./output_commit.mjs";
 
 const eventNames = [
@@ -953,13 +953,15 @@ export class LuxPlayer extends EventTarget {
     }
   }
   setSource(source) {
-    const bytes = writeString(this.module, source);
+    const base = globalThis.document?.baseURI ?? globalThis.location?.href;
+    const url = resolveSourceUrl(source, base);
+    const bytes = writeString(this.module, url);
     try {
       this.call("_lux_player_set_source", "set source", bytes.pointer, bytes.size);
       this.deferredEvent = null;
       this.ensurePump();
       if (this.mediaOutput !== null) {
-        this.mediaOutput.alternateSourceUrl = alternateSourceFor(source, globalThis.location?.href);
+        this.mediaOutput.alternateSourceUrl = alternateSourceFor(url, base);
       }
     } finally {
       this.module._free(bytes.pointer);

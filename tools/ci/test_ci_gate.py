@@ -19,6 +19,7 @@ def needs_for(required, full, paths):
              for name in ALWAYS | CHEAP | HEAVY | REDUCED}
     needs["changes"]["outputs"] = {flag: paths for flag in FLAGS}
     needs["changes"]["outputs"]["full_ci"] = full
+    needs["changes"]["outputs"]["desktop_pressure"] = "false"
     return needs
 
 
@@ -73,7 +74,7 @@ class RequiredJobsTest(unittest.TestCase):
                 self.assertIn("wasm", validation_error(needs, "pull_request"))
 
     def test_invalid_policy_or_classification_fails_closed(self):
-        for flag in ("full_ci", *FLAGS):
+        for flag in ("full_ci", "desktop_pressure", *FLAGS):
             for invalid in ("", "yes", None):
                 with self.subTest(flag=flag, invalid=invalid):
                     needs = needs_for(ALWAYS | CHEAP, "false", "true")
@@ -99,6 +100,15 @@ class RequiredJobsTest(unittest.TestCase):
                 with self.subTest(event=event, result=result):
                     needs["windows"]["result"] = result
                     self.assertIn("windows", validation_error(needs, event))
+
+    def test_pressure_reader_requires_windows_on_a_reduced_pull_request(self):
+        needs = needs_for(ALWAYS | CHEAP | REDUCED | {"wasm", "windows"}, "false", "true")
+        needs["changes"]["outputs"]["desktop_pressure"] = "true"
+        self.assertEqual(validation_error(needs, "pull_request"), "")
+        for result in ("failure", "skipped", "cancelled"):
+            with self.subTest(result=result):
+                needs["windows"]["result"] = result
+                self.assertIn("windows", validation_error(needs, "pull_request"))
 
 
 if __name__ == "__main__":

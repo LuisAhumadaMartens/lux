@@ -140,7 +140,8 @@ origins run on the CI runner only; never install or run them on a development ma
 modules, pinned by version and by the `h1:` checksum that the Go checksum database records, and fails when a
 download does not match. [`serve.sh`](../tools/live_acceptance/serve.sh) starts both on loopback: livesim2 serves
 its `testpic_2s` asset at `tsbd_30` (a 30 s window of 2 s segments) with a local `UTCTiming`, and mediamtx serves
-MPEG-TS HLS of 2 s segments, RTMP and RTMPS from a test pattern that FFmpeg publishes over RTSP. A second mediamtx
+MPEG-TS HLS of 2 s segments, RTMP and RTMPS from a test pattern that FFmpeg publishes over RTSP. The same instance
+serves SRT and RTSP for the frame latency measurement. A second mediamtx
 instance serves low-latency HLS over TLS for the [frame latency measurement](architecture/live-latency.md#tests). For RTMPS the
 script first creates a one-day self-signed certificate for `127.0.0.1` with `openssl`, and the workflow passes it to the
 checker as `--ca-bundle`. The workflow also

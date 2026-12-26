@@ -100,6 +100,7 @@ export function createImaAdsSession(deps, options) {
   let errorReported = false;
   let inBreak = false;
   let skippable = false;
+  const sdkSlot = {};
   const releasers = [];
   let observer = null;
   let fullscreen = false;
@@ -354,6 +355,7 @@ export function createImaAdsSession(deps, options) {
         ...providerSettings,
         playerVersion: options.playerVersion ?? "",
         renderingSettings: options.renderingSettings ?? {},
+        sdkSlot,
       });
     } catch (error) {
       skip(error?.providerCode || IMA_SKIP_CODES.sdk, error?.message || "The IMA provider could not be created");
@@ -505,6 +507,7 @@ export function createImaAdsSession(deps, options) {
           release();
         }
         teardownProvider();
+        sdkSlot.release?.();
         setState("destroyed");
       },
     },

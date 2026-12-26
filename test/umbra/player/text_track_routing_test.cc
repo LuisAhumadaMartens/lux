@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/strings/escaping.h"
 #include "fake_subtitle_charset_converter.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/encoded_sample.h"
@@ -19,6 +20,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "umbra/observability/category.h"
 #include "umbra/observability/log.h"
+#include "umbra/player/text_limits.h"
 #include "umbra/player/text_track.h"
 #include "umbra/text/cea_decoder.h"
 
@@ -372,8 +374,11 @@ TEST(TextTrackRoutingTest, AppliesWebVttStyleBlocksOnlyWhenEnabled) {
   EXPECT_EQ(styled_run.foreground_argb, 0xFFFF0000U);
   EXPECT_TRUE(styled_run.bold);
   TextTrack plain(TextTrackKind::kSubtitles, "vtt", "en", 65536);
-  ASSERT_TRUE(LoadTextTrackPayload(plain, payload, "windows-1252", true, 0.0,
-                                   nullptr, false));
+  ASSERT_TRUE(LoadTextTrackPayload(
+      plain, payload, "windows-1252", true, 0.0, nullptr,
+      {.webvtt_style_blocks = false,
+       .ttml_max_document_bytes = kDefaultTtmlDocumentBytes,
+       .live_limits = nullptr}));
   const std::vector<TextCue> plain_cues = plain.cues();
   ASSERT_EQ(plain_cues.size(), 1U);
   const StyledTextRun& plain_run = plain_cues.front().runs.front();
@@ -824,7 +829,7 @@ TEST(TextTrackRoutingTest, SubRipPayloadUsesTheSuppliedCharsetConverter) {
       "1\n00:00:01,000 --> 00:00:02,000\n\x82\xa0\x82\xa2\n";
   TextTrack converted(TextTrackKind::kSubtitles, "Japanese", "ja", 4096);
   ASSERT_TRUE(LoadTextTrackPayload(
-      converted, payload, "windows-1252", true, 0.0, nullptr, true,
+      converted, payload, "windows-1252", true, 0.0, nullptr, {},
       std::make_shared<const test::HiraganaSubtitleCharsetConverter>()));
   EXPECT_EQ(converted.TextEncoding(), "shift_jis");
   ASSERT_EQ(converted.CueCount(), 1U);
@@ -1089,6 +1094,129 @@ TEST(TextTrackRoutingTest, KeepsEveryCueOfADashWvttSampleInBoxOrder) {
   EXPECT_EQ(CueTexts(track), expected);
 }
 
+TEST(TextTrackRoutingTest, BoundsTtmlDocumentsOnEveryPath) {
+  const std::string payload =
+      "<tt xmlns='http://www.w3.org/ns/ttml'><body><div>"
+      "<p begin='0.25s' end='0.75s'>caption</p></div></body></tt>";
+  const TextParseOptions narrow{.webvtt_style_blocks = true,
+                                .ttml_max_document_bytes = payload.size() - 1,
+                                .live_limits = nullptr};
+  const TextParseOptions exact{.webvtt_style_blocks = true,
+                               .ttml_max_document_bytes = payload.size(),
+                               .live_limits = nullptr};
+  penumbra::StreamInfo stream;
+  stream.track_id = 1;
+  stream.codec_string = "stpp";
+  const std::vector<uint8_t> bytes(payload.begin(), payload.end());
+  const penumbra::EncodedSample sample = TextSample(bytes);
+  DashTextTiming timing;
+  timing.timeline.media_origin = penumbra::MediaTime::FromSeconds(0.0);
+  timing.timeline.presentation_origin = penumbra::MediaTime::FromSeconds(0.0);
+  TextTrack refused(TextTrackKind::kSubtitles, "ttml", "en", 65536);
+  EXPECT_FALSE(LoadTextTrackPayload(refused, payload, "windows-1252", true, 0.0,
+                                    nullptr, narrow));
+  EXPECT_FALSE(LoadTextSegmentPayload(refused, payload, "windows-1252", true,
+                                      {}, nullptr, narrow));
+  EXPECT_FALSE(
+      LoadTextTrackSample(refused, stream, sample, 0.0, nullptr, narrow));
+  EXPECT_FALSE(LoadDashStppSample(refused, sample, sample.pts, timing, narrow));
+  EXPECT_TRUE(refused.cues().empty());
+  TextTrack whole(TextTrackKind::kSubtitles, "ttml", "en", 65536);
+  EXPECT_TRUE(LoadTextTrackPayload(whole, payload, "windows-1252", true, 0.0,
+                                   nullptr, exact));
+  TextTrack segment(TextTrackKind::kSubtitles, "ttml", "en", 65536);
+  EXPECT_TRUE(LoadTextSegmentPayload(segment, payload, "windows-1252", true, {},
+                                     nullptr, exact));
+  TextTrack inband(TextTrackKind::kSubtitles, "stpp", "en", 65536);
+  EXPECT_TRUE(LoadTextTrackSample(inband, stream, sample, 0.0, nullptr, exact));
+  TextTrack dash(TextTrackKind::kSubtitles, "stpp", "en", 65536);
+  EXPECT_TRUE(LoadDashStppSample(dash, sample, sample.pts, timing, exact));
+}
+
+TEST(TextTrackRoutingTest, ReadsTheWebVttCueLimitAtEveryParse) {
+  const auto limits = std::make_shared<TextLiveLimits>();
+  const TextParseOptions parse{
+      .webvtt_style_blocks = true,
+      .ttml_max_document_bytes = kDefaultTtmlDocumentBytes,
+      .live_limits = limits};
+  const std::string oversize(2000, 'a');
+  const std::string payload = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n" +
+                              oversize +
+                              "\n\n00:00:03.000 --> 00:00:04.000\nshort\n";
+  const std::string block = "\n\n" + oversize;
+  penumbra::StreamInfo matroska;
+  matroska.track_id = 1;
+  matroska.codec_string = "webvtt";
+  matroska.codec_config = penumbra::SharedBytes::Copy(
+      std::vector<uint8_t>(1500, static_cast<uint8_t>('h')));
+  penumbra::StreamInfo wvtt;
+  wvtt.track_id = 1;
+  wvtt.codec_string = "wvtt";
+  const penumbra::EncodedSample block_sample =
+      TextSample({block.begin(), block.end()});
+  const penumbra::EncodedSample box_sample =
+      TextSample(WvttCueSample({oversize}));
+  const std::vector<penumbra::EncodedSample> box_samples = {box_sample};
+  DashTextTiming timing;
+  timing.timeline.media_origin = penumbra::MediaTime::FromSeconds(0.0);
+  timing.timeline.presentation_origin = penumbra::MediaTime::FromSeconds(0.0);
+  const auto load = [&](std::size_t limit) {
+    limits->webvtt_max_cue_text_bytes.store(limit);
+    std::vector<std::size_t> counts;
+    TextTrack whole(TextTrackKind::kSubtitles, "vtt", "en", 65536);
+    EXPECT_TRUE(LoadTextTrackPayload(whole, payload, "windows-1252", true, 0.0,
+                                     nullptr, parse));
+    counts.push_back(whole.cues().size());
+    TextTrack segment(TextTrackKind::kSubtitles, "vtt", "en", 65536);
+    EXPECT_TRUE(LoadTextSegmentPayload(segment, payload, "windows-1252", true,
+                                       {}, nullptr, parse));
+    counts.push_back(segment.cues().size());
+    TextTrack inband(TextTrackKind::kSubtitles, "webvtt", "en", 65536);
+    static_cast<void>(LoadTextTrackSample(inband, matroska, block_sample, 0.0,
+                                          nullptr, parse));
+    counts.push_back(inband.cues().size());
+    TextTrack boxed(TextTrackKind::kSubtitles, "wvtt", "en", 65536);
+    static_cast<void>(
+        LoadTextTrackSample(boxed, wvtt, box_sample, 0.0, nullptr, parse));
+    counts.push_back(boxed.cues().size());
+    TextTrack dash(TextTrackKind::kSubtitles, "wvtt", "en", 65536);
+    LoadDashWvttSamples(dash, box_samples, timing, parse);
+    counts.push_back(dash.cues().size());
+    return counts;
+  };
+  EXPECT_EQ(load(1024), (std::vector<std::size_t>{1, 1, 0, 0, 0}));
+  EXPECT_EQ(load(4096), (std::vector<std::size_t>{2, 2, 1, 1, 1}));
+}
+
+TEST(TextTrackRoutingTest, LoweringABudgetDropsOnlyPlayedCues) {
+  TextTrack track(TextTrackKind::kSubtitles, "vtt", "en", 65536);
+  for (const uint64_t id : {1U, 2U, 3U}) {
+    TextCue cue;
+    cue.id = id;
+    cue.start_time = static_cast<double>(id);
+    cue.end_time = static_cast<double>(id) + 1.0;
+    cue.runs.push_back({});
+    cue.runs.back().text = std::string(1000, 'a');
+    ASSERT_TRUE(track.AddCue(std::move(cue)));
+  }
+  track.Update(2.5);
+  TextTrackBudget::Set(track, 1);
+  ASSERT_EQ(track.cues().size(), 2U);
+  EXPECT_EQ(track.cues().front().id, 2U);
+  EXPECT_EQ(track.MemoryBudgetBytes(), 1U);
+  TextCue refused;
+  refused.id = 4;
+  refused.start_time = 5.0;
+  refused.end_time = 6.0;
+  EXPECT_FALSE(track.AddCue(refused));
+  EXPECT_EQ(track.cues().size(), 2U);
+  track.Update(3.5);
+  ASSERT_EQ(track.CueCount(), 1U);
+  EXPECT_EQ(track.CueAt(0)->id, 3U);
+  track.Update(4.0);
+  EXPECT_EQ(track.CueCount(), 0U);
+}
+
 TEST(TextTrackRoutingTest, SharesActiveBitmapCuesWithoutCopyingPixels) {
   TextTrack track(TextTrackKind::kSubtitles, "bitmaps", "en", 4096);
   for (const uint64_t id : {1U, 2U}) {
@@ -1246,6 +1374,76 @@ TEST(TextTrackRoutingTest, RoutesDashStppEmbeddedImagesWithCompositionTiming) {
   EXPECT_EQ(track.bitmap_cues().front().height, 1U);
   EXPECT_DOUBLE_EQ(track.bitmap_cues().front().start_time, 102.0);
   EXPECT_DOUBLE_EQ(track.bitmap_cues().front().end_time, 104.0);
+}
+
+namespace {
+
+constexpr std::string_view kOnePixelPng =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
+    "iZk9HQAAAABJRU5ErkJggg==";
+constexpr std::string_view kSixteenPixelPng =
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAEAQMAAAC9ei2vAAAABlBMVEUKFB7I0tyCjXXdAAAACk"
+    "lEQVR42mMIDWVcxcC01fiXDwAAAApJREFUejVzgzYAE6EDXD/oTCgAAAAASUVORK5CYII=";
+
+std::vector<uint8_t> ImageProfileSample() {
+  const std::string document =
+      "<tt xmlns='http://www.w3.org/ns/ttml' "
+      "xmlns:smpte='http://www.smpte-ra.org/schemas/2052-1/2010/smpte-tt'>"
+      "<body>"
+      "<div begin='10s' end='11s' "
+      "smpte:backgroundImage='urn:mpeg:14496-30:subs:2'/>"
+      "<div begin='11s' end='12s' "
+      "smpte:backgroundImage='urn:mpeg:14496-30:subs:1'/>"
+      "<div begin='12s' end='13s' "
+      "smpte:backgroundImage='urn:mpeg:14496-30:subs:3'/>"
+      "<div><p begin='10s' end='11s'>caption</p></div></body></tt>";
+  std::vector<uint8_t> bytes(document.begin(), document.end());
+  for (const std::string_view encoded : {kOnePixelPng, kSixteenPixelPng}) {
+    std::string image;
+    EXPECT_TRUE(absl::Base64Unescape(encoded, &image));
+    bytes.insert(bytes.end(), image.begin(), image.end());
+  }
+  return bytes;
+}
+
+void ExpectImageProfileCues(const TextTrack& track, double first_start) {
+  ASSERT_EQ(track.cues().size(), 1U);
+  EXPECT_EQ(track.cues().front().runs.front().text, "caption");
+  const std::vector<BitmapCue> bitmaps = track.bitmap_cues();
+  ASSERT_EQ(bitmaps.size(), 2U);
+  EXPECT_EQ(bitmaps.front().width, 16U);
+  EXPECT_DOUBLE_EQ(bitmaps.front().start_time, first_start);
+  EXPECT_EQ(bitmaps.back().width, 1U);
+  EXPECT_DOUBLE_EQ(bitmaps.back().start_time, first_start + 1.0);
+}
+
+}
+
+TEST(TextTrackRoutingTest, DrawsTheImagesCarriedAsStppSubsamples) {
+  TextTrack track(TextTrackKind::kSubtitles, "stpp", "en", 65536);
+  penumbra::StreamInfo stream;
+  stream.track_id = 1;
+  stream.codec_string = "stpp";
+  stream.format = penumbra::TextInfo{};
+  penumbra::EncodedSample sample = TextSample(ImageProfileSample());
+  sample.pts = penumbra::Timestamp{.value = 0,
+                                   .time_base = penumbra::kMicrosecondTimeBase};
+  ASSERT_TRUE(LoadTextTrackSample(track, stream, sample, 0.0, nullptr));
+  ExpectImageProfileCues(track, 10.0);
+}
+
+TEST(TextTrackRoutingTest, DrawsTheImagesCarriedAsDashStppSubsamples) {
+  TextTrack track(TextTrackKind::kSubtitles, "stpp", "en", 65536);
+  penumbra::EncodedSample sample = TextSample(ImageProfileSample());
+  sample.pts = penumbra::Timestamp{.value = 10'000'000,
+                                   .time_base = penumbra::kMicrosecondTimeBase};
+  sample.duration = penumbra::Timestamp{
+      .value = 4'000'000, .time_base = penumbra::kMicrosecondTimeBase};
+  DashTextTiming timing;
+  timing.timeline.media_origin = penumbra::MediaTime::FromSeconds(10.0);
+  timing.timeline.presentation_origin = penumbra::MediaTime::FromSeconds(100.0);
+  ASSERT_TRUE(LoadDashStppSample(track, sample, sample.pts, timing));
+  ExpectImageProfileCues(track, 100.0);
 }
 
 TEST(TextTrackRoutingTest, ARepeatedDashStppCueAppearsOnce) {

@@ -49,6 +49,7 @@ function createApi({ cuePoints = [0, 120, -1], failManager = false } = {}) {
     containers: [],
     loaders: [],
     requests: [],
+    contexts: [],
     settings: {
       setPlayerType: (value) => api.settingsCalls.push(["type", value]),
       setPlayerVersion: (value) => api.settingsCalls.push(["version", value]),
@@ -94,7 +95,10 @@ function createApi({ cuePoints = [0, 120, -1], failManager = false } = {}) {
       removeEventListener(type, listener) {
         this.listeners = this.listeners.filter((entry) => entry.type !== type || entry.listener !== listener);
       }
-      requestAds(request) { api.requests.push(request); }
+      requestAds(request, context) {
+        api.requests.push(request);
+        api.contexts.push(context);
+      }
       contentComplete() { this.completed += 1; }
       destroy() { this.destroyed += 1; }
       emit(type, event) {
@@ -609,6 +613,105 @@ function fakeDocument() {
     createElement: () => ({ remove() { this.removed = true; } }),
   };
 }
+
+const slotProvider = (api, sdkSlot, options = {}) => new LuxImaAds({
+  api, videoElement: {}, adContainer: {}, sdkSlot, ...options,
+});
+
+const answer = (context, manager) => ({
+  getUserRequestContext: () => context,
+  getAdsManager: manager,
+});
+
+test("providers that share an SDK slot build one display container and one loader", async () => {
+  const api = createApi();
+  const sdkSlot = {};
+  for (let load = 0; load < 3; load += 1) {
+    const ads = slotProvider(api, sdkSlot);
+    ads.initialize();
+    const pending = ads.requestAds({ adTagUrl: "https://ads.example/vast" });
+    api.loaders[0].deliver();
+    await pending;
+    ads.destroy();
+    assert.equal(api.loaders[0].completed, load + 1);
+    assert.equal(api.loaders[0].listeners.length, 0);
+  }
+  assert.equal(api.loaders.length, 1);
+  assert.equal(api.containers.length, 1);
+  assert.equal(api.containers[0].initialised, 3);
+  assert.equal(api.loaders[0].destroyed, 0);
+  assert.equal(api.containers[0].destroyed, 0);
+  sdkSlot.release();
+  sdkSlot.release();
+  assert.equal(api.loaders[0].destroyed, 1);
+  assert.equal(api.containers[0].destroyed, 1);
+});
+
+test("a failed loader reset releases the shared SDK objects", () => {
+  const api = createApi();
+  const sdkSlot = {};
+  const first = slotProvider(api, sdkSlot);
+  api.loaders[0].contentComplete = () => { throw new Error("reset failed"); };
+  first.destroy();
+  assert.equal(first.adsLoader, null);
+  assert.equal(api.loaders[0].destroyed, 1);
+  assert.equal(api.containers[0].destroyed, 1);
+  const second = slotProvider(api, sdkSlot);
+  assert.equal(second.adsLoader, api.loaders[1]);
+  second.destroy();
+  sdkSlot.release();
+});
+
+test("a late answer to an earlier provider's request never reaches the next provider", async () => {
+  const api = createApi();
+  const sdkSlot = {};
+  const first = slotProvider(api, sdkSlot);
+  const abandoned = first.requestAds({ adTagUrl: "https://ads.example/first" });
+  first.destroy();
+  await assert.rejects(abandoned, /destroyed/);
+  const second = slotProvider(api, sdkSlot);
+  const errors = [];
+  second.addEventListener("aderror", (event) => errors.push(event.detail.message));
+  const pending = second.requestAds({ adTagUrl: "https://ads.example/second" });
+  const [stale, current] = api.contexts;
+  assert.notEqual(stale, current);
+  let staleManagers = 0;
+  api.loaders[0].emit("adsManagerLoaded", answer(stale, () => {
+    staleManagers += 1;
+  }));
+  api.loaders[0].emit("adError", { getUserRequestContext: () => stale, getError: () => ({ getMessage: () => "late" }) });
+  assert.equal(staleManagers, 0);
+  assert.deepEqual(errors, []);
+  assert.equal(second.adsManager, null);
+  const manager = new api.AdsManager([0]);
+  api.loaders[0].emit("adsManagerLoaded", answer(current, () => manager));
+  assert.deepEqual(await pending, { cuePoints: [0] });
+  assert.equal(second.adsManager, manager);
+});
+
+test("an error that carries no request context reaches the current provider", async () => {
+  const api = createApi();
+  const ads = slotProvider(api, {});
+  const pending = ads.requestAds({ adTagUrl: "https://ads.example/vast" });
+  api.loaders[0].emit("adError", { getUserRequestContext: () => null, getError: () => ({ getMessage: () => "broken" }) });
+  await assert.rejects(pending, /broken/);
+});
+
+test("changed SDK settings or another SDK replace the shared loader", () => {
+  const api = createApi();
+  const sdkSlot = {};
+  slotProvider(api, sdkSlot, { locale: "es" }).destroy();
+  slotProvider(api, sdkSlot, { locale: "fr" }).destroy();
+  assert.equal(api.loaders.length, 2);
+  assert.equal(api.loaders[0].destroyed, 1);
+  assert.equal(api.containers[0].destroyed, 1);
+  assert.equal(api.loaders[1].destroyed, 0);
+  const other = createApi();
+  slotProvider(other, sdkSlot, { locale: "fr" }).destroy();
+  assert.equal(api.loaders[1].destroyed, 1);
+  assert.equal(other.loaders.length, 1);
+  assert.equal(other.loaders[0].destroyed, 0);
+});
 
 test("loads the SDK once from Google's URL and resolves google.ima", async () => {
   const doc = fakeDocument();

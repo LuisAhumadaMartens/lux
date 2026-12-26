@@ -148,7 +148,8 @@
     {
       "name": "TTML and IMSC",
       "sources": [
-        "umbra/text/ttml_parser.cc"
+        "umbra/text/ttml_parser.cc",
+        "umbra/text/ttml_sample.cc"
       ],
       "targets": [
         "ttml_parser_fuzzer"

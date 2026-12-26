@@ -146,7 +146,7 @@ test("builds an icon from allowed elements and attributes only", () => {
   assert.deepEqual(line.attributes, {});
   const prefix = gradient.attributes.id.slice(0, -"shade".length);
   assert.match(prefix, /^lux-icon-\d+-$/);
-  assert.deepEqual(path.attributes, { fill: `url(#${prefix}shade)`, d: ["M1 2", "L3 4", "Z"].join("") });
+  assert.deepEqual(path.attributes, { fill: `url(#${prefix}shade)`, d: ["M1 2", "L3 4", "Z"].join(""), "data-part": "#0" });
   assert.deepEqual(gradient.children[0].styles, { "stop-color": "var(--lux-color-accent)" });
   assert.deepEqual(rect.styles, { stroke: "var(--lux-color-accent)" });
 });

@@ -1038,7 +1038,8 @@ Removes a previously registered listener for the selected event name.
 
 ## `LuxPlayer.src`
 
-URL of the current media resource. Assign a URL to select a new resource.
+URL of the current media resource. Assign a URL to select a new resource. A relative URL is resolved against the
+document base URL, as `<video>` does, and reading the property returns the absolute URL.
 
 ## `LuxPlayer.currentTime`
 

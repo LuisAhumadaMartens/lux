@@ -3,13 +3,23 @@ import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
 import { defineConfig, passthroughImageService } from 'astro/config';
 import rehypeMermaid from 'rehype-mermaid';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { applyPolicy, documentationPolicy } from './scripts/content-security-policy.mjs';
 import { generateWebIcons } from './scripts/generate-brand-icons.mjs';
 import { sidebar } from './src/docs.mjs';
 import { generateSocialImages } from './scripts/generate-social-images.mjs';
+import { encodeWoff2 } from './scripts/woff2.mjs';
 import { socialImageTags } from './src/website/metadata.mjs';
 import { remarkRepositoryLinks } from './src/remark-repository-links.mjs';
 import { hiddenPages, repository, repositoryBranch, siteLanguage, sitePath, siteUrl } from './src/site.mjs';
+
+async function generateWebFont(output) {
+  const font = await readFile(new URL('./public/fonts/open-sans/OpenSans.ttf', import.meta.url));
+  const directory = new URL('./fonts/open-sans/', output);
+  await mkdir(directory, { recursive: true });
+  await writeFile(new URL('./OpenSans.woff2', directory), encodeWoff2(font));
+}
 
 export default defineConfig({
   site: siteUrl.href,
@@ -51,12 +61,15 @@ export default defineConfig({
                 'astro:build:done': async ({ dir }) => {
                   await generateWebIcons(fileURLToPath(dir));
                   await generateSocialImages(fileURLToPath(dir));
+                  await generateWebFont(dir);
+                  await applyPolicy(fileURLToPath(dir), documentationPolicy);
                 },
               },
             });
           },
         },
       }],
+      components: { Search: './src/components/Search.astro' },
       locales: { root: { label: 'English', lang: siteLanguage } },
       social: [{ icon: 'github', label: 'GitHub', href: repository }],
       sidebar: sidebar(),

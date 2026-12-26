@@ -341,6 +341,7 @@ GpuPresenter::~GpuPresenter() {
   offscreen_target_.reset();
   hdr10_scene_.reset();
   pipelines_.clear();
+  effect_pipelines_.clear();
   vertex_shader_.reset();
   fragment_shader_.reset();
   tone_map_shader_.reset();
@@ -385,38 +386,43 @@ absl::Status GpuPresenter::Initialize() {
   return absl::OkStatus();
 }
 
-absl::Status GpuPresenter::CreateShaders() {
+absl::StatusOr<GpuPresenter::ShaderPtr> GpuPresenter::MakeShader(
+    const ShaderBinaries& binaries, SDL_GPUShaderStage stage, Uint32 samplers,
+    Uint32 uniform_buffers) {
   const SDL_GPUShaderFormat supported =
       SDL_GetGPUShaderFormats(context_->device);
-  const auto make = [this, supported](
-                        const ShaderBinaries& binaries,
-                        SDL_GPUShaderStage stage, Uint32 samplers,
-                        Uint32 uniform_buffers) -> absl::StatusOr<ShaderPtr> {
-    SDL_GPUShaderCreateInfo info{};
-    if ((supported & SDL_GPU_SHADERFORMAT_MSL) != 0 && !binaries.msl.empty()) {
-      info.code = binaries.msl.data();
-      info.code_size = binaries.msl.size();
-      info.entrypoint = kMslEntryPoint.data();
-      info.format = SDL_GPU_SHADERFORMAT_MSL;
-    } else if ((supported & SDL_GPU_SHADERFORMAT_SPIRV) != 0 &&
-               !binaries.spirv.empty()) {
-      info.code = binaries.spirv.data();
-      info.code_size = binaries.spirv.size();
-      info.entrypoint = kSpirvEntryPoint.data();
-      info.format = SDL_GPU_SHADERFORMAT_SPIRV;
-    } else {
-      return absl::UnavailableError(
-          "The GPU device accepts neither SPIR-V nor MSL shaders");
-    }
-    info.stage = stage;
-    info.num_samplers = samplers;
-    info.num_uniform_buffers = uniform_buffers;
-    SDL_GPUShader* shader = SDL_CreateGPUShader(context_->device, &info);
-    if (shader == nullptr) {
-      return SdlError("SDL_CreateGPUShader");
-    }
-    context_->counters.shaders.fetch_add(1);
-    return ShaderPtr(shader, ShaderDeleter{context_});
+  SDL_GPUShaderCreateInfo info{};
+  if ((supported & SDL_GPU_SHADERFORMAT_MSL) != 0 && !binaries.msl.empty()) {
+    info.code = binaries.msl.data();
+    info.code_size = binaries.msl.size();
+    info.entrypoint = kMslEntryPoint.data();
+    info.format = SDL_GPU_SHADERFORMAT_MSL;
+  } else if ((supported & SDL_GPU_SHADERFORMAT_SPIRV) != 0 &&
+             !binaries.spirv.empty()) {
+    info.code = binaries.spirv.data();
+    info.code_size = binaries.spirv.size();
+    info.entrypoint = kSpirvEntryPoint.data();
+    info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+  } else {
+    return absl::UnavailableError(
+        "The GPU device accepts neither SPIR-V nor MSL shaders");
+  }
+  info.stage = stage;
+  info.num_samplers = samplers;
+  info.num_uniform_buffers = uniform_buffers;
+  SDL_GPUShader* shader = SDL_CreateGPUShader(context_->device, &info);
+  if (shader == nullptr) {
+    return SdlError("SDL_CreateGPUShader");
+  }
+  context_->counters.shaders.fetch_add(1);
+  return ShaderPtr(shader, ShaderDeleter{context_});
+}
+
+absl::Status GpuPresenter::CreateShaders() {
+  const auto make = [this](const ShaderBinaries& binaries,
+                           SDL_GPUShaderStage stage, Uint32 samplers,
+                           Uint32 uniform_buffers) {
+    return MakeShader(binaries, stage, samplers, uniform_buffers);
   };
   absl::StatusOr<ShaderPtr> vertex =
       make(FullscreenTriangleVertexShader(), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
@@ -813,24 +819,36 @@ absl::StatusOr<SDL_GPUGraphicsPipeline*> GpuPresenter::PipelineFor(
   if (found != pipelines_.end()) {
     return found->second.get();
   }
+  SDL_GPUShader* fragment = nullptr;
+  switch (pass) {
+    case FullscreenPass::kConversion:
+      fragment = fragment_shader_.get();
+      break;
+    case FullscreenPass::kToneMap:
+      fragment = tone_map_shader_.get();
+      break;
+    case FullscreenPass::kHdr10Encode:
+      fragment = hdr10_encode_shader_.get();
+      break;
+    case FullscreenPass::kAmbientFilter:
+      fragment = ambient_filter_shader_.get();
+      break;
+  }
+  absl::StatusOr<PipelinePtr> pipeline = MakePipeline(format, fragment);
+  if (!pipeline.ok()) {
+    return pipeline.status();
+  }
+  const auto inserted = pipelines_.emplace(key, *std::move(pipeline));
+  return inserted.first->second.get();
+}
+
+absl::StatusOr<GpuPresenter::PipelinePtr> GpuPresenter::MakePipeline(
+    SDL_GPUTextureFormat format, SDL_GPUShader* fragment) {
   SDL_GPUColorTargetDescription target{};
   target.format = format;
   SDL_GPUGraphicsPipelineCreateInfo info{};
   info.vertex_shader = vertex_shader_.get();
-  switch (pass) {
-    case FullscreenPass::kConversion:
-      info.fragment_shader = fragment_shader_.get();
-      break;
-    case FullscreenPass::kToneMap:
-      info.fragment_shader = tone_map_shader_.get();
-      break;
-    case FullscreenPass::kHdr10Encode:
-      info.fragment_shader = hdr10_encode_shader_.get();
-      break;
-    case FullscreenPass::kAmbientFilter:
-      info.fragment_shader = ambient_filter_shader_.get();
-      break;
-  }
+  info.fragment_shader = fragment;
   info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
   info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
   info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
@@ -843,9 +861,43 @@ absl::StatusOr<SDL_GPUGraphicsPipeline*> GpuPresenter::PipelineFor(
     return SdlError("SDL_CreateGPUGraphicsPipeline");
   }
   context_->counters.pipelines.fetch_add(1);
-  const auto inserted =
-      pipelines_.emplace(key, PipelinePtr(pipeline, PipelineDeleter{context_}));
-  return inserted.first->second.get();
+  return PipelinePtr(pipeline, PipelineDeleter{context_});
+}
+
+void GpuPresenter::SetAmbientEffects(const AmbientEffects& effects) {
+  if (context_ != nullptr && context_->device != nullptr) {
+    SDL_WaitForGPUIdle(context_->device);
+  }
+  std::erase_if(effect_pipelines_, [&effects](const auto& entry) {
+    return std::ranges::find(effects, entry.first) == effects.end();
+  });
+  ambient_effects_ = effects;
+  ambient_.Restyle();
+}
+
+SDL_GPUGraphicsPipeline* GpuPresenter::EffectPipelineFor(
+    const std::shared_ptr<const AmbientEffect>& effect) {
+  if (effect == nullptr) {
+    return nullptr;
+  }
+  const auto found = effect_pipelines_.find(effect);
+  if (found != effect_pipelines_.end()) {
+    return found->second.pipeline.get();
+  }
+  EffectPipeline built;
+  absl::StatusOr<ShaderPtr> shader =
+      MakeShader(ShaderBinaries{.spirv = effect->spirv, .msl = effect->msl},
+                 SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+  if (shader.ok()) {
+    absl::StatusOr<PipelinePtr> pipeline =
+        MakePipeline(kAmbientFormat, shader->get());
+    if (pipeline.ok()) {
+      built.shader = *std::move(shader);
+      built.pipeline = *std::move(pipeline);
+    }
+  }
+  return effect_pipelines_.emplace(effect, std::move(built))
+      .first->second.pipeline.get();
 }
 
 absl::Status GpuPresenter::PrepareCpuFrame(const DecodedVideoFrame& frame) {
@@ -1096,6 +1148,12 @@ absl::Status GpuPresenter::RecordAmbientFilter(
   SDL_GPUTexture* input = source;
   for (size_t index = 0; index < passes.size(); ++index) {
     const AmbientFilterPass& step = passes[index];
+    SDL_GPUGraphicsPipeline* const drawn =
+        step.effect.has_value() ? EffectPipelineFor(step.effect->effect)
+                                : *pipeline;
+    if (drawn == nullptr) {
+      return absl::UnavailableError("The registered effect has no pipeline");
+    }
     SDL_GPUTexture* output = destination;
     if (index + 1 < passes.size()) {
       const absl::StatusOr<SDL_GPUTexture*> scratch =
@@ -1115,12 +1173,17 @@ absl::Status GpuPresenter::RecordAmbientFilter(
     if (pass == nullptr) {
       return SdlError("SDL_BeginGPURenderPass (ambient filter)");
     }
-    SDL_BindGPUGraphicsPipeline(pass, *pipeline);
+    SDL_BindGPUGraphicsPipeline(pass, drawn);
     const SDL_GPUTextureSamplerBinding binding{
         .texture = input, .sampler = chroma_sampler_.get()};
     SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-    SDL_PushGPUFragmentUniformData(commands, 0, &step.uniforms,
-                                   sizeof(step.uniforms));
+    if (step.effect.has_value()) {
+      SDL_PushGPUFragmentUniformData(commands, 0, &step.effect->uniforms,
+                                     sizeof(step.effect->uniforms));
+    } else {
+      SDL_PushGPUFragmentUniformData(commands, 0, &step.uniforms,
+                                     sizeof(step.uniforms));
+    }
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
     input = output;
@@ -1227,9 +1290,15 @@ absl::Status GpuPresenter::RecordAmbientSample(SDL_GPUCommandBuffer* commands,
   if (!pipeline.ok()) {
     return pipeline.status();
   }
+  std::shared_ptr<const AmbientEffect> effect =
+      FindAmbientEffect(ambient_effects_, request.fill.filter.effect.name);
+  if (EffectPipelineFor(effect) == nullptr) {
+    effect.reset();
+  }
   const std::vector<AmbientFilterPass> filter = PlanAmbientFilter(
       request.fill.filter, request.fill.colour, working,
-      PixelSize{.width = ambient.box.width, .height = ambient.box.height});
+      PixelSize{.width = ambient.box.width, .height = ambient.box.height},
+      effect);
   SDL_GPUTexture* sampled = slot.get();
   if (!filter.empty()) {
     const absl::StatusOr<SDL_GPUTexture*> scratch = ScratchTexture(0, working);

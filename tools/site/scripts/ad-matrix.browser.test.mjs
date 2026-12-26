@@ -149,8 +149,61 @@ after(async () => {
   }
 });
 
+function trackAdListeners() {
+  const add = EventTarget.prototype.addEventListener;
+  const remove = EventTarget.prototype.removeEventListener;
+  const held = [];
+  const captures = (options) => (typeof options === "boolean" ? options : Boolean(options?.capture));
+  const indexOf = (target, type, listener, capture) => held.findIndex((entry) => entry.target === target
+    && entry.type === type && entry.listener === listener && entry.capture === capture);
+  const drop = (entry) => {
+    const index = held.indexOf(entry);
+    if (index >= 0) {
+      held.splice(index, 1);
+    }
+  };
+  EventTarget.prototype.addEventListener = function addTracked(type, listener, options) {
+    const [, caller = ""] = new Error().stack.split("\n").filter((line) => line !== "Error");
+    let owner = null;
+    const script = /https?:\/\/[^\s)]+/.exec(caller)?.[0];
+    if (script && new URL(script).hostname === "imasdk.googleapis.com") {
+      owner = "sdk";
+    } else if (caller.includes("/web/lux_ima")) {
+      owner = "adapter";
+    }
+    const capture = captures(options);
+    if (owner && listener && !options?.signal?.aborted && indexOf(this, type, listener, capture) < 0) {
+      const entry = { target: this, type, listener, capture, owner };
+      held.push(entry);
+      if (options?.once) {
+        add.call(this, type, () => drop(entry), { capture, once: true });
+      }
+      if (options?.signal) {
+        add.call(options.signal, "abort", () => drop(entry), { once: true });
+      }
+    }
+    return add.call(this, type, listener, options);
+  };
+  EventTarget.prototype.removeEventListener = function removeTracked(type, listener, options) {
+    const index = indexOf(this, type, listener, captures(options));
+    if (index >= 0) {
+      held.splice(index, 1);
+    }
+    return remove.call(this, type, listener, options);
+  };
+  const nameOf = (target) => {
+    if (target === window) {
+      return "window";
+    }
+    return target.nodeName ?? target.constructor.name;
+  };
+  window.heldAdListeners = () => held
+    .filter(({ target }) => !(target instanceof Node && !target.isConnected))
+    .map(({ target, type, owner }) => ({ owner, type, target: nameOf(target) }));
+}
+
 async function openPlayer(profileName, traceName, {
-  response, tag = `${AD_HOST}/ad`, locale, settings = {}, sdk, expected = "ready",
+  response, tag = `${AD_HOST}/ad`, locale, settings = {}, sdk, expected = "ready", initScript,
 }) {
   const profile = profiles[profileName];
   const context = await browser.newContext({
@@ -191,6 +244,9 @@ async function openPlayer(profileName, traceName, {
     });
     if (sdk !== undefined) {
       await context.route("https://imasdk.googleapis.com/**", sdk);
+    }
+    if (initScript !== undefined) {
+      await context.addInitScript(initScript);
     }
     const page = await context.newPage();
     page.on("pageerror", (error) => {
@@ -717,6 +773,34 @@ const reattach = (page, values) => page.evaluate(async (next) => {
 }, values).then(() => page.waitForFunction(() => globalThis.matrix.session.state === "ready",
   undefined, { timeout: AD_TIMEOUT }));
 
+const changeSource = async (page) => {
+  await page.evaluate(() => {
+    const { element, session } = globalThis.matrix;
+    globalThis.replacedAds = session.ads;
+    element.setAttribute("src", `${element.getAttribute("src")}?again`);
+  });
+  await page.waitForFunction(() => {
+    const { session } = globalThis.matrix;
+    return session.ads !== null && session.ads !== globalThis.replacedAds;
+  }, undefined, { timeout: AD_TIMEOUT });
+};
+
+const waitUntilReady = (page) => page.waitForFunction(() => globalThis.matrix.session.state === "ready",
+  undefined, { timeout: AD_TIMEOUT });
+
+const heldListeners = (page) => page.evaluate(() => globalThis.heldAdListeners()
+  .filter((entry) => entry.target !== "LuxImaAds"));
+
+const PAGE_TARGETS = ["window", "#document", "SCRIPT"];
+
+async function waitForHeld(page, held, wanted) {
+  const deadline = Date.now() + AD_TIMEOUT;
+  while (held.length < wanted && Date.now() < deadline) {
+    await page.waitForTimeout(50);
+  }
+  assert.equal(held.length, wanted, "the ad request did not arrive");
+}
+
 const adFrames = (page) => page.evaluate(() => {
   const roots = [document, globalThis.matrix.element.shadowRoot];
   return roots.flatMap((root) => [...root.querySelectorAll("iframe")])
@@ -818,6 +902,106 @@ describe(`${browserName} IMA loader`, { skip: skip || (live && "live sample tags
       assert.equal(await adFrames(run.page), 0);
       assert.equal(await run.page.evaluate(() => globalThis.matrix.element.adContainer.hasAttribute("data-active")),
         false);
+    });
+  });
+
+  const teardownMoments = [
+    ["idle", "before the first Play", async () => {}],
+    ["mid-break", "during a break", async (run) => {
+      await press(run, control(run.page, "play_pause"));
+      await waitForAdEvent(run.page, "adstart");
+    }],
+    ["new-source", "after a change of source", async (run) => {
+      await press(run, control(run.page, "play_pause"));
+      await waitForAdEvent(run.page, "adstart");
+      await changeSource(run.page);
+      await waitUntilReady(run.page);
+    }],
+  ];
+
+  for (const [id, moment, reach] of teardownMoments) {
+    test(`Leave no adapter listener, and no SDK listener on the player, when destroyed ${moment}`, async () => {
+      await withPlayer(`listeners-${id}`, { initScript: trackAdListeners }, async (run) => {
+        await reach(run);
+        const owners = new Set((await heldListeners(run.page)).map((entry) => entry.owner));
+        assert.deepEqual([...owners].sort(), ["adapter", "sdk"], "the listeners are not where the test looks");
+        await run.page.evaluate(() => globalThis.matrix.session.destroy());
+        await run.page.waitForTimeout(SETTLE_MS);
+        const left = await heldListeners(run.page);
+        assert.deepEqual(left.filter((entry) => entry.owner === "adapter" || !PAGE_TARGETS.includes(entry.target)), []);
+        assert.equal(await adFrames(run.page), 0);
+      });
+    });
+  }
+
+  test("Add no lasting SDK page listener for a further source", async () => {
+    const response = goldenResponse("linear", goldenMedia());
+    await withPlayer("sources", { initScript: trackAdListeners, response }, async (run) => {
+      const pageListeners = async () => (await heldListeners(run.page))
+        .filter((entry) => entry.owner === "sdk" && PAGE_TARGETS.includes(entry.target))
+        .map((entry) => `${entry.target} ${entry.type}`)
+        .sort();
+      const lasting = (listeners) => listeners.filter((listener) => listener !== "window message");
+      const messages = (listeners) => listeners.length - lasting(listeners).length;
+      const playBreak = async (number) => {
+        await waitUntilReady(run.page);
+        await press(run, control(run.page, "play_pause"));
+        await waitForAdEvent(run.page, "alladscompleted", number);
+        await assertContentPlays(run.page, 0);
+        await press(run, control(run.page, "play_pause"));
+        await run.page.waitForFunction(() => globalThis.matrix.player.paused, undefined, { timeout: AD_TIMEOUT });
+        await run.page.waitForTimeout(SETTLE_MS);
+      };
+      await playBreak(1);
+      await changeSource(run.page);
+      await playBreak(2);
+      const settled = await pageListeners();
+      assert.ok(settled.includes("#document mousedown"), settled.join(", "));
+      for (const number of [3, 4]) {
+        await changeSource(run.page);
+        await playBreak(number);
+      }
+      const later = await pageListeners();
+      assert.deepEqual(lasting(later), lasting(settled));
+      assert.ok(messages(later) <= messages(settled) + 2, later.join(", "));
+      assert.equal(await count(run.page, "aderror"), 0);
+      await run.page.evaluate(() => globalThis.matrix.session.destroy());
+      await run.page.waitForTimeout(SETTLE_MS);
+      const released = await pageListeners();
+      assert.ok(messages(released) <= 1, released.join(", "));
+    });
+  });
+
+  test("Drop the ad answer for a source that has been replaced", async () => {
+    await withPlayer("late", {}, async (run) => {
+      const held = [];
+      await run.page.route(`${AD_HOST}/ad*`, (route) => {
+        held.push(route);
+      });
+      const answer = async (route, id) => route.fulfill({
+        headers: {
+          "access-control-allow-origin": await route.request().headerValue("origin") ?? "*",
+          "access-control-allow-credentials": "true",
+        },
+        contentType: "text/xml",
+        body: vast({ id, ...creative(browsers[browserName].media.shortAd), duration: 2 }),
+      });
+      await run.page.evaluate(() => {
+        globalThis.startedAds = [];
+        globalThis.matrix.session.addEventListener("adstart", (event) => globalThis.startedAds.push(event.detail.adId));
+      });
+      for (const expected of [1, 2]) {
+        await changeSource(run.page);
+        await waitForHeld(run.page, held, expected);
+      }
+      await answer(held[0], "replaced");
+      await run.page.waitForTimeout(SETTLE_MS);
+      assert.equal(await run.page.evaluate(() => globalThis.matrix.session.state), "requesting");
+      await answer(held[1], "current");
+      await waitUntilReady(run.page);
+      await press(run, control(run.page, "play_pause"));
+      await waitForAdEvent(run.page, "adstart");
+      assert.deepEqual(await run.page.evaluate(() => globalThis.startedAds), ["current"]);
     });
   });
 });

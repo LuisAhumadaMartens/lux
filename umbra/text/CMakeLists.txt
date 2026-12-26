@@ -44,7 +44,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 else()
   set(_lux_png_sources png_decoder.cc png_default_native.cc)
 endif()
-add_library(umbra_text STATIC ${_lux_png_sources} ttml_parser.cc)
+add_library(umbra_text STATIC ${_lux_png_sources} ttml_parser.cc
+  ttml_sample.cc)
 add_library(umbra::text ALIAS umbra_text)
 target_include_directories(umbra_text PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")

@@ -1,0 +1,5 @@
+{
+  "failures": [
+    {"stream": "apple-bipbop-advanced-hls", "issue": 2028, "device": "iPhone", "os": "26", "intermittent": true}
+  ]
+}

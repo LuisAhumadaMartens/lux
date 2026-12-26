@@ -188,6 +188,22 @@ export function applyMediaOutputSetting(options, key, value) {
   preferenceKeys[key]?.(options, value);
 }
 
+export function resolveSourceUrl(source, base) {
+  if (typeof source !== "string" || source.trim() === "") {
+    return source;
+  }
+  try {
+    new URL(source);
+    return source;
+  } catch {
+    try {
+      return new URL(source, base).href;
+    } catch {
+      return source;
+    }
+  }
+}
+
 export function alternateSourceFor(source, base) {
   try {
     const url = new URL(source, base);

@@ -86,8 +86,7 @@ Download the `reports-linux-gcc` and `reports-macos-xcode` artefacts for the rev
 
 The beacon and fetch checks cover the whole run, so a scenario is `passed` only when every case passed and those checks
 held. The Desktop column under **Ads** links each platform that passed. It needs the same scenarios as the web rows, without
-`remote` and `omid`. The desktop window cannot schedule a VMAP playlist, so `breaks` is `not-run` and **Client-side VAST
-4 / VMAP** gets no desktop link until it can.
+`remote` and `omid`. The `breaks` scenario covers the VMAP playlists that the desktop window schedules.
 
 ## Conformance results
 

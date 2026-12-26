@@ -3638,7 +3638,7 @@ export const settingsPanelDescriptors = [
     "unit": "kb",
     "format": "",
     "values": [],
-    "description": "Maximum in-memory text cue payload retained per player.",
+    "description": "In-memory cue payload budget for each text track. When lowered, current and future cues remain until they have played.",
     "apply": "live",
     "audience": "integrator",
     "stability": "experimental",

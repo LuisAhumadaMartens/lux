@@ -228,6 +228,28 @@ test("ads.enabled takes effect on the next load in both directions", async () =>
   assert.deepEqual(harness.errors(), []);
 });
 
+test("every load shares one SDK slot, which only destroy releases", async () => {
+  for (const requestMode of ["resolve", "reject"]) {
+    const harness = createHarness({ requestMode });
+    harness.commit("mse");
+    await settle();
+    let releases = 0;
+    FakeAds.instances[0].options.sdkSlot.release = () => {
+      releases += 1;
+    };
+    harness.player.committedOutput = null;
+    harness.player.dispatchEvent(new Event("emptied"));
+    harness.commit("mse");
+    await settle();
+    assert.equal(FakeAds.instances.length, 2);
+    assert.equal(FakeAds.instances[0].options.sdkSlot, FakeAds.instances[1].options.sdkSlot);
+    assert.equal(releases, 0);
+    harness.session.destroy();
+    harness.session.destroy();
+    assert.equal(releases, 1);
+  }
+});
+
 test("a WebCodecs commitment skips the SDK, reports one aderror and leaves content alone", async () => {
   const harness = createHarness();
   harness.commit("webcodecs");

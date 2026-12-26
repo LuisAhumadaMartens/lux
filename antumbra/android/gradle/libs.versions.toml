@@ -12,6 +12,7 @@ asm = "9.8"
 kotlin-metadata = "2.2.21"
 kotlin = "2.2.10"
 compose-bom = "2026.06.01"
+dokka = "2.3.1"
 activity = "1.12.4"
 espresso = "3.7.0"
 
@@ -42,4 +43,5 @@ androidx-test-espresso-core = { module = "androidx.test.espresso:espresso-core",
 android-library = { id = "com.android.library", version.ref = "agp" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 abi-validator = { id = "org.jetbrains.kotlinx.binary-compatibility-validator", version.ref = "abi-validator" }
+dokka = { id = "org.jetbrains.dokka", version.ref = "dokka" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

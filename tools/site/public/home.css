@@ -80,11 +80,17 @@ h1 em{display:block;width:fit-content;max-width:100%;margin-inline:auto;padding:
 .skin-bar{display:flex;align-items:center;position:absolute;bottom:0;left:0;right:0;gap:2.2cqw;padding:9cqw 4cqw 4cqw;background:linear-gradient(transparent,#010313db);font:550 2.4cqw ui-monospace,monospace;--track:#48aeff}
 .skin-bar svg{width:3.5cqw;fill:currentColor}
 .rail{height:.7cqw;flex:1;border-radius:10px;background:linear-gradient(to right,var(--track) 36%,#ffffff55 36%)}
-.skins:has(#float:checked) .skin-bar{inset:auto 12% 7%;background:#071027bb;backdrop-filter:blur(12px);border:1px solid #ffffff44;border-radius:60px;padding:2.4cqw 3.8cqw;--track:#69f4d4}
-.skins:has(#wide:checked) .skin-bar{padding-bottom:6cqw;--track:#ffbd71}
-.skins:has(#wide:checked) .rail{position:absolute;bottom:3cqw;width:92%;height:.45cqw}
-.skins:has(#wide:checked) .skin-bar svg:first-child{position:absolute;left:44cqw;bottom:21cqw;width:12cqw;padding:3cqw;border-radius:50%;background:#080e21aa}
-.skins:has(#wide:checked) .skin-bar span:nth-last-child(2){margin-left:auto}
+.skin-bar .remaining{display:none}
+.skins:has(#skin-classic:checked) .skin-bar{flex-wrap:wrap}
+.skins:has(#skin-classic:checked) .rail{order:-1;flex:none;width:100%}
+.skins:has(#skin-classic:checked) .total::before{content:"/ ";opacity:.7}
+.skins:has(#skin-classic:checked) .full{margin-left:auto}
+.skins:has(#skin-inline:checked) .total{display:none}
+.skins:has(#skin-inline:checked) .remaining{display:inline}
+.skins:has(#skin-edge:checked) .skin-bar{inset:auto 3cqw 3.6cqw;padding:2cqw 3cqw;background:#071027b8;backdrop-filter:blur(12px);border:1px solid #ffffff44;border-radius:2cqw}
+.skins:has(#skin-edge:checked) .elapsed,.skins:has(#skin-edge:checked) .total{display:none}
+.skins:has(#skin-edge:checked) .remaining{display:inline;margin-left:auto}
+.skins:has(#skin-edge:checked) .rail{position:absolute;left:calc(-3cqw - 1px);right:calc(-3cqw - 1px);bottom:calc(-3.6cqw - 1px);height:.9cqw;border-radius:0;mask:linear-gradient(to right,#000 33%,#0000 33% 33.7%,#000 33.7% 66%,#0000 66% 66.7%,#000 66.7%)}
 .cue{position:absolute;bottom:11%;left:4%;right:4%;text-align:center;font-size:3.5cqw}
 .cue span{display:none;background:#02030ee0;border-radius:4px;padding:.16em .55em}
 .tracks:has(#en:checked) .cue span:first-child,.tracks:has(#es:checked) .cue span[lang=es],.tracks:has(#ca:checked) .cue span[lang=ca]{display:inline-block}

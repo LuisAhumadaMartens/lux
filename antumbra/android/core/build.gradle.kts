@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.dokka)
 }
 
 base.archivesName.set("lux-core")
@@ -131,6 +132,46 @@ tasks.withType<Test>().configureEach {
     val mediaErrors = repositoryRoot.resolve("test/fixtures/media_error_codes.txt")
     inputs.file(mediaErrors).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("lux.media.errors", mediaErrors.absolutePath)
+}
+
+val referenceSources = layout.buildDirectory.dir("generated/lux/reference")
+
+val prepareKotlinReference = tasks.register<Exec>("prepareKotlinReference") {
+    commandLine(
+        "python3",
+        repositoryRoot.resolve("tools/android/kotlin_reference.py").path,
+        "--output",
+        referenceSources.get().asFile.path,
+    )
+    outputs.dir(referenceSources)
+    outputs.upToDateWhen { false }
+}
+
+val referenceClasspath = files()
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { referenceClasspath.from(it.compileClasspath) }
+}
+
+dokka {
+    moduleName.set("lux-core")
+    dokkaPublications.configureEach {
+        failOnWarning.set(true)
+    }
+    dokkaSourceSets {
+        configureEach {
+            suppress.set(name != "reference")
+        }
+        register("reference") {
+            sourceRoots.from(files(referenceSources).builtBy(prepareKotlinReference))
+            classpath.from(referenceClasspath)
+            reportUndocumented.set(true)
+            suppressGeneratedFiles.set(false)
+            enableAndroidDocumentationLink.set(false)
+            enableJdkDocumentationLink.set(false)
+            enableKotlinStdLibDocumentationLink.set(false)
+        }
+    }
 }
 
 tasks.configureEach {

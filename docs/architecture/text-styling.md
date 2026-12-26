@@ -80,3 +80,15 @@ An unset or zero offset preserves existing placement. Bitmap captions and automa
 the desktop window.
 
 The settings reference is generated from `settings/schema/text.toml`.
+
+## Limits on text tracks
+
+Two settings bound what a player keeps from a text track. Both are live.
+
+`text.webvtt.max_cue_text_bytes` is the largest cue text the player accepts from a WebVTT file, a streamed segment or
+a sample in a container. A larger cue is left out and the others still load. A change applies to text parsed after it.
+
+`text.cue_memory_budget_kb` is the cue payload each text track keeps. A change applies to existing tracks at once:
+lowering it drops cues that have already been shown and keeps the current and coming ones. If those cues still exceed
+the budget, playback drops them as they finish until the track is within its budget. Until the key is set,
+`PlayerOptions::text_cue_memory_budget_kb` applies.

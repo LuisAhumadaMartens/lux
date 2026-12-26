@@ -1,5 +1,5 @@
 @font-face{
-  font-family:"Open Sans";src:url("./fonts/open-sans/OpenSans.ttf") format("truetype");
+  font-family:"Open Sans";src:url("./fonts/open-sans/OpenSans.woff2") format("woff2"),url("./fonts/open-sans/OpenSans.ttf") format("truetype");
   font-style:normal;font-weight:300 800;font-stretch:75% 100%;font-display:swap
 }
 *{box-sizing:border-box}

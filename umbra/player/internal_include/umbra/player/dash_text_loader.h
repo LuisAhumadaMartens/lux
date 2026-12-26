@@ -18,6 +18,7 @@
 #include "umbra/base/task_runner.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/player/source_router.h"
+#include "umbra/player/text_limits.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
 
@@ -33,6 +34,7 @@ struct DashTextLoaderConfig {
   std::shared_ptr<base::SequencedTaskRunner> runner;
   TextTrackUrlLoader load;
   std::size_t max_payload_bytes = 0;
+  TextParseOptions parse;
   std::function<void(const std::string&, TextSegmentTiming)> deliver;
 };
 

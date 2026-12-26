@@ -7,6 +7,7 @@ ANDROID_FILES = frozenset({
     ".github/workflows/android.yml",
     "CMakeLists.txt",
     "CMakePresets.json",
+    "docs/api/kotlin/sdk.md",
     "docs/architecture/android-packaging.md",
     "perf/budgets.yaml",
     "test/fixtures/media_error_codes.txt",

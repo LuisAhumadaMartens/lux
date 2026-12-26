@@ -84,6 +84,7 @@ const routes = [
   ["/av1.mp4", resolve(repositoryRoot, "test/fixtures/decode/av1_main.mp4")],
   [progressiveSource, resolve(repositoryRoot, "test/umbra/demux/fixtures/progressive_faststart.mp4")],
   ["/vp8-vorbis.webm", resolve(repositoryRoot, "test/umbra/demux/fixtures/webm_vp8_vorbis.webm")],
+  ["/hero/", resolve(repositoryRoot, "tools/site/demo/media/hero")],
   ["/stamped.mp4", resolve(repositoryRoot, "test/fixtures/web/stamped/stamped_av1.mp4")],
   ["/av-sync.webm", resolve(repositoryRoot, "test/fixtures/web/av_sync/flash_beep_vp9_vorbis.webm")],
   ["/captions.vtt", resolve(repositoryRoot, "test/antumbra/desktop_ui/captions/sidecar.vtt")],
@@ -2304,6 +2305,57 @@ async function judgeEvidence(lines, expectation) {
   }
 }
 
+test(`${browserName} plays the homepage hero WebM to the end on the WebCodecs path`, {
+  skip: skipDesktop,
+}, async (t) => {
+  const { context, page, failures } = await openWebCodecs("/hero/hero.webm");
+  try {
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.waitForFunction(() => globalThis.fixture.player.ended, undefined, { timeout: 30000 })
+      .catch(async (error) => {
+        throw await annotateWithDiagnostics(page, error);
+      });
+    const state = await webCodecsState(page);
+    assert.equal(state.canvasShown, true, JSON.stringify(state));
+    assert.ok(state.drawn >= 10, JSON.stringify(state));
+    assert.ok(state.worklets >= 1, JSON.stringify(state));
+    await assertOutputLog(page, t, "webcodecs", "preferred");
+    assert.deepEqual([state.error, state.errors], [null, []]);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test(`${browserName} plays the homepage hero HLS when only ManagedMediaSource exists`, {
+  skip: skip || (browserName !== "webkit" && "ManagedMediaSource without MediaSource is a WebKit case"),
+}, async (t) => {
+  const { context, page, failures } = await openEngine({}, "/hero/index.m3u8", () => {
+    delete globalThis.MediaSource;
+    delete globalThis.WebKitMediaSource;
+  });
+  try {
+    assert.deepEqual(await page.evaluate(() => [typeof globalThis.MediaSource, typeof globalThis.ManagedMediaSource]),
+      ["undefined", "function"]);
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.waitForFunction(() => globalThis.fixture.player.ended, undefined, { timeout: 30000 });
+    const video = await fixture(page, ({ element, player, errors }) => ({
+      width: element.videoElement.videoWidth,
+      height: element.videoElement.videoHeight,
+      time: player.currentTime,
+      error: player.error?.message ?? null,
+      errors,
+    }));
+    assert.deepEqual([video.width, video.height], [160, 90], JSON.stringify(video));
+    assert.ok(Math.abs(video.time - 2) < 0.2, JSON.stringify(video));
+    await assertOutputLog(page, t, "mse", "device_requires_mse");
+    assert.deepEqual([video.error, video.errors], [null, []]);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
 test("a VP8 and Vorbis WebM file plays to the end on the WebCodecs path and holds the open-frame bound", {
   skip: skipChromium,
 }, async (t) => {
@@ -2759,6 +2811,124 @@ test(`${browserName} plays a stamped ${clip.format} clip on the WebCodecs path t
   }
 });
 }
+
+const liveSwitches = [
+  { id: "cat.lux.theme.inline", after: 0.4, rows: { bottom: 1 } },
+  { id: "cat.lux.theme.edge", after: 0.9, rows: { bottom: 1, edge: 1 } },
+  { id: "cat.lux.theme.classic", after: 1.4, rows: { bottom: 2 } },
+];
+
+test("switching themes during WebCodecs playback keeps every frame coming and leaves the pipeline alone", {
+  skip: skipChromium,
+}, async (t) => {
+  const strict = process.env.LUX_THEME_SWITCH_STRICT === "1";
+  const { context, page, failures } = await openWebCodecs("/stamped.mp4");
+  try {
+    await waitForPlayButton(page);
+    await page.waitForFunction(() => globalThis.drawnFrames >= 1);
+    await page.evaluate(async () => {
+      const { createEvidenceRecorder } = await import("/web/evidence.mjs");
+      const { element, player } = globalThis.fixture;
+      const recorder = createEvidenceRecorder(player, { readStamp: () => null });
+      globalThis.recorder = recorder;
+      globalThis.recorded = null;
+      globalThis.repaints = 0;
+      globalThis.frameTap = (frame) => {
+        if (frame.timestamp === globalThis.recorded) {
+          globalThis.repaints += 1;
+        } else {
+          globalThis.recorded = frame.timestamp;
+          recorder.recordDrawnFrame(frame);
+        }
+      };
+      element.setAttribute("src", new URL("/stamped.mp4?switching", location.href).href);
+    });
+    await page.waitForFunction(() => globalThis.recorded === 0);
+    await waitForPlayButton(page);
+    const run = await page.evaluate(async (switches) => {
+      const { element, player, errors } = globalThis.fixture;
+      const until = (reached, label) => new Promise((resolve, reject) => {
+        const startedAt = performance.now();
+        const poll = () => {
+          if (reached()) {
+            resolve();
+          } else if (performance.now() - startedAt > 20000) {
+            reject(new Error(`timed out waiting for ${label}`));
+          } else {
+            requestAnimationFrame(poll);
+          }
+        };
+        poll();
+      });
+      const drawnRows = () => JSON.stringify(Object.fromEntries([...element.shadowRoot.querySelectorAll(".region")]
+        .map((region) => [region.dataset.region, region.querySelectorAll(":scope > .row").length])));
+      const events = [];
+      for (const type of ["emptied", "loadstart", "waiting", "stalled", "pause", "seeking", "ratechange", "error"]) {
+        player.addEventListener(type, () => events.push(type));
+      }
+      const ui = player.ui;
+      const ticksAtStart = globalThis.animationFrames;
+      const startedAt = performance.now();
+      element.shadowRoot.querySelector("[data-control=play_pause]").click();
+      await until(() => !player.paused, "playback");
+      events.length = 0;
+      const switched = [];
+      for (const { id, after, rows } of switches) {
+        await until(() => player.currentTime >= after, `${after} seconds`);
+        player.setSetting("ui.theme.id", id);
+        await until(() => drawnRows() === JSON.stringify(rows), id);
+        switched.push({ id, ended: player.ended });
+      }
+      const during = [...events];
+      await until(() => player.ended, "the end");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const lines = globalThis.recorder.lines();
+      globalThis.recorder.stop();
+      return {
+        lines, during, switched, errors, repaints: globalThis.repaints, sameUi: player.ui === ui,
+        dropped: Number(player.getStatistics().droppedFrames),
+        tickRate: (globalThis.animationFrames - ticksAtStart) * 1000 / (performance.now() - startedAt),
+      };
+    }, liveSwitches);
+    assert.deepEqual(failures, []);
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.during, []);
+    assert.deepEqual(run.switched, liveSwitches.map(({ id }) => ({ id, ended: false })));
+    assert.equal(run.sameUi, true);
+    assert.ok(run.repaints <= liveSwitches.length, `${run.repaints} repaints of the frame on screen`);
+    const output = await judgeEvidence(run.lines, {
+      schema: 1,
+      require: strict ? ["C0", "C1", "C2", "C12"] : ["C0", "C12"],
+      ends: true,
+      video: {
+        frame_rate: [25, 1],
+        frames: 50,
+        key_frame_interval: 25,
+        streams: { 3: { first_pts_us: 0, rendition: 0 } },
+      },
+    });
+    t.diagnostic(output);
+    const records = run.lines.slice(1).map((line) => JSON.parse(line));
+    assert.deepEqual(records.filter(({ kind }) => kind === "seek"), []);
+    const frames = records.filter(({ kind, stream }) => kind === "video_presented" && stream === 3)
+      .map(({ frame }) => frame);
+    const detail = JSON.stringify({ tickRate: run.tickRate, dropped: run.dropped, frames });
+    assert.ok(frames.every((frame, index) => index === 0 || frame > frames[index - 1]), detail);
+    assert.ok(frames.at(-1) >= 45, detail);
+    const skipped = 50 - frames.length;
+    if (strict) {
+      assert.deepEqual({ skipped, dropped: run.dropped }, { skipped: 0, dropped: 0 }, detail);
+    } else if (run.tickRate >= minimumTickRate) {
+      assert.ok(skipped <= maximumSkippedFrames, detail);
+    }
+    t.diagnostic(`${frames.length} of 50 frames drawn, ${run.dropped} dropped, ${run.repaints} repainted, `
+      + `${run.tickRate.toFixed(1)} Hz`);
+  } catch (error) {
+    throw await annotateWithDiagnostics(page, error);
+  } finally {
+    await context.close();
+  }
+});
 
 test("a lost and restored WebGL context resumes drawing on the WebCodecs path without a reload", {
   skip: skipChromium,

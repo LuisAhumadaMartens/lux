@@ -13,6 +13,7 @@ on:
       - antumbra/apps/android-sample/**
       - antumbra/generated/**
       - cmake/**
+      - docs/api/kotlin/sdk.md
       - docs/architecture/android-packaging.md
       - perf/budgets.yaml
       - penumbra/android/**
@@ -166,6 +167,29 @@ jobs:
           } >> "$GITHUB_ENV"
           cmake --version | head -n 1
           "$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
+
+      - name: Build the Kotlin API reference
+        working-directory: antumbra/android
+        run: >-
+          python3 ../../tools/android/retry_gradle.py
+          ./gradlew --no-daemon --stacktrace :core:dokkaGeneratePublicationHtml
+
+      - name: Check the Kotlin API reference pages
+        run: |
+          set -euo pipefail
+          site=antumbra/android/core/build/dokka/html
+          test -s "$site/index.html"
+          for page in cat.lux.core/-lux-player cat.lux/-lux-status cat.lux.settings/-lux-settings; do
+            test -n "$(find "$site" -path "*/$page/index.html")"
+          done
+
+      - name: Upload the Kotlin API reference
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kotlin-api-reference
+          path: antumbra/android/core/build/dokka/html
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Build every module for every ABI
         working-directory: antumbra/android

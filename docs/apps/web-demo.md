@@ -29,7 +29,7 @@ The web demo is a static page that runs the Lux engine in the browser. It is pub
   and applies the settings but does not start playback, because browsers refuse unattended playback.
 - **Theme switcher.** A list below the player offers every official theme in `themes/index.json`, by the name
   in its `theme.json`; the demo build writes that list to `themes.json`. Choosing one sets `ui.theme.id`, and
-  the page rebuilds the player's controls so that the theme takes effect while the stream keeps playing. The
+  the player's controls follow it live, without being rebuilt, while the stream keeps playing. The
   settings panel and a permalink can set `ui.theme.id` and `ui.theme.options` too. The first theme in the index
   is the default, so choosing it removes `ui.theme.id` from the permalink. The themes themselves are compiled
   into the engine, so a demo built without the engine still records the choice but cannot draw it.
@@ -42,6 +42,18 @@ The web demo is a static page that runs the Lux engine in the browser. It is pub
 
 The page is responsive and every control is a native button or input, so it is usable on phones and operable
 with the arrow keys on television browsers. Arrow keys move between presets.
+
+## The homepage player
+
+The player at the top of [lux.cat](https://lux.cat/) loops a two-second test pattern with a tone. It ships in
+two encodings, both at `demo/media/hero/`, so that every browser shows the same picture:
+
+- A browser with `MediaSource` loads `hero.webm` (VP8 and Opus) and plays it on the WebCodecs path. The sound
+  is Opus because WebKit's `AudioDecoder` does not decode Vorbis.
+- A browser with only `ManagedMediaSource`, such as Safari on iPhone, loads `index.m3u8`, fragmented MP4 with
+  H.264 and AAC. The engine plays it through Media Source Extensions, which cannot take WebM there.
+
+The files are committed, and `tools/site/demo/media/generate_hero.sh` makes them again with FFmpeg.
 
 ## Threading and isolation
 
@@ -92,8 +104,24 @@ belongs in the SDK.
 | --- | --- | --- |
 | `tools/site/scripts/demo.test.mjs` | Pages workflow, `pnpm test` | Permalinks, address validation, preset schema, build output, theme list, import rule, preset probe |
 | `tools/site/scripts/demo.browser.test.mjs` | Pages workflow, and the WebAssembly CI job with the built engine | The page in headless Chromium on desktop, iPhone and Android phone profiles, with a fake player and, in CI, the real bindings, including every official theme through the switcher during playback |
+| `tools/site/scripts/website-policy.browser.test.mjs` | Pages workflow, on the assembled site | Every policed page loads without a policy violation; documentation search, the playground's engine and theme checker, the compressed font and the guide search field |
 | `tools/site/demo/check-presets.mjs` | Daily `demo-smoke.yml` schedule | Every preset answers a ranged cross-origin request with the expected kind of content |
 | `tools/site/demo/smoke.mjs` | Daily schedule and after every Pages deployment | The deployed page opens on all three profiles, fails when the engine is missing (`--require-engine`) and plays the open-codec WebM preset |
+
+## Content security policies
+
+GitHub Pages cannot send response headers, so each page carries its Content Security Policy in a `meta`
+element. `tools/site/scripts/content-security-policy.mjs` adds it to the documentation pages and the
+playground when they are built, with a hash for every inline script, so a changed or injected script does
+not run. Styles may be inline, because the documentation components and diagrams set `style` attributes.
+The website's own pages and the TypeScript reference declare their own policies. The C++ reference and the
+conformance dashboard have none yet.
+
+A new external image, font, script or frame on a documentation page is blocked until the policy allows it.
+`tools/site/scripts/website-policy.browser.test.mjs` opens every page of the assembled site that carries a
+policy and fails on any violation.
+
+The build also writes Open Sans as WOFF2 next to the TrueType file, which stays as the fallback.
 
 ## Design token playground
 

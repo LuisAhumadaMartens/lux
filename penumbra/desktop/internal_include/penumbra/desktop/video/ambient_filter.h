@@ -4,6 +4,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "penumbra/desktop/video/video_geometry.h"
@@ -29,9 +33,36 @@ struct AmbientFilterUniforms {
   std::array<std::array<float, 4>, kMaxVideoFilterOperations> tints = {};
 };
 
+struct AmbientEffectParameter {
+  std::string name;
+  float value = 0.0F;
+};
+
+struct AmbientEffect {
+  std::string name;
+  std::vector<AmbientEffectParameter> parameters;
+  bool blur = false;
+  std::vector<uint8_t> spirv;
+  std::vector<uint8_t> msl;
+};
+
+using AmbientEffects = std::vector<std::shared_ptr<const AmbientEffect>>;
+
+struct AmbientEffectUniforms {
+  std::array<float, 4> extent = {};
+  std::array<float, 4> backdrop = {};
+  std::array<float, kMaxVideoFilterEffectParameters> parameters = {};
+};
+
+struct AmbientEffectPass {
+  std::shared_ptr<const AmbientEffect> effect;
+  AmbientEffectUniforms uniforms;
+};
+
 struct AmbientFilterPass {
   PixelSize size;
   AmbientFilterUniforms uniforms;
+  std::optional<AmbientEffectPass> effect;
 };
 
 [[nodiscard]] bool FiltersAmbient(const VideoFilterStack& stack);
@@ -40,9 +71,17 @@ struct AmbientFilterPass {
                                                   const VideoColour& backdrop,
                                                   PixelSize size);
 
+[[nodiscard]] std::shared_ptr<const AmbientEffect> FindAmbientEffect(
+    const AmbientEffects& effects, std::string_view name);
+
+[[nodiscard]] std::optional<std::array<float, kMaxVideoFilterEffectParameters>>
+AmbientEffectValues(const AmbientEffect& effect,
+                    const VideoFilterEffect& requested);
+
 [[nodiscard]] std::vector<AmbientFilterPass> PlanAmbientFilter(
     const VideoFilterStack& stack, const VideoColour& backdrop,
-    PixelSize working, PixelSize box);
+    PixelSize working, PixelSize box,
+    const std::shared_ptr<const AmbientEffect>& effect = nullptr);
 
 }
 

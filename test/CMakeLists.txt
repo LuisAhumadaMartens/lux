@@ -81,6 +81,10 @@ if(LUX_NODE_EXECUTABLE)
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/theme_values.test.mjs"
     LABELS unit)
+  lux_add_test(NAME web_theme_motion_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/theme_motion.test.mjs"
+    LABELS unit)
   lux_add_test(NAME web_player_element_test
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/lux_player_element.test.mjs"
@@ -146,6 +150,11 @@ lux_add_test(NAME web_bindings_codegen_test
 lux_add_test(NAME kotlin_bindings_coverage_test
   COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tools/android/kotlin_coverage.py" --check
+  LABELS unit)
+
+lux_add_test(NAME kotlin_reference_test
+  COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tools/android/kotlin_reference.py" --check
   LABELS unit)
 
 lux_add_test(NAME web_bindings_coverage_test
@@ -326,10 +335,16 @@ set_tests_properties(
   PROPERTIES LABELS cxx_probe)
 
 add_subdirectory(build/layering)
+if(NOT CMAKE_CROSSCOMPILING)
+  add_subdirectory(media)
+endif()
 add_subdirectory(penumbra_android_audio)
 add_subdirectory(penumbra_android_video)
 add_subdirectory(penumbra_conformance)
 add_subdirectory(penumbra_interface)
+if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUX_PORT STREQUAL "desktop"))
+  add_subdirectory(desktop_pressure)
+endif()
 if(LUX_PORT STREQUAL "desktop")
   add_subdirectory(penumbra_desktop)
 

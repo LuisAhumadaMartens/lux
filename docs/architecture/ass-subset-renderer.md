@@ -26,6 +26,8 @@ The desktop renderer uses the shared caption layout to place ASS cues by percent
 
 The desktop window refreshes active cues from showing caption and subtitle tracks, caption preferences and media time for each presented frame. Integrators enable the tracks they want to display.
 
+`text.ass.enabled` is a live rendering switch. When it is `false`, the desktop window and the caption frame that the web and native bindings read leave out ASS and SSA cues. The tracks and their cues stay available through the track API, so turning the setting back on shows them again without another load.
+
 The desktop renderer scales each ASS run's font size by the height of the rectangle it fits the cue to (the presented video, or the window before the first frame) divided by the cue's script height, so a script that targets 288 lines keeps the same proportions on a 1080-line video. The caption size preference multiplies the result. Run sizes of other caption formats are renderer pixels and are not scaled. The scaled size is used as the em size. Other ASS players treat the size as the height of the whole line cell, so glyph size differs slightly from theirs until the renderer matches that sizing.
 
 ## Desktop font selection

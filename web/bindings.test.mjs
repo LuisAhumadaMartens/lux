@@ -10,7 +10,7 @@ import {
   setRequestHook
 } from "./lux.mjs";
 import { settingKinds } from "./generated/settings.mjs";
-import { createMediaOutputs } from "./media_output.mjs";
+import { createMediaOutputs, resolveSourceUrl } from "./media_output.mjs";
 import { committedOutputFor, reportOutputCommit } from "./output_commit.mjs";
 
 const errorCatalogue = JSON.parse(
@@ -1501,6 +1501,44 @@ test("play reactions run before the next queued event", async () => {
   await Promise.all([play, paused]);
   assert.deepEqual(order, ["playing", "reaction", "pause"]);
   player.dispose();
+});
+
+test("relative source URLs resolve against the base and everything else is left alone", () => {
+  const base = "https://page.example/watch/index.html";
+  const resolved = [
+    ["video.mp4", "https://page.example/watch/video.mp4"],
+    ["./video.mp4?t=1#two", "https://page.example/watch/video.mp4?t=1#two"],
+    ["/path/master.m3u8", "https://page.example/path/master.m3u8"],
+    ["../master.m3u8", "https://page.example/master.m3u8"],
+    ["//cdn.example/master.m3u8", "https://cdn.example/master.m3u8"],
+  ];
+  for (const [source, expected] of resolved) {
+    assert.equal(resolveSourceUrl(source, base), expected);
+  }
+  for (const source of ["", "  ", "HTTPS://CDN.example", "blob:https://page.example/1", "data:video/mp4,a", "http://["]) {
+    assert.equal(resolveSourceUrl(source, base), source);
+  }
+  assert.equal(resolveSourceUrl("video.mp4", undefined), "video.mp4");
+  assert.equal(resolveSourceUrl("video.mp4", "about:blank"), "video.mp4");
+});
+
+test("setSource hands the engine an absolute URL resolved against the document base", (t) => {
+  const module = createModule();
+  const sources = [];
+  module._lux_player_set_source = (handle, pointer, size) => {
+    sources.push(new TextDecoder().decode(module.HEAPU8.slice(pointer, pointer + size)));
+    return 0;
+  };
+  const previous = globalThis.document;
+  globalThis.document = { baseURI: "https://page.example/watch/" };
+  t.after(() => {
+    globalThis.document = previous;
+  });
+  const player = LuxPlayer.create(module);
+  player.setSource("video.mp4");
+  player.src = "https://cdn.example/a.m3u8";
+  player.dispose();
+  assert.deepEqual(sources, ["https://page.example/watch/video.mp4", "https://cdn.example/a.m3u8"]);
 });
 
 for (const operation of ["load", "setSource"]) {

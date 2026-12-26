@@ -19,6 +19,9 @@ export const demoFiles = Object.freeze([
 
 export const demoMedia = Object.freeze([
   { source: "test/umbra/demux/fixtures/webm_vp8_vorbis.webm", name: "vp8-vorbis.webm" },
+  ...["hero.webm", "index.m3u8", "init.mp4", "segment_0.m4s"].map((file) => (
+    { source: `tools/site/demo/media/hero/${file}`, name: `hero/${file}` }
+  )),
 ]);
 
 export function importSpecifiers(source, { includeAssets = false } = {}) {
@@ -120,6 +123,7 @@ export function buildDemo({ output, engine = null, root = repositoryRoot }) {
   writeFileSync(join(destination, "themes.json"), `${JSON.stringify(themeCatalogue(root))}\n`);
   mkdirSync(join(destination, "media"), { recursive: true });
   for (const { source, name } of demoMedia) {
+    mkdirSync(dirname(join(destination, "media", name)), { recursive: true });
     cpSync(join(root, source), join(destination, "media", name));
   }
   const sdk = join(destination, "lux");

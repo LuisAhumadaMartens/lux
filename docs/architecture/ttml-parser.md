@@ -4,7 +4,8 @@ The parser accepts a bounded XML document and returns timed text cues for the pl
 limit defaults to 4 MiB, its XML nesting limit defaults to 64 elements, its
 tree is limited to 100,000 nodes, and it emits at most 10,000 cues. Callers
 can lower or raise those limits through `TtmlParserOptions`; `text.ttml.max_document_bytes` is the configured
-document-size setting.
+document-size setting. The player applies it from the next load to sidecar files, streamed text segments and
+TTML samples in a container. A document over the limit adds no cues.
 
 DTD declarations and entity declarations are rejected during XML parsing. XML's five predefined entities and
 decimal and hexadecimal numeric character references are decoded in text and attributes. Numeric references must
@@ -46,7 +47,7 @@ This path is limited to resolved text indexes, the first representation and firs
 segments, and MP4 text signalled with the codec `stpp` or a value that starts with `stpp.`, such as
 `stpp.ttml.im1t`.
 The subtitle loader resolves relative initialisation and segment URLs against the effective MPD URL.
-Byte ranges, live text index refreshes, encrypted samples, and image subsamples remain outside this path.
+Byte ranges, live text index refreshes and encrypted samples remain outside this path.
 
 Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` values. The current player cue model
 retains basic bold, italic, underline, foreground colour, language, direction, writing orientation, ruby text, region
@@ -224,10 +225,19 @@ removes it at paragraph and explicit line boundaries, while `preserve` retains i
 A `div` with `smpte:backgroundImage` becomes a `BitmapCue`. The reference is either `#id`, which names a `smpte:image`
 (or TTML2 `image`) element under `metadata` whose text is Base64 and whose `imageType` is `PNG`, or any other string,
 which the caller resolves through `TtmlParserOptions::images`. Sidecar loading and `stpp` samples supply embedded
-images; `stpp` image subsamples remain outside this path. A reference that cannot be resolved, an
-image of another type or encoding, and a PNG that fails to decode produce no cue, and the document's text cues
-are kept. The interval follows the same rules as a paragraph: the `div` timing intersected with its region's timing,
-shifted by the sample offset, and an empty interval produces no cue.
+images. A reference that cannot be resolved, an image of another type or encoding, and a PNG that fails to decode
+produce no cue, and the document's text cues are kept. The interval follows the same rules as a paragraph: the `div`
+timing intersected with its region's timing, shifted by the sample offset, and an empty interval produces no cue.
+
+An `stpp` sample may also carry its images as subsamples (ISO/IEC 14496-30): the XML document comes first and the PNG
+datastreams follow it. A document names them by their position among the images, starting at 1, as
+`urn:mpeg:14496-30:subs:1` or `urn:mpeg:14496-30:1`. Both forms are in use and both are accepted. The numbering follows
+what packagers write; it has not been checked against the text of the standard. `SplitTtmlSample` separates them in
+every `stpp` sample, progressive, fragmented or DASH. It ends the document at the first PNG signature, which well-formed
+XML cannot contain, and finds the length of each image from its own chunks. It does not read the `subs` box, so the
+sample needs no extra data from the demuxer or the port. An incomplete PNG ends the list: the document and the images
+before it are kept. The byte limit `TtmlParserOptions::max_document_bytes` applies to the XML document alone, and
+`TtmlParserOptions::max_cues` also limits the number of images taken from a sample.
 
 The cue records its region as `region_x_percent`, `region_y_percent`, `region_width_percent` and
 `region_height_percent`, in percentages of the root container. The origin comes from the `div` or its region and is

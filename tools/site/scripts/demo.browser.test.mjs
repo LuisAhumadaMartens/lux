@@ -405,6 +405,7 @@ test("every official theme renders through the switcher while playback carries o
         element.player.addEventListener(type, () => globalThis.disturbances.push(type));
       }
       element.addEventListener("uierror", (event) => globalThis.disturbances.push(String(event.detail.error)));
+      globalThis.keptControl = element.shadowRoot.querySelector('[data-control="play_pause"]');
     });
     const select = page.getByLabel("Theme", { exact: true });
     for (const id of [...themes.slice(1).map((theme) => theme.id), themes[0].id]) {
@@ -422,6 +423,8 @@ test("every official theme renders through the switcher while playback carries o
       await page.waitForFunction((time) => document.querySelector("lux-player").player.currentTime !== time, before);
     }
     assert.deepEqual(await page.evaluate(() => globalThis.disturbances), []);
+    assert.equal(await page.evaluate(() => globalThis.keptControl === document.querySelector("lux-player")
+      .shadowRoot.querySelector('[data-control="play_pause"]')), true);
   });
 });
 

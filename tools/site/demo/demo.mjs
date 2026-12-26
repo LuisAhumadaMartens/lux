@@ -71,19 +71,18 @@ export async function startDemo({
   let forcedOutputPath = null;
 
   const themeChoice = () => JSON.stringify([model.get("ui.theme.id"), model.get("ui.theme.options")]);
-  let drawnTheme = themeChoice();
+  let chosenTheme = themeChoice();
 
   function showThemeChoice() {
     themeSelect.value = model.get("ui.theme.id") || themes[0].id;
   }
 
-  function redrawForTheme() {
+  function themeChanged() {
     const wanted = themeChoice();
-    if (wanted === drawnTheme) {
+    if (wanted === chosenTheme) {
       return false;
     }
-    drawnTheme = wanted;
-    player.uiFactory = player.uiFactory;
+    chosenTheme = wanted;
     return true;
   }
 
@@ -249,7 +248,7 @@ export async function startDemo({
   });
 
   model.subscribe(() => {
-    if (!redrawForTheme()) {
+    if (!themeChanged()) {
       forcedOutputPath = null;
     }
     showThemeChoice();
