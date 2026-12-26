@@ -589,6 +589,18 @@ TEST(VideoPixelLimitTest, RefusesAStreamWhoseContainerUnderstatesTheSize) {
   }
 }
 
+TEST(VideoPixelLimitTest, RefusesAnAv1StreamBeforeFfmpegReadsIt) {
+  const ClipStream stream =
+      UnderstatingItsSize(Load("av1_main.mp4", StreamType::kVideo));
+  ASSERT_FALSE(stream.info.codec_config.empty());
+  ExpectRefusedAtCreation(
+      DecodeWithPixelLimit(stream, kClipPixels - 1, AV_CODEC_ID_AV1));
+  ClipStream unconfigured = stream;
+  unconfigured.info.codec_config = {};
+  ExpectRefusedAtItsParameterSets(
+      DecodeWithPixelLimit(unconfigured, kClipPixels - 1, AV_CODEC_ID_AV1));
+}
+
 TEST(VideoPixelLimitTest, RefusesAConfigurationChangeLargerThanTheLimit) {
   ClipStream stream = Load("h264_baseline.h264", StreamType::kVideo);
   ASSERT_GT(stream.samples.size(), 1U);
@@ -874,6 +886,28 @@ TEST_P(VideoFramingTest, KeepsItsParameterSetsAfterAnEmptyConfigChange) {
   changed.codec_config = {};
   changed.nal_length_size = 0;
   std::vector<EncodedSample> samples = annex_b->samples;
+  samples.front().config_change = std::make_shared<StreamInfo>(changed);
+  const DecodeOutput output = session.Run(samples);
+  EXPECT_FALSE(output.timed_out);
+  EXPECT_THAT(output.errors, IsEmpty());
+  const auto expected =
+      decode_test::ReadFrameMd5(absl::StrCat(fixture.file, ".framemd5"));
+  ASSERT_FALSE(expected.empty());
+  EXPECT_EQ(Digests(output.video), expected);
+}
+
+TEST_P(VideoFramingTest, KeepsItsRecordFramingAfterAnEmptyConfigChange) {
+  const VideoFramingFixture fixture = GetParam();
+  ClipStream stream = Load(fixture.file, StreamType::kVideo);
+  ASSERT_FALSE(stream.info.codec_config.empty());
+  ASSERT_GT(stream.samples.size(), 1U);
+  stream.info.nal_unit_framing = NalUnitFraming::kUnspecified;
+  stream.info.nal_length_size = 0;
+  const Session session(fixture.decoder, stream, Threads(1));
+  ASSERT_TRUE(session.Status().ok()) << session.Status();
+  StreamInfo changed = stream.info;
+  changed.codec_config = {};
+  std::vector<EncodedSample> samples = stream.samples;
   samples.front().config_change = std::make_shared<StreamInfo>(changed);
   const DecodeOutput output = session.Run(samples);
   EXPECT_FALSE(output.timed_out);

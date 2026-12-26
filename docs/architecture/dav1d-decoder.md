@@ -39,7 +39,9 @@ Only the highest spatial layer of a scalable stream is output (`all_layers` is o
   every frame in flight and blocks forever on a truncated frame. The corruption tests found this.
 - **Configuration.** The `configOBUs` of an `av1C` record, parsed by `umbra::codec::ParseAv1C`, are sent before the first
   sample and again after every flush, because MP4 samples need not repeat the sequence header. A configuration change in
-  place is accepted when the codec is the same and sends changed `configOBUs` first.
+  place is accepted when the codec is the same and sends changed `configOBUs` first. The decoder keeps the new
+  `configOBUs` before it checks the sample that carries them against the picture limit, so a flush after a refused
+  sample sends the configuration the stream now has.
 - **Flush.** `Flush` calls `dav1d_flush`, sends the `configOBUs` again and emits a grant under the new ticket. No picture
   of the old ticket follows.
 - **Film grain.** dav1d applies grain to the output pictures by default. With `apply_film_grain` false the pictures are the

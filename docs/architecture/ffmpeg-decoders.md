@@ -254,7 +254,7 @@ inspects each one, and writes out Annex B that has exactly one reading. `GuardNa
 
 | What FFmpeg 9.1 would do | What the guard does |
 |--------------------------|---------------------|
-| Find a start code inside a length-prefixed NAL unit and decode what follows it as further NAL units | Refuses a NAL unit that holds `00 00 01` or `00 00 02`, bytes that emulation prevention keeps out of every valid unit, as corrupt (`LUX-3001`) |
+| Find a start code inside a length-prefixed NAL unit and decode what follows it as further NAL units | Splits the unit at every `00 00 01` itself and inspects each piece as a unit of its own, so a file that mixes the two framings still plays and nothing is hidden behind a start code. A piece that holds `00 00 02`, where FFmpeg cuts a unit short on one of its two paths and not on the other, is corrupt (`LUX-3001`) |
 | Parse a sample that looks like an `avcC` record as a new configuration, and switch between Annex B and length-prefixed reading from the bytes of a sample | Never gives FFmpeg a record or a length field: the extradata and every packet begin with a start code, and no `NEW_EXTRADATA` side data is sent |
 | Take the parameter sets of a record by their NAL unit type, so an SPS listed among the picture parameter sets is still an SPS | Inspects every unit of a record by its own NAL unit type, whichever list holds it |
 | Parse an H.264 SPS again from its raw bytes, emulation prevention bytes included, when the first parse fails | Refuses an H.264 SPS with an emulation prevention byte before its picture size as corrupt (`LUX-3001`), so both readings see the same bits. The fields in front of the size are short codes, so ordinary streams have no such byte there |
@@ -265,10 +265,17 @@ inspects each one, and writes out Annex B that has exactly one reading. `GuardNa
 The size readers, `H264SpsCodedPictureSize` and `HevcSpsCodedPictureSize`, parse only the fields in front of the
 picture size and fail closed: an SPS that they cannot read is refused as corrupt, never passed on unread. They bound
 each field as the standard does, so a value they accept is the value FFmpeg reads, and an SPS they refuse never
-reaches FFmpeg. The coded size of H.264 counts macroblocks and doubles the height of a field-coded stream; that of
+reaches FFmpeg. The bounds carry the agreement: FFmpeg reads the short H.264 fields from a nine-bit table that is
+right for values up to 30, returns 31 for the codes of 31 to 34 and still consumes the true length of the code, so
+it differs from an exact reader only in values that FFmpeg then rejects or that the guard refuses first (an SPS id
+above 31). HEVC fields are read exactly by both. The coded size of H.264 counts macroblocks and doubles the height of a field-coded stream; that of
 HEVC is the declared luma size. A sample of a
 length-prefixed stream that does not fit its length fields but begins with a start code is read as Annex B, which
-keeps files that mislabel their framing playing; any other sample that does not fit is corrupt.
+keeps files that mislabel their framing playing; any other sample that does not fit is corrupt. Zero bytes in front
+of the first start code are accepted in a sample and in an Annex B configuration, as `SplitAnnexB` accepts them.
+
+A configuration change that carries no codec configuration and does not name its framing says nothing about the
+length fields, so the decoder keeps the length size it had; a change that names Annex B or a length size replaces it.
 
 Three limits of the guard are deliberate:
 
@@ -280,9 +287,11 @@ Three limits of the guard are deliberate:
 - VP8, VP9 and Theora are not guarded here, because FFmpeg checks `max_pixels` when those decoders adopt new
   dimensions.
 
-AV1 does not need the guard for memory, since [dav1d enforces its own limit](dav1d-decoder.md). `CheckAv1PictureLimit`
-still reads the first sequence header of the configuration and of each sample, so an oversized AV1 stream fails with
-the same `LUX-4001` message and at the same points as H.264 and HEVC.
+AV1 does not need the guard for memory, since [dav1d enforces its own limit](dav1d-decoder.md) and FFmpeg's AV1
+decoder, which Lux uses only with hardware decoding, allocates nothing from a sequence header. `CheckAv1PictureLimit`
+still reads every sequence header of the configuration and of each sample, in `Dav1dDecoder` and in `FfmpegDecoder`
+alike, so an oversized AV1 stream fails with the same `LUX-4001` message and at the same points as H.264 and HEVC. It
+skips a sequence header it cannot parse and stops at an OBU it cannot read; that data is the decoder's to refuse.
 
 ### Frame formats
 
@@ -315,8 +324,10 @@ blocking tests need no tool and no network). It covers:
 (macOS and Linux; elsewhere only the refusals are asserted). It replays the five oversized-picture samples of the
 fuzz regression corpus, among them the 823-byte HEVC sample whose 64 picture parameter sets make stock FFmpeg hold
 about 1.4 GB on macOS, and crafted streams for the first five rows of the [picture guard](#picture-guard) table.
-Each must be refused with the documented error while the process grows by less than 64 MB; the whole process peaks
-at about 13 MB for all of them together. Its last test allocates 256 MB and expects the measurement to show it,
+Each must be refused with the documented error while the peak of the process stays less than 64 MB above its peak
+before the first attempt. The baseline is taken once for the process, not once for each attempt, because a peak is
+a high-water mark: measured from the mark an earlier attempt left, a later attempt could grow by that much unseen.
+The whole process peaks at about 13 MB for all of them together. Its last test allocates 256 MB and expects the measurement to show it,
 which proves that the instrument would see a failure. With the guard bypassed, every one of these streams makes
 FFmpeg adopt the oversized picture and its test fail.
 

@@ -292,7 +292,10 @@ absl::Status FfmpegDecoder::ApplyConfigChange(
   if (!stream.ok()) {
     return stream.status();
   }
-  nal_length_size_ = stream->nal_length_size;
+  if (!info_.codec_config.empty() ||
+      info_.nal_unit_framing != NalUnitFraming::kUnspecified) {
+    nal_length_size_ = stream->nal_length_size;
+  }
   if (stream->extradata != extradata_) {
     parameter_sets = std::move(stream->extradata);
   }
@@ -317,6 +320,9 @@ absl::Status FfmpegDecoder::PreparePacketData(
     owned_data.insert(owned_data.end(), guarded->begin(), guarded->end());
     data = owned_data;
     return absl::OkStatus();
+  }
+  if (info_.codec == CodecId::kAv1) {
+    return CheckAv1PixelLimit(data, max_video_pixels_);
   }
   if (info_.codec == CodecId::kAac && info_.aac_framing == AacFraming::kAdts) {
     constexpr size_t kAdtsHeaderSize = 7;

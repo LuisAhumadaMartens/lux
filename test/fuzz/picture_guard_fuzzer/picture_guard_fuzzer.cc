@@ -113,19 +113,18 @@ void FuzzParameterSets(CodecId codec, Bytes data) {
 
 void FuzzAv1(Bytes data) {
   const absl::Status status = umbra::codec::CheckAv1PictureLimit(data, kLimit);
-  const absl::StatusOr<std::optional<umbra::codec::Av1SequenceHeader>> header =
-      umbra::codec::FindAv1SequenceHeader(data);
-  if (!status.ok()) {
-    Check(status.code() == absl::StatusCode::kUnimplemented);
-    Check(header.ok() && header->has_value());
-    return;
+  Check(status.ok() || status.code() == absl::StatusCode::kUnimplemented);
+  bool every_header_fits = true;
+  Bytes rest = data;
+  while (const std::optional<umbra::codec::Av1SequenceHeader> header =
+             umbra::codec::NextAv1SequenceHeader(rest)) {
+    every_header_fits =
+        every_header_fits &&
+        umbra::codec::WithinPictureLimit({.width = header->max_frame_width,
+                                          .height = header->max_frame_height},
+                                         kLimit);
   }
-  if (header.ok() && header->has_value()) {
-    Check(umbra::codec::WithinPictureLimit(
-        {.width = (*header)->max_frame_width,
-         .height = (*header)->max_frame_height},
-        kLimit));
-  }
+  Check(status.ok() == every_header_fits);
 }
 
 }

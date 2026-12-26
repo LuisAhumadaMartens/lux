@@ -292,11 +292,6 @@ void Dav1dDecoder::Resynchronise() {
 }
 
 absl::Status Dav1dDecoder::Decode(const EncodedSample& sample) {
-  absl::Status within_limit =
-      CheckAv1PixelLimit(sample.data.span(), max_video_pixels_);
-  if (!within_limit.ok()) {
-    return within_limit;
-  }
   if (sample.config_change != nullptr) {
     if (const auto* video =
             std::get_if<VideoInfo>(&sample.config_change->format)) {
@@ -311,6 +306,11 @@ absl::Status Dav1dDecoder::Decode(const EncodedSample& sample) {
         return status;
       }
     }
+  }
+  absl::Status within_limit =
+      CheckAv1PixelLimit(sample.data.span(), max_video_pixels_);
+  if (!within_limit.ok()) {
+    return within_limit;
   }
   const int64_t duration = ToStreamTicks(sample.duration);
   return FeedBytes(sample.data, ToStreamTicks(sample.pts),

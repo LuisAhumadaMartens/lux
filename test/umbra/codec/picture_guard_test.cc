@@ -40,6 +40,7 @@ constexpr std::uint32_t kHugeMacroblocksMinus1 = 1014;
 
 struct H264Spec {
   std::uint8_t profile = 66;
+  std::uint32_t sps_id = 0;
   std::uint32_t width_mbs_minus1 = 44;
   std::uint32_t height_units_minus1 = 35;
   bool frame_mbs_only = true;
@@ -76,7 +77,7 @@ void PutPictureOrderCount(BitWriter& bits, std::uint32_t type) {
 
 ByteVector H264SpsRbsp(const H264Spec& spec) {
   BitWriter bits;
-  bits.Put(spec.profile, 8).Put(0xc0, 8).Put(30, 8).Ue(0);
+  bits.Put(spec.profile, 8).Put(0xc0, 8).Put(30, 8).Ue(spec.sps_id);
   if (H264ProfileHasChromaInfo(spec.profile)) {
     PutChromaInfo(bits, spec.scaling_lists);
   }
@@ -176,6 +177,27 @@ ByteVector AvcC(std::initializer_list<ByteVector> sps,
   return record;
 }
 
+ByteVector Av1StillSequenceHeader(std::uint32_t width, std::uint32_t height) {
+  BitWriter bits;
+  bits.Put(0, 3).Flag(true).Flag(true).Put(0, 5);
+  bits.Put(15, 4).Put(15, 4).Put(width - 1, 16).Put(height - 1, 16);
+  bits.Put(0, 6);
+  bits.Flag(false).Flag(false).Flag(false).Flag(false).Put(0, 2).Flag(false);
+  bits.Flag(false);
+  const ByteVector payload = bits.Rbsp();
+  ByteVector obu{0x0a, static_cast<std::uint8_t>(payload.size())};
+  obu.insert(obu.end(), payload.begin(), payload.end());
+  return obu;
+}
+
+ByteVector Joined(std::initializer_list<ByteVector> parts) {
+  ByteVector output;
+  for (const ByteVector& part : parts) {
+    output.insert(output.end(), part.begin(), part.end());
+  }
+  return output;
+}
+
 const ByteVector kPps = {0x68, 0xce, 0x38, 0x80};
 const ByteVector kSlice = {0x65, 0x88, 0x84, 0xa2, 0x72, 0x78};
 
@@ -250,6 +272,15 @@ TEST(PictureGuardTest, RefusesAnH264ProfileWhoseLayoutIsDisputed) {
     ExpectRefused(
         H264SpsCodedPictureSize(H264Sps({.profile = profile})).status(),
         absl::StatusCode::kUnimplemented, "LUX-4001");
+  }
+}
+
+TEST(PictureGuardTest, RefusesAnH264SpsIdThatFfmpegReadsAsAnother) {
+  EXPECT_TRUE(H264SpsCodedPictureSize(H264Sps({.sps_id = 31})).ok());
+  for (const std::uint32_t id : {32U, 33U, 34U, 35U}) {
+    SCOPED_TRACE(id);
+    ExpectRefused(H264SpsCodedPictureSize(H264Sps({.sps_id = id})).status(),
+                  absl::StatusCode::kDataLoss, "LUX-3001");
   }
 }
 
@@ -428,17 +459,52 @@ TEST(PictureGuardTest, AcceptsAPictureExactlyAtTheLimit) {
   EXPECT_FALSE(GuardNalUnits(CodecId::kH264, AnnexB({sps}), 0, narrower).ok());
 }
 
-TEST(PictureGuardTest, RefusesAStartCodeInsideALengthPrefixedUnit) {
+TEST(PictureGuardTest, SplitsAUnitAtEveryStartCodeItHolds) {
+  const ByteVector sei{0x06, 0x05, 0x10};
+  const ByteVector sps = H264Sps({});
+  ByteVector holding = sei;
+  for (const ByteVector& hidden : {AnnexB({sps}), ByteVector{0, 0, 1}, kPps}) {
+    holding.insert(holding.end(), hidden.begin(), hidden.end());
+  }
+  const ByteVector expected = AnnexB({sei, sps, kPps, kSlice});
+  const auto guarded = GuardNalUnits(
+      CodecId::kH264, LengthPrefixed({holding, kSlice}, 4), 4, kLimit);
+  ASSERT_TRUE(guarded.ok()) << guarded.status();
+  EXPECT_THAT(*guarded, ElementsAreArray(expected));
+  ByteVector leading{0, 0, 1};
+  leading.insert(leading.end(), kPps.begin(), kPps.end());
+  const auto led =
+      GuardNalUnits(CodecId::kH264, LengthPrefixed({leading}, 2), 2, kLimit);
+  ASSERT_TRUE(led.ok()) << led.status();
+  EXPECT_THAT(*led, ElementsAreArray(AnnexB({kPps})));
+}
+
+TEST(PictureGuardTest, InspectsWhatAStartCodeHidesInsideAUnit) {
   ByteVector sei{0x06, 0x05, 0x10};
   const ByteVector hidden = AnnexB({HugeH264Sps()});
   sei.insert(sei.end(), hidden.begin(), hidden.end());
   ExpectRefused(
       GuardNalUnits(CodecId::kH264, LengthPrefixed({sei, kSlice}, 4), 4, kLimit)
           .status(),
-      absl::StatusCode::kDataLoss, "LUX-3001");
+      absl::StatusCode::kUnimplemented, "LUX-4001");
+  ByteVector hevc_sei{0x4e, 0x01, 0x05, 0x10};
+  const ByteVector hidden_hevc =
+      AnnexB({HevcSps({.width = 16240, .height = 16240})});
+  hevc_sei.insert(hevc_sei.end(), hidden_hevc.begin(), hidden_hevc.end());
+  ExpectRefused(
+      GuardNalUnits(CodecId::kHevc, LengthPrefixed({hevc_sei}, 4), 4, kLimit)
+          .status(),
+      absl::StatusCode::kUnimplemented, "LUX-4001");
+}
+
+TEST(PictureGuardTest, RefusesAUnitThatHoldsTheBytesThatCutItShort) {
   const ByteVector truncating{0x65, 0x88, 0x00, 0x00, 0x02, 0x40};
   ExpectRefused(
       GuardNalUnits(CodecId::kH264, AnnexB({truncating}), 0, kLimit).status(),
+      absl::StatusCode::kDataLoss, "LUX-3001");
+  ExpectRefused(
+      GuardNalUnits(CodecId::kH264, LengthPrefixed({truncating}, 4), 4, kLimit)
+          .status(),
       absl::StatusCode::kDataLoss, "LUX-3001");
 }
 
@@ -527,6 +593,15 @@ TEST(PictureGuardTest, AcceptsAnnexBAndEmptyConfigurations) {
   ASSERT_TRUE(sets.ok()) << sets.status();
   EXPECT_EQ(sets->nal_length_size, 0U);
   EXPECT_THAT(sets->annex_b, ElementsAreArray(annex_b));
+  ByteVector padded{0, 0, 0};
+  padded.insert(padded.end(), annex_b.begin(), annex_b.end());
+  const auto led = GuardParameterSets(CodecId::kH264, padded, kLimit);
+  ASSERT_TRUE(led.ok()) << led.status();
+  EXPECT_EQ(led->nal_length_size, 0U);
+  EXPECT_THAT(led->annex_b, ElementsAreArray(annex_b));
+  const auto sample = GuardNalUnits(CodecId::kH264, padded, 4, kLimit);
+  ASSERT_TRUE(sample.ok()) << sample.status();
+  EXPECT_THAT(*sample, ElementsAreArray(annex_b));
   const auto empty = GuardParameterSets(CodecId::kHevc, {}, kLimit);
   ASSERT_TRUE(empty.ok()) << empty.status();
   EXPECT_THAT(empty->annex_b, IsEmpty());
@@ -549,7 +624,14 @@ TEST(PictureGuardTest, RefusesARecordWithAnOversizedSpsInAnySlot) {
   ExpectRefused(
       GuardParameterSets(CodecId::kH264, AvcC({sps}, {hiding}), kLimit)
           .status(),
-      absl::StatusCode::kDataLoss, "LUX-3001");
+      absl::StatusCode::kUnimplemented, "LUX-4001");
+  ByteVector holding = kPps;
+  const ByteVector second = AnnexB({kPps});
+  holding.insert(holding.end(), second.begin(), second.end());
+  const auto split =
+      GuardParameterSets(CodecId::kH264, AvcC({sps}, {holding}), kLimit);
+  ASSERT_TRUE(split.ok()) << split.status();
+  EXPECT_THAT(split->annex_b, ElementsAreArray(AnnexB({sps, kPps, kPps})));
   const auto accepted =
       GuardParameterSets(CodecId::kH264, AvcC({sps}, {kPps}, 2), kLimit);
   ASSERT_TRUE(accepted.ok()) << accepted.status();
@@ -582,6 +664,27 @@ TEST(PictureGuardTest, ChecksTheAv1SequenceHeader) {
                               .max_dimension = std::max(width, height) - 1};
   ExpectRefused(CheckAv1PictureLimit(config->config_obus, narrower),
                 absl::StatusCode::kUnimplemented, "LUX-4001");
+}
+
+TEST(PictureGuardTest, ChecksEveryAv1SequenceHeader) {
+  const ByteVector small = Av1StillSequenceHeader(1920, 1080);
+  const ByteVector strip = Av1StillSequenceHeader(20000, 16);
+  const auto parsed = ParseAv1SequenceHeaderObu(strip);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_EQ(parsed->max_frame_width, 20000U);
+  EXPECT_EQ(parsed->max_frame_height, 16U);
+  const ByteVector delimiter{0x12, 0x00};
+  ByteVector unreadable = small;
+  unreadable.resize(4);
+  unreadable[1] = 2;
+  EXPECT_TRUE(
+      CheckAv1PictureLimit(Joined({small, delimiter, small}), kLimit).ok());
+  ExpectRefused(CheckAv1PictureLimit(Joined({small, delimiter, strip}), kLimit),
+                absl::StatusCode::kUnimplemented, "LUX-4001");
+  ExpectRefused(CheckAv1PictureLimit(Joined({unreadable, strip}), kLimit),
+                absl::StatusCode::kUnimplemented, "LUX-4001");
+  const ByteVector cut{0x0a, 0x7f, 0x00};
+  EXPECT_TRUE(CheckAv1PictureLimit(Joined({small, cut, strip}), kLimit).ok());
 }
 
 TEST(PictureGuardTest, LeavesUnreadableAv1DataToTheDecoder) {

@@ -74,6 +74,11 @@ std::optional<int64_t> PeakResidentBytes() {
   return std::nullopt;
 }
 
+std::optional<int64_t> PeakBeforeAnyAttempt() {
+  static const std::optional<int64_t> peak = PeakResidentBytes();
+  return peak;
+}
+
 struct SpsLayout {
   uint8_t profile = 66;
   bool chroma_info = false;
@@ -208,7 +213,7 @@ Outcome DecodeAttempt(const Attempt& attempt) {
   }
   FfmpegDecoderOptions options;
   options.video_threads = 1;
-  const std::optional<int64_t> before = PeakResidentBytes();
+  const std::optional<int64_t> before = PeakBeforeAnyAttempt();
   auto events = std::make_shared<EventCollector>();
   auto created =
       FfmpegDecoder::Create(*codec, ConfigOf(stream), 1, events, options);
@@ -304,7 +309,7 @@ TEST(DecoderMemoryTest, RefusesAnOversizedSpsInAnySlotOfTheRecord) {
   }
 }
 
-TEST(DecoderMemoryTest, RefusesParameterSetsHiddenBehindAStartCode) {
+TEST(DecoderMemoryTest, InspectsParameterSetsHiddenBehindAStartCode) {
   ByteVector sei{0x06, 0x05, 0x04, 0xaa, 0xbb, 0xcc, 0xdd};
   const ByteVector hidden = AnnexB({HugeSps(), kPps, kSlice});
   sei.insert(sei.end(), hidden.begin(), hidden.end());
@@ -312,12 +317,12 @@ TEST(DecoderMemoryTest, RefusesParameterSetsHiddenBehindAStartCode) {
       DecodeAttempt({.framing = NalUnitFraming::kLengthPrefixed,
                      .codec_config = AvcC({Sps({})}, {kPps}, 4),
                      .samples = {LengthPrefixed({sei}, 4)}});
-  ExpectRefusedWhileDecoding(outcome, "LUX-3001");
-  EXPECT_EQ(outcome.output.errors.front().recovery, RecoveryHint::kTransient);
+  ExpectRefusedWhileDecoding(outcome, "LUX-4001");
+  EXPECT_EQ(outcome.output.errors.front().recovery, RecoveryHint::kFatal);
   ExpectBoundedMemory(outcome);
 }
 
-TEST(DecoderMemoryTest, RefusesHevcParameterSetsHiddenBehindAStartCode) {
+TEST(DecoderMemoryTest, InspectsHevcParameterSetsHiddenBehindAStartCode) {
   const ClipStream fixture = Load("hevc_main_bframes.mp4", StreamType::kVideo);
   const ByteVector input = ReadRegression("hevc_many_pps_for_huge_picture");
   ByteVector sei{0x4e, 0x01, 0x05, 0x04, 0xaa, 0xbb, 0xcc, 0xdd};
@@ -328,7 +333,7 @@ TEST(DecoderMemoryTest, RefusesHevcParameterSetsHiddenBehindAStartCode) {
                      .framing = NalUnitFraming::kLengthPrefixed,
                      .codec_config = {record.begin(), record.end()},
                      .samples = {LengthPrefixed({sei}, 4)}});
-  ExpectRefusedWhileDecoding(outcome, "LUX-3001");
+  ExpectRefusedWhileDecoding(outcome, "LUX-4001");
   ExpectBoundedMemory(outcome);
 }
 

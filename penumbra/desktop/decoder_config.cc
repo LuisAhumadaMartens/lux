@@ -151,6 +151,12 @@ absl::StatusOr<FfmpegStreamConfig> FfmpegConfig(const StreamInfo& info,
     if (!extradata.ok()) {
       return extradata.status();
     }
+    if (info.codec == CodecId::kAv1) {
+      absl::Status within_limit = CheckAv1PixelLimit(*extradata, max_pixels);
+      if (!within_limit.ok()) {
+        return within_limit;
+      }
+    }
     return FfmpegStreamConfig{.extradata = *std::move(extradata),
                               .nal_length_size = 0};
   }

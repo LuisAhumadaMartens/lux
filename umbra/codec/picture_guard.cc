@@ -25,15 +25,24 @@ namespace {
 constexpr std::array<std::uint8_t, 4> kStartCode = {0, 0, 0, 1};
 constexpr std::uint8_t kH264NalTypeMask = 0x1f;
 constexpr std::size_t kHevcNalHeaderBytes = 2;
+constexpr std::size_t kShortStartCodeBytes = 3;
 
 bool IsNalCodec(penumbra::CodecId codec) {
   return codec == penumbra::CodecId::kH264 || codec == penumbra::CodecId::kHevc;
 }
 
-bool HoldsStartCode(Bytes unit) {
+std::size_t FirstStartCode(Bytes unit) {
   for (std::size_t i = 0; i + 2 < unit.size(); ++i) {
-    if (unit[i] == 0 && unit[i + 1] == 0 &&
-        (unit[i + 2] == 1 || unit[i + 2] == 2)) {
+    if (unit[i] == 0 && unit[i + 1] == 0 && unit[i + 2] == 1) {
+      return i;
+    }
+  }
+  return unit.size();
+}
+
+bool HoldsTruncatingCode(Bytes unit) {
+  for (std::size_t i = 0; i + 2 < unit.size(); ++i) {
+    if (unit[i] == 0 && unit[i + 1] == 0 && unit[i + 2] == 2) {
       return true;
     }
   }
@@ -41,9 +50,11 @@ bool HoldsStartCode(Bytes unit) {
 }
 
 bool BeginsWithStartCode(Bytes data) {
-  return (data.size() >= 3 && data[0] == 0 && data[1] == 0 && data[2] == 1) ||
-         (data.size() >= 4 && data[0] == 0 && data[1] == 0 && data[2] == 0 &&
-          data[3] == 1);
+  std::size_t zeros = 0;
+  while (zeros < data.size() && data[zeros] == 0) {
+    ++zeros;
+  }
+  return zeros >= 2 && zeros < data.size() && data[zeros] == 1;
 }
 
 absl::Status CheckPicture(const CodedPictureSize& size,
@@ -93,8 +104,8 @@ absl::Status AppendAdmitted(penumbra::CodecId codec, Bytes unit,
   if (unit.empty()) {
     return absl::OkStatus();
   }
-  if (HoldsStartCode(unit)) {
-    return Corrupt("a NAL unit holds a start code");
+  if (HoldsTruncatingCode(unit)) {
+    return Corrupt("a NAL unit holds the forbidden bytes 00 00 02");
   }
   LUX_ASSIGN_OR_RETURN(const bool admitted, codec == penumbra::CodecId::kH264
                                                 ? AdmitH264Unit(unit, limit)
@@ -104,6 +115,19 @@ absl::Status AppendAdmitted(penumbra::CodecId codec, Bytes unit,
     output.insert(output.end(), unit.begin(), unit.end());
   }
   return absl::OkStatus();
+}
+
+absl::Status AppendEveryUnitIn(penumbra::CodecId codec, Bytes unit,
+                               const PictureLimit& limit,
+                               std::vector<std::uint8_t>& output) {
+  while (true) {
+    const std::size_t code = FirstStartCode(unit);
+    LUX_RETURN_IF_ERROR(AppendAdmitted(codec, unit.first(code), limit, output));
+    if (code == unit.size()) {
+      return absl::OkStatus();
+    }
+    unit = unit.subspan(code + kShortStartCodeBytes);
+  }
 }
 
 absl::StatusOr<std::vector<Bytes>> SplitUnits(Bytes data,
@@ -129,8 +153,8 @@ absl::StatusOr<GuardedParameterSets> GuardAvcC(Bytes record,
   sets.nal_length_size = config.nal_length_size;
   for (const auto* list : {&config.sps, &config.pps}) {
     for (const std::vector<std::uint8_t>& unit : *list) {
-      LUX_RETURN_IF_ERROR(
-          AppendAdmitted(penumbra::CodecId::kH264, unit, limit, sets.annex_b));
+      LUX_RETURN_IF_ERROR(AppendEveryUnitIn(penumbra::CodecId::kH264, unit,
+                                            limit, sets.annex_b));
     }
   }
   return sets;
@@ -143,8 +167,8 @@ absl::StatusOr<GuardedParameterSets> GuardHvcC(Bytes record,
   sets.nal_length_size = config.nal_length_size;
   for (const HevcNalArray& array : config.arrays) {
     for (const std::vector<std::uint8_t>& unit : array.units) {
-      LUX_RETURN_IF_ERROR(
-          AppendAdmitted(penumbra::CodecId::kHevc, unit, limit, sets.annex_b));
+      LUX_RETURN_IF_ERROR(AppendEveryUnitIn(penumbra::CodecId::kHevc, unit,
+                                            limit, sets.annex_b));
     }
   }
   return sets;
@@ -171,7 +195,7 @@ absl::StatusOr<std::vector<std::uint8_t>> GuardNalUnits(
   std::vector<std::uint8_t> output;
   output.reserve(data.size() + (units.size() * kStartCode.size()));
   for (const Bytes unit : units) {
-    LUX_RETURN_IF_ERROR(AppendAdmitted(codec, unit, limit, output));
+    LUX_RETURN_IF_ERROR(AppendEveryUnitIn(codec, unit, limit, output));
   }
   return output;
 }
@@ -195,14 +219,13 @@ absl::StatusOr<GuardedParameterSets> GuardParameterSets(
 }
 
 absl::Status CheckAv1PictureLimit(Bytes obus, const PictureLimit& limit) {
-  const absl::StatusOr<std::optional<Av1SequenceHeader>> header =
-      FindAv1SequenceHeader(obus);
-  if (!header.ok() || !header->has_value()) {
-    return absl::OkStatus();
+  while (const std::optional<Av1SequenceHeader> header =
+             NextAv1SequenceHeader(obus)) {
+    LUX_RETURN_IF_ERROR(CheckPicture(
+        {.width = header->max_frame_width, .height = header->max_frame_height},
+        limit, "AV1 sequence header"));
   }
-  return CheckPicture({.width = (*header)->max_frame_width,
-                       .height = (*header)->max_frame_height},
-                      limit, "AV1 sequence header");
+  return absl::OkStatus();
 }
 
 }

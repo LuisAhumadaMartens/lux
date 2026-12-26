@@ -55,6 +55,9 @@ struct Av1Config {
 [[nodiscard]] absl::StatusOr<std::optional<Av1SequenceHeader>>
 FindAv1SequenceHeader(Bytes obus);
 
+[[nodiscard]] std::optional<Av1SequenceHeader> NextAv1SequenceHeader(
+    Bytes& obus);
+
 [[nodiscard]] absl::StatusOr<Av1Config> ParseAv1C(Bytes record);
 
 [[nodiscard]] absl::StatusOr<std::vector<std::uint8_t>> SerializeAv1C(
