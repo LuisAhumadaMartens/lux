@@ -499,6 +499,23 @@ test("the statistics overlay shows the output path, the WASM variant and isolati
   });
 });
 
+test("fullscreen diagnostics can be reached on a narrow player", async () => {
+  const options = { ...contextOptions("iphone"), viewport: { width: 320, height: 640 } };
+  await withDemo("", { options }, async ({ page }) => {
+    await page.evaluate(() => { document.getElementById("player").statsVisible = true; });
+    const panel = page.locator("#player dl");
+    const label = panel.locator("dt", { hasText: "video.webkitEnterFullscreen" });
+    await label.scrollIntoViewIfNeeded();
+    const reachable = await label.evaluate((row) => {
+      const panel = row.parentElement;
+      const bounds = row.getBoundingClientRect();
+      const hit = row.getRootNode().elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      return panel.scrollTop > 0 && hit === row;
+    });
+    assert.equal(reachable, true);
+  });
+});
+
 test("the WebCodecs preset forces its output path for its own load and the next stream restores the setting", async () => {
   await withDemo("", {}, async ({ page }) => {
     await page.locator('button[data-preset="webcodecs-vp8-vorbis"]').click();

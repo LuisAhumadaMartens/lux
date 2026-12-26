@@ -882,6 +882,12 @@ input.volume {
   position: absolute;
   top: var(--lux-spacing-medium);
   left: var(--lux-spacing-medium);
+  box-sizing: border-box;
+  max-width: calc(100% - var(--lux-spacing-medium) * 2);
+  max-height: calc(100% - var(--lux-spacing-medium) * 2 - var(--lux-target-minimum) * 2);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
   z-index: var(--lux-layer-controls);
   margin: 0;
   padding: var(--lux-spacing-small) var(--lux-spacing-medium);
@@ -891,7 +897,6 @@ input.volume {
   border-radius: var(--lux-radius-medium);
   background: var(--lux-color-surface-scrim);
   font-size: var(--lux-typography-font_size-caption);
-  pointer-events: none;
 }
 .stats dt {
   color: var(--lux-color-text-secondary);

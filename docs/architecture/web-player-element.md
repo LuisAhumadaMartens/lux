@@ -459,7 +459,7 @@ the browser cannot honour falls back to `auto`.
 | Mode (`fullscreenMode`) | Used when | How |
 |-------------------------|-----------|-----|
 | `element` | `auto` and the document enables the matching standard or prefixed element method; `element` | `requestFullscreen()` on the `<lux-player>` element, so the controls, captions and ad container stay in the fullscreen subtree |
-| `pseudo` | `auto` on a phone when element fullscreen is unavailable and the output is a canvas, native entry is unavailable or the ad needs page controls; `pseudo` | The player frame, a `<dialog>` that wraps the player root, opens with `showModal()` and so enters the top layer. The video element is not moved, so playback is not interrupted |
+| `pseudo` | With a dialog and no element fullscreen, `auto` uses this mode on phones for canvas output, unavailable native entry, or ads that need page controls. Other devices use it when the video exposes native fullscreen. The explicit preference is `pseudo`. | The player frame, a `<dialog>` that wraps the player root, opens with `showModal()` and so enters the top layer. The video element is not moved, so playback is not interrupted |
 | `native-video` | Visible video on a phone without element fullscreen, or `native_video`, outside a client-side break | `webkitEnterFullscreen()` on the video. The page's own controls and captions are not visible in this mode |
 | `null` | No mode is possible, as on a TV browser with no fullscreen | The fullscreen control is hidden and `requestFullscreen()` rejects with `NotSupportedError` |
 

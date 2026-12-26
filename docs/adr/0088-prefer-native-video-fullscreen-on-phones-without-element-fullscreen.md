@@ -29,9 +29,10 @@ still apply. The existing setting `ui.fullscreen.mode` defaults to `auto`.
 3. Use the modal dialog on a phone with a canvas, during a client-side break that needs page controls, or
    when native entry fails. Honour an explicit mode preference when the surface can serve it.
 
-Element fullscreen already includes the ad container. If a client-side break starts in native video, open
-the dialog and leave native fullscreen. When the break ends, try native entry once if it is still the preferred
-surface and the dialog is still open. Keep the dialog until the video confirms native entry. DAI break
+Element fullscreen already includes the ad container. If a client-side break starts in native video, request
+native exit and open the dialog once the video confirms exit. When the break ends, try native entry once if
+the dialog came from that native session, remains open and native video is still the preferred surface.
+Keep the dialog until the video confirms native entry. DAI break
 notifications describe a stitched stream and do not request a page overlay.
 
 ## Consequences

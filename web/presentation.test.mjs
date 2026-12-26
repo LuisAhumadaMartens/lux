@@ -816,6 +816,8 @@ test("a phone falls back to its dialog if native fullscreen refuses the request"
 
 test("an active native session hands off to the ad dialog, then restores on native confirmation", async () => {
   const t = setup({ doc: { fullscreenEnabled: false } });
+  const modes = [];
+  t.host.addEventListener("fullscreenchange", () => modes.push(t.controller.fullscreenMode));
   t.controller.attach();
   await t.controller.enterFullscreen();
   assert.equal(t.controller.fullscreenMode, "native-video");
@@ -833,6 +835,7 @@ test("an active native session hands off to the ad dialog, then restores on nati
   assert.equal(t.controller.fullscreenMode, "native-video");
   assert.equal(t.frame.open, false);
   assert.deepEqual(t.reports, ["fullscreen"]);
+  assert.deepEqual(modes, ["native-video", "pseudo", "native-video"]);
   t.flush();
   assert.equal(t.events.at(-1)[1].fullscreenMode, "native-video");
 });
@@ -851,6 +854,99 @@ test("a break ending before native exit confirmation waits, then keeps the dialo
   assert.equal(attempts, 1);
   assert.equal(t.controller.fullscreenMode, "pseudo");
   assert.equal(t.frame.open, true);
+});
+
+test("a dialog opened by the viewer during a break stays open for content", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  t.setAd(true);
+  await t.controller.enterFullscreen();
+  t.setAd(false);
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+  assert.equal(t.frame.open, true);
+});
+
+test("native exit retries once during the break and waits for confirmation before opening the dialog", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  let attempts = 0;
+  t.video.webkitExitFullscreen = () => {
+    attempts += 1;
+    if (attempts === 1) {
+      throw new DOMException("busy", "InvalidStateError");
+    }
+    t.video.webkitDisplayingFullscreen = false;
+  };
+  t.setAd(true);
+  t.setAd(true);
+  assert.equal(attempts, 1);
+  assert.equal(t.controller.fullscreenMode, "native-video");
+  assert.equal(t.frame.open, false);
+  t.timers.keys().next().value();
+  assert.equal(attempts, 2);
+  t.timers.keys().next().value();
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+  assert.equal(t.timers.size, 0);
+  t.setAd(false);
+  assert.equal(t.controller.fullscreenMode, "native-video");
+});
+
+test("an ignored native exit releases the handoff and lets a later break try again", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  const exit = t.video.webkitExitFullscreen;
+  t.video.webkitExitFullscreen = () => {};
+  t.setAd(true);
+  t.timers.keys().next().value();
+  t.timers.keys().next().value();
+  assert.equal(t.timers.size, 0);
+  assert.equal(t.frame.open, false);
+  t.setAd(false);
+  assert.equal(t.controller.fullscreenMode, "native-video");
+  t.video.webkitExitFullscreen = exit;
+  t.setAd(true);
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+});
+
+test("closing the ad dialog and reopening it cancels the original native session", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.setAd(true);
+  t.frame.close();
+  await Promise.resolve();
+  await t.controller.enterFullscreen();
+  t.setAd(false);
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+});
+
+test("switching to picture-in-picture during a native exit cancels the ad dialog", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.video.webkitExitFullscreen = () => {};
+  t.setAd(true);
+  await t.controller.enterPictureInPicture();
+  t.video.dispatchEvent(new Event("webkitendfullscreen"));
+  t.setAd(false);
+  assert.equal(t.frame.open, false);
+  assert.equal(t.controller.presentation, "picture_in_picture");
+  assert.equal(t.timers.size, 0);
+});
+
+test("teardown during a delayed native exit cancels the retry and the ad dialog", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.video.webkitExitFullscreen = () => {};
+  t.setAd(true);
+  t.controller.release();
+  assert.equal(t.timers.size, 0);
+  t.video.dispatchEvent(new Event("webkitendfullscreen"));
+  assert.equal(t.frame.open, false);
+  assert.equal(t.controller.presentation, "inline");
 });
 
 test("leaving fullscreen during a break cancels the return to native", async () => {
@@ -895,8 +991,8 @@ test("a phone whose browser refuses element fullscreen can still use its native 
 test("a late native confirmation respects a user who has already closed the ad dialog", async () => {
   const t = setup({ doc: { fullscreenEnabled: false } });
   t.controller.attach();
-  t.setAd(true);
   await t.controller.enterFullscreen();
+  t.setAd(true);
   t.video.webkitEnterFullscreen = () => {};
   t.setAd(false);
   await t.controller.exitFullscreen();

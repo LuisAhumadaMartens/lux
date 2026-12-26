@@ -2099,23 +2099,80 @@ test("the rotate hint text can be replaced", async () => {
   });
 });
 
-test("iPhone auto uses native video fullscreen and an ad break keeps the page controls", async () => {
-  const config = { settings: defaults, state: playing, init: iphoneSafari };
-  await withPlayer(iphone, config, async (page) => {
-    assert.equal(await fixture(page, ({ element }) => element.fullscreenMode), "native-video");
-    await fixture(page, ({ element }) => {
-      globalThis.entered = 0;
-      element.videoElement.webkitEnterFullscreen = () => { globalThis.entered += 1; element.videoElement.dispatchEvent(new Event("webkitbeginfullscreen")); };
-      element.videoElement.webkitExitFullscreen = () => element.videoElement.dispatchEvent(new Event("webkitendfullscreen"));
-    });
+const recordNativeRequests = (page) => fixture(page, ({ element }) => {
+  const video = element.videoElement;
+  globalThis.nativeRequests = [];
+  Object.defineProperty(video, "webkitSupportsFullscreen", { configurable: true, value: true });
+  video.webkitEnterFullscreen = () => globalThis.nativeRequests.push("enter");
+  video.webkitExitFullscreen = () => globalThis.nativeRequests.push("exit");
+});
+
+const confirmNativeFullscreen = (page, entered) => fixture(page, ({ element }, active) => {
+  const video = element.videoElement;
+  Object.defineProperty(video, "webkitDisplayingFullscreen", { configurable: true, value: active });
+  video.dispatchEvent(new Event(active ? "webkitbeginfullscreen" : "webkitendfullscreen"));
+}, entered);
+
+const fullscreenState = (page) => fixture(page, ({ element }) => ({
+  mode: element.fullscreenMode,
+  dialog: element.shadowRoot.querySelector(".frame").matches(":modal"),
+  requests: globalThis.nativeRequests,
+}));
+
+test("iPhone auto hands native fullscreen to the client-side ad dialog and waits for native restoration", async () => {
+  await withPlayer(iphone, { settings: defaults, state: playing, init: iphoneSafari }, async (page) => {
+    await recordNativeRequests(page);
     await emitPresentation(page, 1, 1);
-    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "FULLSCREEN"));
-    assert.equal(await page.evaluate(() => globalThis.entered), 1);
-    assert.equal(await fixture(page, ({ element }) => element.fullscreenMode), "native-video");
-    await emitPresentation(page, 0, 2);
-    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "INLINE"));
-    await update(page, { modes: { ad: { active: true, owner: "ui", skip: "not_skippable", phase: "playing", provider_owns_skip: false, show_countdown: true, show_pod_position: true, countdown_seconds: 0, pod_index: 0, pod_size: 0 } } });
-    assert.equal(await fixture(page, ({ element }) => element.fullscreenMode), "pseudo");
+    await confirmNativeFullscreen(page, true);
+    assert.deepEqual(await fullscreenState(page), { mode: "native-video", dialog: false, requests: ["enter"] });
+    await fixture(page, ({ element }) => element.reportAdEvent({ type: "adbreakstart" }));
+    assert.deepEqual(await fullscreenState(page), { mode: "native-video", dialog: false, requests: ["enter", "exit"] });
+    await confirmNativeFullscreen(page, false);
+    assert.deepEqual(await fullscreenState(page), { mode: "pseudo", dialog: true, requests: ["enter", "exit"] });
+    await fixture(page, ({ element }) => element.reportAdEvent({ type: "adbreakend" }));
+    assert.deepEqual(await fullscreenState(page), { mode: "pseudo", dialog: true, requests: ["enter", "exit", "enter"] });
+    await confirmNativeFullscreen(page, true);
+    assert.deepEqual(await fullscreenState(page), { mode: "native-video", dialog: false, requests: ["enter", "exit", "enter"] });
+  });
+});
+
+test("iPhone auto keeps the dialog opened by the viewer during a client-side ad", async () => {
+  await withPlayer(iphone, { settings: defaults, state: playing, init: iphoneSafari }, async (page) => {
+    await recordNativeRequests(page);
+    await fixture(page, ({ element }) => element.reportAdEvent({ type: "adbreakstart" }));
+    await emitPresentation(page, 1, 1);
+    await fixture(page, ({ element }) => element.reportAdEvent({ type: "adbreakend" }));
+    assert.deepEqual(await fullscreenState(page), { mode: "pseudo", dialog: true, requests: [] });
+  });
+});
+
+test("IMA DAI stream break events preserve native video fullscreen", async () => {
+  await withPlayer(iphone, { settings: defaults, state: playing, init: iphoneSafari }, async (page) => {
+    await recordNativeRequests(page);
+    await emitPresentation(page, 1, 1);
+    await confirmNativeFullscreen(page, true);
+    const modes = await fixture(page, async ({ element }) => {
+      const { LuxImaDaiStream } = await import("/web/lux_ima_dai.mjs");
+      const types = { AD_BREAK_STARTED: "adBreakStarted", AD_BREAK_ENDED: "adBreakEnded" };
+      class StreamManager {
+        addEventListener(events, listener) { this.emit = listener; }
+      }
+      const stream = new LuxImaDaiStream({
+        api: { StreamManager, StreamEvent: { Type: types } },
+        videoElement: element.videoElement,
+        adUiElement: element.adContainer,
+      });
+      const observed = [];
+      for (const type of ["adbreakstart", "adbreakend"]) {
+        stream.addEventListener(type, () => observed.push([type, element.fullscreenMode]));
+      }
+      stream.streamManager.emit({ type: types.AD_BREAK_STARTED });
+      stream.streamManager.emit({ type: types.AD_BREAK_ENDED });
+      stream.destroy();
+      return observed;
+    });
+    assert.deepEqual(modes, [["adbreakstart", "native-video"], ["adbreakend", "native-video"]]);
+    assert.deepEqual(await fullscreenState(page), { mode: "native-video", dialog: false, requests: ["enter"] });
   });
 });
 

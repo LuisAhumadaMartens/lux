@@ -66,9 +66,13 @@ fullscreen for video content. Safari then shows its system controls. A canvas or
 uses a modal dialog that fills the available viewport.
 
 During a client-side IMA break, Lux keeps the ad controls on the page. If the video was in native fullscreen,
-Lux switches to the dialog. At the end of the break it requests native video once and keeps the dialog until
-Safari confirms entry. Leaving fullscreen during the break also cancels the return. A stitched stream can stay
-in native fullscreen across an ad boundary.
+Lux asks Safari to leave it and opens the dialog when the video confirms exit. If Safari still shows native
+video after a second, Lux retries once while the break is active. If Safari keeps the video fullscreen,
+use its exit control to reach the ad controls on the page.
+
+At the end of the break, Lux requests native video once for a dialog opened by this switch and keeps the
+dialog until Safari confirms entry. Leaving fullscreen cancels the return. A dialog opened by the viewer
+during the break stays open for content. A stitched stream can stay in native fullscreen across an ad boundary.
 
 Set [`ui.fullscreen.mode`](../reference/settings/ui.md#ui.fullscreen.mode) to `pseudo` to keep Lux controls
 throughout playback. The demo's statistics panel lists the document flags, the element methods and the native
@@ -82,7 +86,8 @@ Mobile Safari (runtime build `24B8117`) returned `undefined` for both `document.
 
 Tapping **Full screen** in the demo with its local fragmented MP4 stream raised `webkitbeginfullscreen` and set
 `webkitDisplayingFullscreen` to `true`. In portrait and landscape, a simulated client-side break sent through
-the player API switched to the modal dialog. Ending the break without a new tap left the dialog open.
+the player API switched to the modal dialog. A landscape recheck recorded the dialog closed during native
+exit and open after `webkitendfullscreen`. Ending the break without a new tap left the dialog open.
 The screenshots show the test pattern in [native fullscreen](../research/ios-fullscreen/content.jpg) and
 [in the dialog during the break](../research/ios-fullscreen/client-break.jpg).
 
