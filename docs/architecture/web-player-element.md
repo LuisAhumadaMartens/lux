@@ -401,8 +401,8 @@ page font and tells the element when to do so, in two ways:
   every change of the inherited list, including one that leaves the first font alone and changes a later one, or
   that swaps a font for another with the same metrics.
 - In browsers without discrete transitions (`transition-behavior: allow-discrete`), the element checks the host's
-  computed font every 250 milliseconds while connected and applying bundled fonts. It rewrites the tokens only when
-  the host's font list changes.
+  computed font when attributes on the host or its ancestors change, or when the probe changes size. It rewrites
+  the tokens only when the host's font list changes.
 
 The faces are in `document.fonts` only while the element is connected and has a player. A face the browser cannot
 read is removed and its text falls to the next font. With `page-tokens` the element writes no token and applies no

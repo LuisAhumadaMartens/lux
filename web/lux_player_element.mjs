@@ -61,7 +61,6 @@ const SETTING_DEFAULTS = Object.freeze({
 });
 
 const SWIPE_CLICK_GUARD_MS = 50;
-const INHERITED_FONT_CHECK_INTERVAL_MS = 250;
 
 const SIZE_TRANSITION = "aspect-ratio var(--lux-motion-duration-medium) var(--lux-motion-easing-standard)";
 const SECTION_INDICES = Object.freeze([
@@ -1017,6 +1016,7 @@ export class LuxPlayerElement extends HTMLElement {
   #themeLayout = null;
   #themeSheet = null;
   #themeFonts = new ThemeFonts();
+  #inheritedFontProbe = null;
   #inheritedFont = "";
   #stopInheritedFontWatch = null;
   #themeStage = null;
@@ -1579,12 +1579,21 @@ export class LuxPlayerElement extends HTMLElement {
       this.#stopInheritedFontWatch?.();
       this.#stopInheritedFontWatch = null;
     } else if (this.#stopInheritedFontWatch === null) {
-      const interval = view.setInterval(() => {
+      const update = () => {
         if (view.getComputedStyle(this).fontFamily !== this.#inheritedFont) {
           this.#applyThemeTokens();
         }
-      }, INHERITED_FONT_CHECK_INTERVAL_MS);
-      this.#stopInheritedFontWatch = () => view.clearInterval(interval);
+      };
+      const mutations = new view.MutationObserver(update);
+      for (let node = this; node !== null; node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host ?? null) {
+        mutations.observe(node, { attributes: true });
+      }
+      const resize = new view.ResizeObserver(update);
+      resize.observe(this.#inheritedFontProbe);
+      this.#stopInheritedFontWatch = () => {
+        mutations.disconnect();
+        resize.disconnect();
+      };
     }
   }
 
@@ -2154,13 +2163,13 @@ export class LuxPlayerElement extends HTMLElement {
     this.#frame = frame;
     this.#timeProbe = element("span", { class: "time-probe", "aria-hidden": "true" },
       [..."0123456789"].map((digit) => element("span", {}, [digit])));
-    const inheritedProbe = element("span", { class: "inherited-probe", "aria-hidden": "true" }, ["mmmmmmmmlli0123456789"]);
-    inheritedProbe.addEventListener("transitionrun", (event) => {
+    this.#inheritedFontProbe = element("span", { class: "inherited-probe", "aria-hidden": "true" }, ["mmmmmmmmlli0123456789"]);
+    this.#inheritedFontProbe.addEventListener("transitionrun", (event) => {
       if (event.propertyName === "font-family" && this.#root.hasAttribute("data-lux-fonts")) {
         this.#applyThemeTokens();
       }
     });
-    root.append(this.#timeProbe, inheritedProbe);
+    root.append(this.#timeProbe, this.#inheritedFontProbe);
     this.#parts = {
       video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, adContainer, stats, statsButton, pipButton,
       rotateHint, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, politeLive,

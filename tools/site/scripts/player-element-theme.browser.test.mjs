@@ -564,19 +564,20 @@ test("follows the page font and releases its bundled font with the element", { s
   });
 });
 
-async function assertSameSizeFontChange(tab) {
+async function assertSameSizeFontChange(tab, changeAncestor = false) {
   const ending = (family) => tab.waitForFunction((expectedFamily) => {
     const element = globalThis.fixture.element;
     const host = getComputedStyle(element).fontFamily;
     const time = getComputedStyle(element.shadowRoot.querySelector(".time")).fontFamily;
     return host.includes(expectedFamily) && time.endsWith(`, ${host}, system-ui`);
   }, family);
-  const probeSize = (family) => tab.evaluate((value) => {
+  const probeSize = (family) => tab.evaluate(({ value, ancestor }) => {
     const element = globalThis.fixture.element;
-    element.style.fontFamily = `serif, "${value}"`;
+    const target = ancestor ? element.parentElement : element;
+    target.style.fontFamily = `serif, "${value}"`;
     const box = element.shadowRoot.querySelector(".inherited-probe").getBoundingClientRect();
     return [box.width, box.height];
-  }, family);
+  }, { value: family, ancestor: changeAncestor });
   const first = await probeSize("Lux Absent First");
   await ending("Lux Absent First");
   const second = await probeSize("Lux Absent Second");
@@ -595,6 +596,7 @@ test("follows a same-size page font change without discrete transitions", { skip
     await tab.evaluate(() => {
       globalThis.fixture.element.shadowRoot.querySelector(".inherited-probe").style.transition = "none";
     });
+    await assertSameSizeFontChange(tab, true);
     await assertSameSizeFontChange(tab);
   });
 });
