@@ -154,7 +154,7 @@ export type LuxUiPresentationKind = LuxUiPresentationName | (typeof LuxUiPresent
 export type LuxUiSectionName =
   | "controls" | "menu" | "seek_bar" | "focus" | "announcements" | "modes" | "layout" | "progress"
   | "theme_palette" | "theme_tokens" | "theme_icons" | "theme_animations" | "theme_surfaces"
-  | "animation";
+  | "theme_fonts" | "animation";
 export type LuxUiSectionIndex =
   | (typeof LuxUiSection)[keyof typeof LuxUiSection]
   | (typeof LuxUiThemeSection)[keyof typeof LuxUiThemeSection]
@@ -440,6 +440,21 @@ export interface LuxUiThemeSurfacesSection extends LuxUiThemeDocument {
   readonly filters: Readonly<Record<string, unknown>>;
 }
 
+export interface LuxUiThemeFontFace {
+  readonly weight: readonly [number, number];
+  readonly style: "normal" | "italic";
+  readonly data: string;
+}
+
+export interface LuxUiThemeFontFamily {
+  readonly family: string;
+  readonly faces: readonly LuxUiThemeFontFace[];
+}
+
+export interface LuxUiThemeFontsSection {
+  readonly fonts: Readonly<Record<string, LuxUiThemeFontFamily>>;
+}
+
 export interface LuxUiSections {
   readonly animation: LuxUiAnimationSection;
   readonly theme_palette: LuxUiThemePaletteSection;
@@ -447,6 +462,7 @@ export interface LuxUiSections {
   readonly theme_icons: LuxUiThemeIconsSection;
   readonly theme_animations: LuxUiThemeAnimationsSection;
   readonly theme_surfaces: LuxUiThemeSurfacesSection;
+  readonly theme_fonts: LuxUiThemeFontsSection;
   readonly layout: LuxUiLayoutSection;
   readonly progress: LuxUiProgressSection;
   readonly controls: LuxUiControlsSection;
