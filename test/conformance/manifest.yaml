@@ -1930,6 +1930,11 @@ text_golden_cases:
     source: api
     golden: caption_layout_controls_overlap.png
     style_keys: [text.layout.avoid_controls]
+  - id: text-golden-layout-menu
+    format: cue
+    source: api
+    golden: caption_layout_menu.png
+    style_keys: [text.layout.avoid_controls]
   - id: text-golden-layout-safe-area
     format: cue
     source: api

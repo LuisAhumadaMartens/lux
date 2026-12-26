@@ -52,6 +52,7 @@ internal fun LuxMenuPanel(
         modifier =
             modifier
                 .testTag("menu")
+                .captionObstacle()
                 .widthIn(min = style.target * MENU_MINIMUM_TARGETS, max = style.target * MENU_MAXIMUM_TARGETS)
                 .clip(RoundedCornerShape(style.panelRadius))
                 .background(style.panel)

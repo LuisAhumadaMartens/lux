@@ -8,7 +8,6 @@ struct LuxCaptionPlacement: Equatable {
 
 struct LuxCaptionLayout {
     let area: CGSize
-    let controlsLimit: CGFloat?
     let lineHeight: CGFloat
     let offsetPercent: Double
 
@@ -17,7 +16,7 @@ struct LuxCaptionLayout {
     private struct Item {
         let cue: LuxCaptionDocument.Cue
         var rect: CGRect
-        let home: CGPoint
+        var home: CGPoint
         var clip: CGRect?
     }
 
@@ -75,9 +74,6 @@ struct LuxCaptionLayout {
             rect.origin.y = min(max(rect.origin.y, 0), max(0, area.height - rect.height))
             var item = Item(cue: cue, rect: rect, home: rect.origin)
             if cue.isFlow {
-                if let controlsLimit, item.rect.maxY > controlsLimit {
-                    item.rect.origin.y = max(0, controlsLimit - item.rect.height)
-                }
                 avoidOverlaps(&item, placed: placed.map { items[$0] })
                 placed.append(items.count)
             }
@@ -132,6 +128,7 @@ struct LuxCaptionLayout {
         var bottom = region.maxY
         for index in members.reversed() {
             items[index].rect.origin = CGPoint(x: region.minX, y: bottom - items[index].rect.height)
+            items[index].home = items[index].rect.origin
             items[index].clip = region
             bottom -= items[index].rect.height
         }
@@ -156,7 +153,7 @@ struct LuxCaptionLayout {
         let high =
             vertical
             ? max(0, area.width - item.rect.width)
-            : max(0, min(area.height - item.rect.height, controlsLimit.map { $0 - item.rect.height } ?? .infinity))
+            : max(0, area.height - item.rect.height)
         let start = item.rect
         func search(towardLow: Bool) -> CGRect? {
             var candidate = start
@@ -191,7 +188,7 @@ struct LuxCaptionLayout {
         guard let top = flow.map(\.rect.minY).min(), let bottom = flow.map(\.rect.maxY).max() else { return 0 }
         let requested = area.height * CGFloat(offsetPercent) / 100
         let topDelta = -top
-        let bottomDelta = min(area.height, controlsLimit ?? area.height) - bottom
+        let bottomDelta = area.height - bottom
         if topDelta <= bottomDelta {
             return min(max(requested, topDelta), bottomDelta)
         }

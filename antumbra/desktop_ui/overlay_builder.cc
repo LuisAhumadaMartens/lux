@@ -315,22 +315,7 @@ Rect UiOverlayBuilder::Moved(const Rect& rect, float density) const {
                       .d = t.d,
                       .e = t.e / density,
                       .f = t.f / density};
-  const std::array<Point, 4> corners = {
-      linear.Apply(Point{rect.x, rect.y}),
-      linear.Apply(Point{rect.Right(), rect.y}),
-      linear.Apply(Point{rect.x, rect.Bottom()}),
-      linear.Apply(Point{rect.Right(), rect.Bottom()})};
-  float left = corners[0].x;
-  float top = corners[0].y;
-  float right = left;
-  float bottom = top;
-  for (const Point& corner : corners) {
-    left = std::min(left, corner.x);
-    top = std::min(top, corner.y);
-    right = std::max(right, corner.x);
-    bottom = std::max(bottom, corner.y);
-  }
-  return Rect{left, top, right - left, bottom - top};
+  return linear.Bounds(rect);
 }
 
 void UiOverlayBuilder::SelectImage(std::uint64_t key,

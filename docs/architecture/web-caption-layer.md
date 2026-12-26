@@ -36,11 +36,11 @@ is an absolutely positioned child of it:
 - The two axis placements of the document give the box's position. A placement in per cent is a fraction of the safe
   rectangle, and a placement in lines is a number of line heights, measured from the cue's font size. The anchor says
   which point of the box sits at the position.
-- The layer measures each box once per repaint, keeps it inside the safe rectangle, moves it above the controls, then
-  moves overlapping `flow` cues apart along the block axis. A vertical cue moves the way its lines progress first:
-  to the left for `vertical_rl` and to the right for `vertical_lr`. A cue whose placement is `fixed` is not moved by the
-  controls or by other cues. Boxes are written as pixel offsets, so a `ResizeObserver` on the container repeats the
-  step when the container changes size.
+- The layer measures each box once per layout, keeps it inside the safe rectangle and moves overlapping `flow` cues
+  apart along the block axis. A vertical cue tries the direction in which its lines progress first. A
+  `ResizeObserver` on the container repeats the step when the container changes size.
+- After applying the position offset, the layer checks for overlap with visible UI. A fixed cue moves when UI
+  intersects its painted box. Cues sharing a region move together with their painted background.
 
 Colours and sizes come from the design tokens (`--lux-player-captions-font_size`, `--lux-player-captions-text` and
 `--lux-player-captions-window`). The author's value for a run (bold, italic, underline, colour, size and family)
@@ -59,9 +59,19 @@ replaces the token. A non-null member of `preferences` replaces the author's val
 
 ## Controls
 
-The element reports where the controls begin with `setControlsTop(px)` in the container's coordinates, and `null`
-when the chrome is hidden (`modes.chrome_visible` is false). While a number is set and the document's
-`avoid_controls` is true, no `flow` cue extends below it, and a cue returns to its own place when the value is `null`.
+The element reports the visible bounds of controls, menus, ad bands, theme decorations, status panels, and slotted
+overlays in caption-layer CSS pixels. The control bar, and each region of a theme layout, is one rectangle: its own
+box when it paints a surface, and otherwise the bounds of its visible controls and decorations. The element reads
+the bounds during the active caption frame loop, including while playback is paused. A caller using the standalone
+layer can provide an `occupiedRects` callback or submit a snapshot with `setOccupiedRects(rectangles)`. A snapshot
+replaces the callback. The existing `setControlsTop(px)` method reserves a full-width strip for flow captions and
+releases it when passed `null`.
+
+With `avoid_controls` enabled, the closest clear placement wins. Equally close positions resolve upward and then
+leftward. Moves ease out over 135 ms. A clear target tolerates one CSS pixel of drift. A collision moves a cue at
+once, and any other move, such as the return home, waits for 100 ms first. Reduced motion applies the target
+immediately. The rules and safe-area fallback are specified in
+[ADR-0087](../adr/0087-move-captions-around-visible-ui.md).
 
 ## Reconciling
 

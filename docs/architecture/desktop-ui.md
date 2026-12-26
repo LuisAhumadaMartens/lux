@@ -617,24 +617,23 @@ folder. The [compatibility data](../../tools/compatibility/README.md#desktop-ad-
 
 ## Captions and the controls
 
-Caption layout runs in Umbra (`umbra::text::LayoutCaptions`) and the compositor only draws the boxes it returns.
-Two integrator settings shape it, and `RefreshCaptionFrame` reads both on every refresh, so both apply live:
+Umbra lays out each caption in the safe area. The desktop compositor measures the visible UI as it paints the
+frame, then supplies those rectangles to Umbra to resolve the caption's final displacement. Two settings apply live.
 
-- `text.layout.safe_area_percent` (80 to 100, default 100) centres a safe rectangle inside the video area. Cue
-  positions, lines and grid cells are fractions of that rectangle, so a lower value also keeps captions clear of
-  television overscan. The default leaves existing placement unchanged.
-- `text.layout.avoid_controls` (default on) keeps captions above the control band. The compositor passes the layout
-  engine a `controls_top` limit equal to the video area's bottom edge minus the part of the band that overlaps it,
-  scaled by the chrome's fade value. The limit therefore glides with the fade instead of jumping, and it is zero
-  while the chrome is hidden. It moves only what the band would cover:
-  - text cues (WebVTT, SRT, IMSC and the CEA captions) are placed above the limit before overlap avoidance runs, so
-    stacked cues keep their order and spacing;
-  - fixed-position cues (ASS and SSA `\pos`) move one by one, so a sign in the middle of the picture stays where its
-    author put it.
+- `text.layout.safe_area_percent` (80 to 100, default 100) centres a safe rectangle. Text placement, authored
+  regions and grid positions use its dimensions.
+- `text.layout.avoid_controls` (default on) moves an overlapping caption the shortest distance that clears the
+  control regions, menu, ad band, icons, theme decorations and other visible UI. The snapshot includes each
+  element's clipping and animation transform. A visible control occupies its whole target. Each of the `top`,
+  `centre`, `bottom` and `edge` regions is one rectangle: the bounds of its surface, controls and clock text. A
+  caption therefore never settles between two controls of a region or inside the seek bar's target. The caption
+  keeps its authored position when that position is clear. Captions in a region move with their clip and
+  background. Adjacent automatic lines move as a stack.
 
-  A cue that is already above the limit does not move. The position offset preference cannot push the group back
-  into the band while the controls are visible. Moving a cue only changes its box, so the glyph atlas rasterises no
-  new glyph when the controls appear or hide.
+The compositor checks for overlap after applying the viewer's position offset. The caption moves over 135 ms on the
+presentation clock. A collision moves it at once. A move that no collision forces, such as the return when the UI
+hides, waits 100 ms first. Reduced motion applies the target position directly. Pausing playback still allows the
+transition to finish. See [ADR-0087](../adr/0087-move-captions-around-visible-ui.md).
 
 Bitmap cues (the IMSC image profile and any later bitmap subtitle source) take a separate path from text cues.
 `RefreshCaptionFrame` asks each showing caption or subtitle track for `ActiveBitmapCues`, which shares the immutable
@@ -646,7 +645,7 @@ draws them before the text cues:
 - a cue without a region is drawn at its natural size in device pixels, scaled down uniformly to fit the safe area, and
   centred at the bottom of it;
 - the image moves, without scaling, to stay inside the safe rectangle that `text.layout.safe_area_percent` defines, and
-  above the `text.layout.avoid_controls` limit while the controls are visible, but never above the safe rectangle's top;
+  clear of visible UI while `text.layout.avoid_controls` is enabled;
 - the whole group is clipped to the viewport, and a cue outside its start and end time draws nothing.
 
 `UiOverlayBuilder` turns each image command into one quad of kind 3, uploads the premultiplied pixels the first time it

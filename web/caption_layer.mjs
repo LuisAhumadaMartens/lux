@@ -84,10 +84,119 @@ function intersects(a, b) {
     a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
+const origin = Object.freeze({ x: 0, y: 0 });
+const avoidanceDuration = 135;
+const relaxDelay = 100;
+
+function clipped(rect, bounds) {
+  const x = Math.max(rect.x, bounds.x);
+  const y = Math.max(rect.y, bounds.y);
+  const width = Math.min(rect.x + rect.width, bounds.x + bounds.width) - x;
+  const height = Math.min(rect.y + rect.height, bounds.y + bounds.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+function addBounds(group, rect) {
+  if (rect === null) return;
+  const home = group.home;
+  if (home === null) {
+    group.home = rect;
+    return;
+  }
+  const x = Math.min(home.x, rect.x);
+  const y = Math.min(home.y, rect.y);
+  group.home = { x, y, width: Math.max(home.x + home.width, rect.x + rect.width) - x,
+    height: Math.max(home.y + home.height, rect.y + rect.height) - y };
+}
+
+function translated(home, offset) {
+  return { ...home, x: home.x + offset.x, y: home.y + offset.y };
+}
+
+function clearOffset(home, area, obstacles, offset) {
+  const rect = translated(home, offset);
+  return rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= area.width &&
+    rect.y + rect.height <= area.height && !obstacles.some((other) => intersects(rect, other));
+}
+
+function nearestOffset(home, area, obstacles) {
+  if (!obstacles.some((other) => intersects(home, other))) return origin;
+  const right = area.width - home.width;
+  const bottom = area.height - home.height;
+  if (right < 0 || bottom < 0) return origin;
+  const columns = new Set([home.x, 0, right]);
+  for (const rect of obstacles) {
+    columns.add(rect.x - home.width).add(rect.x + rect.width);
+  }
+  const byTop = [...obstacles].sort((a, b) => a.y - b.y);
+  let best = origin;
+  let distance = Infinity;
+  const consider = (x, y) => {
+    const dx = x - home.x;
+    const dy = y - home.y;
+    const squared = dx * dx + dy * dy;
+    if (squared < distance || (squared === distance && (dy < best.y || (dy === best.y && dx < best.x)))) {
+      best = { x: dx, y: dy };
+      distance = squared;
+    }
+  };
+  for (const x of columns) {
+    if (x < 0 || x > right) continue;
+    let low = 0;
+    for (const rect of byTop) {
+      if (x <= rect.x - home.width || x >= rect.x + rect.width) continue;
+      const high = Math.min(bottom, rect.y - home.height);
+      if (low <= high) consider(x, Math.max(low, Math.min(home.y, high)));
+      low = Math.max(low, rect.y + rect.height);
+      if (low > bottom) break;
+    }
+    if (low <= bottom) consider(x, Math.max(low, Math.min(home.y, bottom)));
+  }
+  return best;
+}
+
+function displayedOffset(motion, now) {
+  const remaining = Math.max(0, 1 - (now - motion.start) / avoidanceDuration) ** 3;
+  return { x: motion.target.x + (motion.from.x - motion.target.x) * remaining,
+    y: motion.target.y + (motion.from.y - motion.target.y) * remaining };
+}
+
+function updateMotion(group, target, area, obstacles, now, instant) {
+  let motion = group.motion;
+  if (motion === null) {
+    motion = { from: target, target, start: now, relaxingSince: null };
+    group.motion = motion;
+  }
+  const old = motion.target;
+  let relaxing = false;
+  if ((target.x !== old.x || target.y !== old.y) && clearOffset(group.home, area, obstacles, old)) {
+    const home = target.x === 0 && target.y === 0;
+    if (!home && Math.hypot(target.x - old.x, target.y - old.y) <= 1) target = old;
+    else relaxing = true;
+  }
+  if (relaxing) {
+    motion.relaxingSince ??= now;
+    if (now - motion.relaxingSince < relaxDelay) target = old;
+  } else {
+    motion.relaxingSince = null;
+  }
+  if (target.x !== old.x || target.y !== old.y) {
+    motion.from = displayedOffset(motion, now);
+    motion.start = now;
+    motion.target = target;
+  }
+  if (instant) motion.from = motion.target;
+  return displayedOffset(motion, now);
+}
+
 const frameHeightVariable = "--lux-caption-frame-height";
 
 function defaultMeasure(node) {
-  return { width: node.offsetWidth, height: node.offsetHeight };
+  const style = node.ownerDocument.defaultView.getComputedStyle(node);
+  const width = Number.parseFloat(style.width);
+  const height = Number.parseFloat(style.height);
+  return { width: Number.isFinite(width) ? width : node.offsetWidth,
+    height: Number.isFinite(height) ? height : node.offsetHeight };
 }
 
 export class CaptionLayer {
@@ -126,6 +235,14 @@ export class CaptionLayer {
     this.painted = null;
     this.paintedVersion = null;
     this.controlsTop = null;
+    this.occupiedRects = options.occupiedRects ?? (() => []);
+    this.reduceMotion = options.reduceMotion ??
+      (() => this.document.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true);
+    this.now = options.now ?? (() => performance.now());
+    this.groups = new Map();
+    this.avoidanceArea = null;
+    this.obstacles = null;
+    this.moving = false;
     this.showing = false;
     this.frameToken = null;
     this.framePending = false;
@@ -133,13 +250,14 @@ export class CaptionLayer {
     this.runFrame = () => {
       this.framePending = false;
       this.frameToken = null;
-      if (!this.showing || this.disposed) {
+      if (this.disposed || (!this.showing && !this.moving)) {
         return;
       }
       try {
-        this.refresh();
+        if (this.showing) this.refresh();
+        else this.updateAvoidance();
       } finally {
-        this.scheduleFrame();
+        if (this.showing || this.moving) this.scheduleFrame();
       }
     };
     this.resizeObserver = null;
@@ -182,15 +300,21 @@ export class CaptionLayer {
   }
 
   refresh() {
-    if (this.source === null) {
-      return;
+    if (this.source !== null) {
+      const frame = this.source.take();
+      if (frame.version !== this.paintedVersion) {
+        this.paint(this.source.read());
+        this.paintedVersion = frame.version;
+        return;
+      }
     }
-    const frame = this.source.take();
-    if (frame.version === this.paintedVersion) {
-      return;
-    }
-    this.paint(this.source.read());
-    this.paintedVersion = frame.version;
+    this.updateAvoidance();
+  }
+
+  setOccupiedRects(rectangles) {
+    const snapshot = rectangles.map(({ x, y, width, height }) => ({ x, y, width, height }));
+    this.occupiedRects = () => snapshot;
+    this.updateAvoidance();
   }
 
   setControlsTop(top) {
@@ -211,6 +335,9 @@ export class CaptionLayer {
       node.remove();
     }
     this.regions.clear();
+    this.groups.clear();
+    this.moving = false;
+    this.obstacles = null;
     this.painted = null;
   }
 
@@ -542,7 +669,16 @@ export class CaptionLayer {
     }
     const offset = document.preferences?.position_offset_percent ?? 0;
     const delta = this.offsetDelta(items, offset, area, limit);
-    const shifted = new Set();
+    this.avoidanceArea = { x: fullWidth * inset, y: fullHeight * inset, ...area };
+    this.obstacles = null;
+    const groups = new Map();
+    const groupFor = (key) => {
+      if (!groups.has(key)) {
+        groups.set(key, { home: null, nodes: [], motion: this.groups.get(key)?.motion ?? null });
+      }
+      return groups.get(key);
+    };
+    const shifted = new Map();
     for (const item of items) {
       const { entry, rect, cue, home } = item;
       const y = cue.placement === "flow" ? rect.y + delta : rect.y;
@@ -561,11 +697,99 @@ export class CaptionLayer {
       }
       const key = `${cue.track}:${cue.region}`;
       const background = cue.region === null ? undefined : this.regions.get(key);
+      const axis = cue.box.vertical;
+      const stackAtEnd = cue.placement === "flow" && axis.from === "end" &&
+        axis.unit === "lines" && axis.offset === 0;
+      const identity = stackAtEnd
+        ? `flow:${cue.track}:${cue.writing_mode}:${JSON.stringify(cue.box.horizontal)}`
+        : `cue:${cueKey(cue)}`;
+      const group = groupFor(cue.region === null ? identity : `region:${key}`);
+      const painted = { ...rect, y };
+      addBounds(group, item.clip === null ? painted : clipped(painted, { ...item.clip, y: item.clip.y + delta }));
+      group.nodes.push(entry.node);
       if (background !== undefined && !shifted.has(key)) {
-        shifted.add(key);
+        shifted.set(key, { x: rect.x - home.x, y: y - home.y });
         background.style.setProperty("transform", `translate(${rect.x - home.x}px, ${y - home.y}px)`);
       }
     }
+    for (const bg of document.region_backgrounds ?? []) {
+      const key = `${bg.track}:${bg.region}`;
+      const node = this.regions.get(key);
+      if (!node) continue;
+      const group = groupFor(`region:${key}`);
+      const shift = shifted.get(key) ?? origin;
+      addBounds(group, { x: area.width * bg.x / 100 + shift.x, y: area.height * bg.y / 100 + shift.y,
+        width: area.width * bg.width / 100, height: area.height * bg.height / 100 });
+      group.nodes.push(node);
+    }
+    for (const [key, group] of groups) {
+      const previous = this.groups.get(key);
+      if (key.startsWith("flow:") && previous && !group.nodes.some((node) => previous.nodes.includes(node))) {
+        group.motion = null;
+      }
+    }
+    this.groups = groups;
+    this.updateAvoidance();
+  }
+
+  updateAvoidance() {
+    const area = this.avoidanceArea;
+    if (this.disposed || this.painted === null || this.groups.size === 0 || area === null) {
+      this.moving = false;
+      return;
+    }
+    const obstacles = [];
+    if (this.painted.avoid_controls) {
+      for (const rect of this.occupiedRects()) {
+        const hit = clipped(rect, area);
+        if (hit !== null) obstacles.push({ ...hit, x: hit.x - area.x, y: hit.y - area.y });
+      }
+    }
+    const changed = this.obstacles === null || this.obstacles.length !== obstacles.length ||
+      obstacles.some((r, i) => {
+        const prev = this.obstacles[i];
+        return prev.x !== r.x || prev.y !== r.y || prev.width !== r.width || prev.height !== r.height;
+      });
+    this.obstacles = obstacles;
+    if (!changed && !this.moving) return;
+    const now = this.now();
+    const instant = this.reduceMotion() || this.requestFrame === null;
+    this.moving = false;
+    const placed = [];
+    const groups = [...this.groups.values()].filter((group) => group.home !== null);
+    const clearHomes = groups.filter((group) => !obstacles.some((r) => intersects(group.home, r)));
+    for (const group of groups) {
+      const blockers = [...obstacles];
+      for (const clear of clearHomes) {
+        if (!intersects(group.home, clear.home)) blockers.push(clear.home);
+      }
+      for (const earlier of placed) {
+        if (!intersects(earlier.home, group.home)) blockers.push(translated(earlier.home, earlier.motion.target));
+      }
+      if (!this.painted.avoid_controls) group.motion = null;
+      const target = this.painted.avoid_controls ? nearestOffset(group.home, area, blockers) : origin;
+      const offset = updateMotion(group, target, area, blockers, now, instant);
+      placed.push(group);
+      const motion = group.motion;
+      this.moving ||= offset.x !== motion.target.x || offset.y !== motion.target.y ||
+        (motion.relaxingSince !== null && now - motion.relaxingSince < relaxDelay);
+      const { home } = group;
+      const x = offset.x === 0 ? 0 :
+        Math.max(-home.x, Math.min(offset.x, Math.max(0, area.width - home.width) - home.x));
+      const y = offset.y === 0 ? 0 :
+        Math.max(-home.y, Math.min(offset.y, Math.max(0, area.height - home.height) - home.y));
+      const value = x === 0 && y === 0 ? "" : `${x}px ${y}px`;
+      for (const node of group.nodes) {
+        if (node.style.getPropertyValue("translate") !== value) {
+          if (value) {
+            node.style.setProperty("translate", value);
+          } else {
+            node.style.removeProperty("translate");
+          }
+        }
+      }
+    }
+    if (this.moving && !this.showing) this.scheduleFrame();
   }
 
   stackRegion(stack, area) {
@@ -680,7 +904,11 @@ export class CaptionLayer {
     if (this.disposed) {
       return;
     }
-    this.setShowing(false);
+    this.showing = false;
+    if (this.framePending) this.cancelFrame?.(this.frameToken);
+    this.framePending = false;
+    this.frameToken = null;
+    this.clear();
     this.disposed = true;
     this.resizeObserver?.disconnect();
     this.regionLayer.remove();

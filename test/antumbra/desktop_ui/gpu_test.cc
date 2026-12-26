@@ -389,7 +389,6 @@ TEST_P(DesktopUiGoldenTest, CaptionLayoutSettingsReachTheCompositor) {
   auto track = player->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
                                     "captions", "en");
   auto cue = CaptionCue("A");
-  cue.position = 100;
   ASSERT_TRUE(track->AddCue(std::move(cue)));
   track->set_mode(umbra::player::TextTrackMode::kShowing);
   testing::Playing(rig->harness);

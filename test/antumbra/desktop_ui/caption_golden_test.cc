@@ -1027,6 +1027,26 @@ TEST_P(CaptionGoldenTest, ControlsAvoidanceKeepsCaptionsAboveTheControls) {
       CaptionLayoutOptions{.avoid_controls = true, .safe_area_percent = 100});
 }
 
+TEST_P(CaptionGoldenTest, AuthoredCaptionsAvoidOnlyTheOpenMenu) {
+  auto rig = MakeRig(testing::RigOptions{});
+  if (rig == nullptr) {
+    return;
+  }
+  testing::MenuOpened(rig->harness);
+  TextCue left = PlainCue("Left");
+  left.id = 1;
+  left.line_auto = false;
+  left.snap_to_lines = false;
+  left.line = 40;
+  left.position = 10;
+  TextCue right = left;
+  right.id = 2;
+  right.runs.front().text = "Right";
+  right.position = 80;
+  rig->ui->SetCaptionCues({left, right}, 0);
+  testing::ExpectGolden("caption_layout_menu", rig->Render());
+}
+
 TEST_P(CaptionGoldenTest, DisabledControlsAvoidanceLetsCaptionsOverlap) {
   LayoutGolden(
       "caption_layout_controls_overlap",

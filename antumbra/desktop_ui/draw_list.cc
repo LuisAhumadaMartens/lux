@@ -1,5 +1,6 @@
 #include "lux/desktop_ui/draw_list.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -152,6 +153,11 @@ void DrawList::DrawImage(const Rect& rect,
 
 void DrawList::PushClip(const Rect& rect) {
   commands_.emplace_back(PushClipCommand{rect});
+}
+
+void DrawList::MoveToBack(std::size_t first) {
+  std::ranges::rotate(commands_,
+                      commands_.begin() + static_cast<std::ptrdiff_t>(first));
 }
 
 void DrawList::PopClip() { commands_.emplace_back(PopClipCommand{}); }

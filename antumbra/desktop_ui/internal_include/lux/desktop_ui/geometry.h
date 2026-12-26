@@ -2,6 +2,7 @@
 #define LUX_DESKTOP_UI_GEOMETRY_H_
 
 #include <algorithm>
+#include <cmath>
 
 namespace lux::desktop_ui {
 
@@ -50,6 +51,21 @@ struct Rect {
     return point.x >= x && point.x < Right() && point.y >= y &&
            point.y < Bottom();
   }
+  [[nodiscard]] Rect Translated(Point offset) const {
+    return Rect{x + offset.x, y + offset.y, width, height};
+  }
+  [[nodiscard]] Rect United(const Rect& other) const {
+    if (Empty()) {
+      return other;
+    }
+    if (other.Empty()) {
+      return *this;
+    }
+    const float left = std::min(x, other.x);
+    const float top = std::min(y, other.y);
+    return Rect{left, top, std::max(Right(), other.Right()) - left,
+                std::max(Bottom(), other.Bottom()) - top};
+  }
   [[nodiscard]] Rect Inflated(float amount) const {
     return Rect{x - amount, y - amount, width + (2 * amount),
                 height + (2 * amount)};
@@ -90,6 +106,16 @@ struct Affine {
   [[nodiscard]] Point Apply(Point point) const {
     return Point{(a * point.x) + (c * point.y) + e,
                  (b * point.x) + (d * point.y) + f};
+  }
+  [[nodiscard]] Rect Bounds(const Rect& rect) const {
+    const Point origin = Apply(Point{rect.x, rect.y});
+    const float xx = a * rect.width;
+    const float xy = b * rect.width;
+    const float yx = c * rect.height;
+    const float yy = d * rect.height;
+    return Rect{origin.x + std::min(0.0F, xx) + std::min(0.0F, yx),
+                origin.y + std::min(0.0F, xy) + std::min(0.0F, yy),
+                std::abs(xx) + std::abs(yx), std::abs(xy) + std::abs(yy)};
   }
   [[nodiscard]] Affine After(const Affine& first) const {
     return Affine{.a = (a * first.a) + (c * first.b),

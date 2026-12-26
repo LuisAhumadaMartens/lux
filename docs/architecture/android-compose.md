@@ -51,6 +51,22 @@ current presentation in place, including any restored fullscreen state.
 - The spinner, the error message, and during an ad break the pod position, the countdown and the ad controls.
 - A live region that speaks the announcements of the state machine.
 
+## Caption placement
+
+Pass a `captions` composable to `LuxPlayerView` to draw between the video and the controls. It receives the view’s
+`LuxCaptionLayoutState`. Pass this to `rememberLuxCaptionOffsets` with the measured home rectangles keyed by stable
+cue or region identifiers and the safe rectangle. All rectangles use pixels relative to the chrome viewport.
+Apply each returned pixel offset when drawing its group. Supply the
+caption document’s avoidance preference and the view’s reduced-motion preference. The chrome measures each
+visible surface, including individual items in the transparent ad band, and drops it when it leaves the view.
+A group whose home rectangle touches no visible UI keeps a zero offset. A collision moves a group at once, and
+any other move waits 100 ms, as [ADR-0087](../adr/0087-move-captions-around-visible-ui.md) specifies.
+
+With standalone `LuxPlayerChrome`, create a `LuxCaptionLayoutState` per view and pass it as `captionLayout`.
+A host registers visible badges or decorations in the same Compose layout tree with
+`Modifier.luxCaptionObstacle(layout)`.
+The built-in Compose caption painter is tracked in #192.
+
 ## Tokens
 
 Every colour, size, radius, font size and duration comes from the generated

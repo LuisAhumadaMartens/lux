@@ -54,8 +54,7 @@ they hide.
 `LuxPlayerControls`. The ad slot is a view builder that an app or an ad provider fills, and it stays empty otherwise.
 It takes touches only during an ad break, and during a break the controls drop their full-screen tap and remote
 surfaces, so that no input over the ad reaches Lux
-([ADR-0042](../adr/0042-keep-player-chrome-off-the-ad-and-reduce-it-to-an-ad-band.md)). Captions move above the
-control bar while it shows.
+([ADR-0042](../adr/0042-keep-player-chrome-off-the-ad-and-reduce-it-to-an-ad-band.md)).
 
 A `requestPresentation` effect for fullscreen or inline is performed by the view, so `effectHandler` does not receive
 it. The view moves the layers into a controller presented over the window and moves them back on the way out, as
@@ -201,7 +200,16 @@ tvOS version, remote generation, and stream ID.
 and leaves shaping and painting to each renderer. `LuxVideoUIView` reads the same caption document as the
 [web caption layer](web-caption-layer.md) through `lux_player_take_caption_frame` and
 `lux_player_read_caption_frame`, and places cues by the same rules: the safe area, line and percentage positions,
-overlap avoidance, scroll-up regions, the viewer's position offset and movement above the controls.
+overlap avoidance, scroll-up regions and the viewer's position offset.
+
+The stage measures each visible control bar, menu, error panel and spinner in the video view's coordinates.
+Apply `luxCaptionObstacle()` to the painted surface of an app badge or decoration in the player's overlay slot.
+The sample app marks the statistics panel and the report label this way. A standalone SwiftUI video view takes
+view-local rectangles with `avoidingCaptionObstacles(_:)` and a UIKit host sets `LuxVideoUIView.captionObstacles`. A cue or region moves only as far as needed
+to clear those rectangles. The display link eases the displacement over 135 ms. A move that no collision forces
+waits 100 ms, so the caption holds its place through a brief dismissal.
+Reduce Motion applies each displacement immediately. The [placement rules](../adr/0087-move-captions-around-visible-ui.md)
+also apply while playback is paused.
 
 The view asks for a frame only while the player has a text track, from a display link capped at 30 Hz that pauses when
 the view leaves its window. A frame is taken only while a caption or subtitle track is showing, and the document is

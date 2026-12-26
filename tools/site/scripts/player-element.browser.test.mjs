@@ -1275,6 +1275,57 @@ const captionDocument = {
   bitmap_cues: [],
 };
 
+test("a control bar that paints no surface still occupies the bounds of its controls", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.evaluate((document) => {
+      globalThis.fixture.element.captionsFactory = () => ({
+        take: () => ({ changed: true, version: 1, showing: 1, cueCount: 1 }),
+        read: () => document,
+      });
+    }, captionDocument);
+    await fixture(page, ({ element, player }) => {
+      const bar = element.shadowRoot.querySelector("[part=controls]");
+      bar.style.setProperty("background", "transparent");
+      bar.style.setProperty("padding", "0");
+      player.tracks = [{ id: "en", kind: 0, label: "English", language: "en", mode: 2 }];
+      player.emit("loadedmetadata");
+    });
+    await update(page, { menu: {}, modes: { chrome_visible: true } });
+    await page.locator("lux-player [data-caption-cue]").waitFor({ state: "attached" });
+    const measure = () => fixture(page, ({ element }) => {
+      const root = element.shadowRoot;
+      const frame = root.querySelector("[part=captions]").getBoundingClientRect();
+      const cue = root.querySelector("[data-caption-cue]").getBoundingClientRect();
+      const controls = [...root.querySelectorAll("[part=controls] :is(button, .seekbar, .volume, .time)")]
+        .map((node) => node.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0);
+      const home = { left: (frame.left + frame.right - cue.width) / 2, right: (frame.left + frame.right + cue.width) / 2,
+        top: frame.bottom - cue.height, bottom: frame.bottom };
+      const row = controls.filter((box) => box.bottom > home.top && box.top < home.bottom)
+        .sort((a, b) => a.left - b.left);
+      return {
+        covered: row.some((box) => box.right > home.left && box.left < home.right),
+        gap: Math.max(...row.slice(1).map((box, index) => box.left - row[index].right)),
+        width: cue.width,
+        top: Math.min(...controls.map((box) => box.top)),
+        bottom: cue.bottom,
+        shift: (cue.left + cue.right - frame.left - frame.right) / 2,
+      };
+    });
+    const start = await measure();
+    assert.ok(start.covered, "a control covers the caption's own place");
+    assert.ok(start.gap > start.width, "the caption would fit between two controls of the row");
+    await page.waitForFunction(() => {
+      const root = globalThis.fixture.element.shadowRoot;
+      const tops = [...root.querySelectorAll("[part=controls] :is(button, .seekbar, .volume, .time)")]
+        .map((node) => node.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0)
+        .map((box) => box.top);
+      return root.querySelector("[data-caption-cue]").getBoundingClientRect().bottom <= Math.min(...tops) + 0.5;
+    });
+    const settled = await measure();
+    assert.ok(Math.abs(settled.shift) < 0.5, `the caption moved ${settled.shift}px sideways`);
+  });
+});
+
 test("the captions layer paints cues only while a text track is showing and keeps them clear of the controls", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     await page.evaluate((document) => {
@@ -1322,8 +1373,28 @@ test("the captions layer paints cues only while a text track is showing and keep
     await page.waitForFunction(() => {
       const root = globalThis.fixture.element.shadowRoot;
       const cue = root.querySelector("[data-caption-cue]").getBoundingClientRect().bottom;
-      return Math.abs(cue - root.querySelector("[part=captions]").getBoundingClientRect().bottom) <= 1;
+      return Math.abs(cue - root.querySelector("[part=captions]").getBoundingClientRect().bottom) < 0.02;
     });
+    const resting = await fixture(page, ({ element }) => {
+      const root = element.shadowRoot;
+      const frame = root.querySelector("[part=captions]").getBoundingClientRect();
+      const cue = root.querySelector("[data-caption-cue]").getBoundingClientRect();
+      const overlay = document.createElement("div");
+      overlay.slot = "overlay";
+      Object.assign(overlay.style, { position: "absolute", inset: "0" });
+      const empty = document.createElement("div");
+      Object.assign(empty.style, { position: "absolute", inset: "0", backgroundColor: "rgb(255 0 0 / 0)" });
+      const badge = document.createElement("span");
+      Object.assign(badge.style, { position: "absolute", border: "1px solid currentColor", width: "36px", left: `${cue.right - frame.left - 4}px`,
+        top: `${cue.top - frame.top}px`, height: `${cue.height}px` });
+      overlay.append(empty, badge);
+      element.append(overlay);
+      return { x: cue.x, y: cue.y };
+    });
+    await page.waitForFunction(({ x, y }) => {
+      const cue = globalThis.fixture.element.shadowRoot.querySelector("[data-caption-cue]").getBoundingClientRect();
+      return Math.abs(cue.x - (x - 4)) < 0.1 && Math.abs(cue.y - y) < 0.1;
+    }, resting);
     await fixture(page, ({ player }) => { player.tracks[0].mode = 0; });
     await update(page, { menu: {} });
     await cue.waitFor({ state: "detached" });
