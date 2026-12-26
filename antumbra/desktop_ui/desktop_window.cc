@@ -39,6 +39,7 @@
 #include "lux/desktop_ui/structure.h"
 #include "lux/desktop_ui/video_effects.h"
 #include "lux/desktop_ui/window_sizing.h"
+#include "lux/desktop_ui/window_theme_store.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/video/presenter.h"
@@ -62,6 +63,8 @@
 #include "umbra/text/caption_preferences.h"
 #include "umbra/theme/colour.h"
 #include "umbra/theme/feed.h"
+#include "umbra/theme/store.h"
+#include "umbra/theme/theme_files.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/sizing.h"
@@ -229,6 +232,8 @@ class DesktopWindow::Impl final
             })) {
     umbra::ui::UiDriver::Options options;
     const bool rtl = SystemRightToLeft();
+    themes_ =
+        MakeWindowThemeStore(umbra::player_ui::ThemeCryptoProvider(player));
     theme_request_ = ThemeRequestFrom(
         umbra::player::internal::SettingsAccess::Snapshot(player.settings()));
     OpenTheme();
@@ -448,6 +453,43 @@ class DesktopWindow::Impl final
 
   [[nodiscard]] const DesktopUi* Ui() const { return ui_.get(); }
 
+  ThemeReport RegisterTheme(const ThemeRegistration& registration) {
+    FollowThemeSettings();
+    const std::string bundle(registration.bundle.begin(),
+                             registration.bundle.end());
+    umbra::theme::RegisteredTheme registered;
+    std::vector<umbra::theme::Diagnostic> diagnostics;
+    const bool accepted = themes_->Register(
+        umbra::theme::RegistrationRequest{
+            .bundle = bundle,
+            .expected_digest = registration.expected_digest,
+            .require_signature = theme_request_.require_signature,
+            .allow_downgrade = registration.allow_downgrade,
+            .allow_publisher_change = registration.allow_publisher_change},
+        registered, diagnostics);
+    bool applied = false;
+    if (accepted && !lifetime_.Expired() &&
+        themes_->Resolve(DesktopSelection(theme_request_)) == registered.id) {
+      std::string selected;
+      applied = SelectTheme(selected, diagnostics);
+    }
+    theme_report_ = MakeThemeReport(ThemeOperation::kRegistration, applied,
+                                    std::move(registered.id), diagnostics);
+    theme_report_.registered = accepted;
+    theme_report_.version = std::move(registered.version);
+    return theme_report_;
+  }
+
+  ThemeReport LatestThemeReport() {
+    FollowThemeSettings();
+    return theme_report_;
+  }
+
+  void InstallThemeStore(std::unique_ptr<umbra::theme::ThemeStore> store) {
+    themes_ = std::move(store);
+    draws_unverified_theme_ = false;
+  }
+
   [[nodiscard]] internal::ActiveTheme Theme() const {
     return {.theme = theme_.id,
             .layout =
@@ -603,27 +645,75 @@ class DesktopWindow::Impl final
                   .latched = preferred.latched});
   }
 
+  void FollowThemeSettings() {
+    if (lifetime_.Expired()) {
+      return;
+    }
+    RefreshTheme(
+        umbra::player::internal::SettingsAccess::Snapshot(player_.settings()));
+  }
+
+  static ThemeReport MakeThemeReport(
+      ThemeOperation operation, bool applied, std::string id,
+      const std::vector<umbra::theme::Diagnostic>& diagnostics) {
+    ThemeReport report{.operation = operation,
+                       .registered = false,
+                       .applied = applied,
+                       .id = std::move(id),
+                       .version = {},
+                       .diagnostics = {}};
+    report.diagnostics.reserve(diagnostics.size());
+    for (const umbra::theme::Diagnostic& diagnostic : diagnostics) {
+      report.diagnostics.push_back(ThemeDiagnostic{
+          .severity = diagnostic.severity == umbra::theme::Severity::kError
+                          ? ThemeSeverity::kError
+                          : ThemeSeverity::kWarning,
+          .rule = diagnostic.rule,
+          .file = diagnostic.file,
+          .member = diagnostic.member,
+          .message = diagnostic.message});
+    }
+    return report;
+  }
+
+  static void LogThemeProblems(
+      const std::vector<umbra::theme::Diagnostic>& diagnostics) {
+    for (const umbra::theme::Diagnostic& diagnostic : diagnostics) {
+      if (diagnostic.severity == umbra::theme::Severity::kError) {
+        LUX_LOG(kRender, kWarning) << "Theme: " << diagnostic.message;
+      }
+    }
+  }
+
   static ThemeRequest ThemeRequestFrom(
       const umbra::settings::Snapshot& snapshot) {
     return ThemeRequest{
         .id = snapshot.Get(umbra::settings::kUiThemeId),
         .options = snapshot.Get(umbra::settings::kUiThemeOptions),
-        .layout = snapshot.Get(umbra::settings::kUiLayoutDesktop)};
+        .layout = snapshot.Get(umbra::settings::kUiLayoutDesktop),
+        .require_signature = snapshot.Get(umbra::settings::kUiThemeSignature) ==
+                             umbra::settings::UiThemeSignature::kRequired};
   }
 
   void OpenTheme() {
-    absl::StatusOr<DesktopTheme> opened = OpenDesktopTheme(theme_request_);
+    absl::StatusOr<DesktopTheme> opened =
+        OpenStartupTheme(*themes_, theme_request_);
+    const std::string wanted =
+        themes_->Resolve(DesktopSelection(theme_request_));
     if (!opened.ok()) {
       LUX_LOG(kRender, kError)
           << "Cannot open a theme: " << opened.status().message();
       theme_ = {};
+      theme_report_ =
+          MakeThemeReport(ThemeOperation::kSelection, false, wanted, {});
       ApplyThemeSettings();
       return;
     }
     theme_ = *std::move(opened);
-    for (const std::string& problem : theme_.problems) {
-      LUX_LOG(kRender, kWarning) << "Theme: " << problem;
-    }
+    LogThemeProblems(theme_.diagnostics);
+    theme_report_ =
+        MakeThemeReport(ThemeOperation::kSelection, !theme_.fell_back, wanted,
+                        theme_.diagnostics);
     ApplyThemeSettings();
   }
 
@@ -645,17 +735,50 @@ class DesktopWindow::Impl final
     }
   }
 
-  void ApplyTheme() {
+  bool SelectTheme(std::string& id,
+                   std::vector<umbra::theme::Diagnostic>& diagnostics) {
+    return umbra::theme::SelectUnderSignaturePolicy(
+        *themes_, DesktopSelection(theme_request_), draws_unverified_theme_, id,
+        [this, &diagnostics](const umbra::theme::ThemeSelection& selection) {
+          return AdoptTheme(selection, diagnostics);
+        });
+  }
+
+  bool AdoptTheme(const umbra::theme::ThemeSelection& selection,
+                  std::vector<umbra::theme::Diagnostic>& diagnostics) {
+    DesktopTheme next;
+    next.id = themes_->Resolve(selection);
+    next.feed = themes_->Open(selection, diagnostics);
+    if (next.feed == nullptr) {
+      return false;
+    }
+    next.layout =
+        SelectDesktopLayout(*next.feed, theme_request_.layout, diagnostics);
+    if (ui_ != nullptr) {
+      if (const absl::Status applied =
+              ui_->SetTheme(next.feed, ui_->Contexts());
+          !applied.ok()) {
+        umbra::theme::ReportRenderFailure(diagnostics,
+                                          std::string(applied.message()));
+        return false;
+      }
+    }
+    theme_ = std::move(next);
+    ApplyThemeSettings();
+    ReloadConfig();
+    ShareTheme();
+    return true;
+  }
+
+  void ApplyLayout() {
     if (theme_.feed == nullptr) {
       return;
     }
-    if (const absl::Status applied =
-            ui_->SetTheme(theme_.feed, ui_->Contexts());
-        !applied.ok()) {
-      LUX_LOG(kRender, kWarning)
-          << "Cannot apply the theme: " << applied.message();
-    }
-    ShareTheme();
+    std::vector<umbra::theme::Diagnostic> diagnostics;
+    theme_.layout =
+        SelectDesktopLayout(*theme_.feed, theme_request_.layout, diagnostics);
+    LogThemeProblems(diagnostics);
+    ReloadConfig();
   }
 
   void ShareTheme() {
@@ -675,10 +798,24 @@ class DesktopWindow::Impl final
     if (request == theme_request_) {
       return;
     }
+    ThemeRequest moved = theme_request_;
+    moved.layout = request.layout;
+    const bool layout_changed = request.layout != theme_request_.layout;
+    const bool only_layout_changed = request == moved;
     theme_request_ = std::move(request);
-    OpenTheme();
-    ReloadConfig();
-    ApplyTheme();
+    if (only_layout_changed) {
+      ApplyLayout();
+      return;
+    }
+    std::string id;
+    std::vector<umbra::theme::Diagnostic> diagnostics;
+    const bool applied = SelectTheme(id, diagnostics);
+    LogThemeProblems(diagnostics);
+    theme_report_ = MakeThemeReport(ThemeOperation::kSelection, applied,
+                                    std::move(id), diagnostics);
+    if (!applied && layout_changed) {
+      ApplyLayout();
+    }
   }
 
   void ReloadConfig() {
@@ -954,8 +1091,11 @@ class DesktopWindow::Impl final
   WindowAspectKeeper aspect_;
   bool fullscreen_ = false;
   std::unique_ptr<umbra::ui::UiDriver> driver_;
+  std::unique_ptr<umbra::theme::ThemeStore> themes_;
   ThemeRequest theme_request_;
   DesktopTheme theme_;
+  ThemeReport theme_report_;
+  bool draws_unverified_theme_ = false;
   umbra::theme::Palette palette_ = umbra::theme::Palette::kSrgb;
 #ifdef LUX_DESKTOP_ADS
   std::shared_ptr<umbra::ads::BeaconDispatcher> ad_beacons_;
@@ -1033,6 +1173,17 @@ bool DesktopWindow::PlayVast(std::string_view response,
 
 void DesktopWindow::ResumeAd() { impl_->ResumeAd(); }
 
+ThemeReport DesktopWindow::RegisterTheme(
+    const ThemeRegistration& registration) {
+  const std::shared_ptr<Impl> impl = impl_;
+  return impl->RegisterTheme(registration);
+}
+
+ThemeReport DesktopWindow::LatestThemeReport() {
+  const std::shared_ptr<Impl> impl = impl_;
+  return impl->LatestThemeReport();
+}
+
 VideoEffectStatus DesktopWindow::RegisterVideoEffect(
     const VideoEffect& effect) {
   return impl_->RegisterVideoEffect(effect);
@@ -1052,6 +1203,11 @@ std::uint64_t internal::DesktopWindowAccess::RefreshCount(
 std::uint64_t internal::DesktopWindowAccess::EventCount(
     const DesktopWindow& window) {
   return window.impl_->EventCount();
+}
+
+void internal::DesktopWindowAccess::InstallThemeStore(
+    DesktopWindow& window, std::unique_ptr<umbra::theme::ThemeStore> store) {
+  window.impl_->InstallThemeStore(std::move(store));
 }
 
 internal::ActiveTheme internal::DesktopWindowAccess::Theme(

@@ -79,11 +79,11 @@ bool ThemeRegistry::Register(const RegistrationRequest& request,
   }
   next.id = Text(*root, "id");
   next.version = Text(*root, "version");
-  if (!MayReplace(next, request, diagnostics)) {
-    return false;
-  }
   if (registered != nullptr) {
     *registered = RegisteredTheme{.id = next.id, .version = next.version};
+  }
+  if (!MayReplace(next, request, diagnostics)) {
+    return false;
   }
   const auto held = std::ranges::find(entries_, next.id, &Entry::id);
   if (held == entries_.end()) {

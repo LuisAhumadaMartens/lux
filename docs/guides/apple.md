@@ -208,6 +208,23 @@ and background tokens. What the viewer chooses under Subtitles and Captioning in
 author's styling field by field. The overlay is a view of the app, so it does not appear in the Picture in Picture
 window. See [Captions](../architecture/swiftui-renderer.md#captions) for what is drawn.
 
+### Fullscreen
+
+`LuxPlayerView` is the picture, the controls and an ad slot in one view, and it performs fullscreen itself. Add
+`.ignoresSafeArea()` to fill the screen with it; the controls stay inside the safe area.
+
+```swift
+LuxPlayerView(player: player, model: controls, fullscreenOrientation: .landscape)
+```
+
+Playback, captions and the selected tracks carry over, because the same views move into and out of fullscreen. The
+model's `effectHandler` no longer receives the fullscreen and inline requests, but it still receives the others. iPhone
+turns to `fullscreenOrientation`, so the app has to support that orientation in its `Info.plist`. A view passed as
+the ad slot does not see the SwiftUI environment around `LuxPlayerView`, so apply the environment values and objects it
+reads inside the view builder. The
+[renderer page](../architecture/swiftui-renderer.md#player-view-and-fullscreen) describes the layers, Back and Picture
+in Picture.
+
 ## Lock screen, Picture in Picture and AirPlay
 
 Nothing appears in system playback until the app asks for it. Create the adapters next to the player and keep them:
@@ -217,6 +234,18 @@ let nowPlaying = LuxNowPlaying(player: player, metadata: LuxNowPlayingMetadata(t
 let pictureInPicture = LuxPictureInPicture(player: player, layer: videoView.layer)
 pictureInPicture.start()
 ```
+
+With `LuxPlayerView`, pass `allowsPictureInPicture: true` instead of creating the Picture in Picture adapter yourself.
+The view then owns it, and a button of yours only has to send the request:
+
+```swift
+LuxPlayerView(player: player, model: controls, allowsPictureInPicture: true)
+controls.send(.togglePictureInPicture)
+```
+
+The built-in controls have no Picture in Picture button. `LuxPictureInPicture.isSupported` says whether to show yours.
+The window closes when the view goes away. To keep it open after your player screen has gone, host `LuxVideoUIView`
+yourself and create the adapter for its layer, as in the first example.
 
 `LuxNowPlaying` fills the lock screen and Control Centre and answers headphones and the Siri Remote.
 `LuxPictureInPicture` takes the layer you gave to `setVideoOutput(_:)`, which for `LuxVideoUIView` is the view's own

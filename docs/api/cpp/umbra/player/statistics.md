@@ -130,7 +130,7 @@ CTA-2066 Average Initial Startup Time: arithmetic mean of successful initial sta
 `dropped_frames` is the cumulative number of video frames the port reported dropped instead of presented. It does not decrease on a seek. It is an Lux-specific count.
 
 \var umbra::player::StatisticsSnapshot::live_latency_ms
-`live_latency_ms` is the most recently reported live-edge-to-playhead distance in milliseconds. It is absent for non-live playback and is an Lux-specific metric.
+`live_latency_ms` is the most recently reported live-edge-to-playhead distance in milliseconds. For a DASH stream whose segments can be fetched before they are complete, it is measured from the synchronised wall clock. It is absent for non-live playback and is an Lux-specific metric.
 
 \var umbra::player::Statistic::value
 Optional metric value. An empty value means that no applicable sample exists.

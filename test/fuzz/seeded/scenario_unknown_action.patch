@@ -1,9 +1,9 @@
 diff --git a/antumbra/apps/lux-cli/scenario.cc b/antumbra/apps/lux-cli/scenario.cc
 --- a/antumbra/apps/lux-cli/scenario.cc
 +++ b/antumbra/apps/lux-cli/scenario.cc
-@@ -453,7 +453,10 @@ class StepReader {
-       step->action = ScenarioAction::kSelectQuality;
-       return ReadQuality(step);
+@@ -457,7 +457,10 @@ class StepReader {
+       step->action = ScenarioAction::kTheme;
+       return ReadTheme(step);
      }
 -    return Fail("has an unknown action " + Quote(name));
 +    std::array<char, 16> unknown{};
