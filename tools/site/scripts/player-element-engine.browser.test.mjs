@@ -451,9 +451,7 @@ test("iPhone WebKit pseudo-fullscreen respects safe areas and restores the host 
     for (const property of ["fullscreenEnabled", "webkitFullscreenEnabled"]) {
       Object.defineProperty(document, property, { value: false });
     }
-    HTMLVideoElement.prototype.webkitEnterFullscreen = () => {
-      throw new Error("Automatic fullscreen chose the native video surface");
-    };
+    Object.defineProperty(HTMLVideoElement.prototype, "webkitEnterFullscreen", { value: undefined });
   }, { width: 320, contextOptions: profile });
   try {
     await ready(page);

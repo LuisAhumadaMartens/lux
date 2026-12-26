@@ -66,7 +66,13 @@ export async function startDemo({
   renderSettingsPanel(model, settingsRoot);
 
   const selection = { preset: null, src: null, sub: null };
-  const extras = {};
+  const extras = {
+    "document.fullscreenEnabled": String(document.fullscreenEnabled),
+    "document.webkitFullscreenEnabled": String(document.webkitFullscreenEnabled),
+    "Element.requestFullscreen": typeof Element.prototype.requestFullscreen,
+    "Element.webkitRequestFullscreen": typeof Element.prototype.webkitRequestFullscreen,
+    "video.webkitEnterFullscreen": typeof player.videoElement.webkitEnterFullscreen,
+  };
   let engine = null;
   let forcedOutputPath = null;
 
@@ -262,6 +268,7 @@ export async function startDemo({
     }
   });
 
+  updateStats();
   let engineFailure = "";
   engineStatus.textContent = "Loading the playback engine…";
   engineStatus.setAttribute("data-state", "loading");

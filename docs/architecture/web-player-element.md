@@ -448,8 +448,8 @@ button. At the end of the row, focus stays on the current control.
 ## Fullscreen and picture-in-picture
 
 `web/presentation.mjs` (`PresentationController`) carries out the machine's `REQUEST_PRESENTATION` effect, which
-reaches the element inside the user's gesture, and reports what the browser did with `notifyPresentation`. ADR-0040
-chooses the modes. The element owns no mode logic of its own.
+reaches the element inside the user's gesture, and reports what the browser did with `notifyPresentation`. [ADR-0088](../adr/0088-prefer-native-video-fullscreen-on-phones-without-element-fullscreen.md)
+chooses the web fullscreen mode. The element owns no mode logic of its own.
 
 ### Fullscreen modes
 
@@ -458,16 +458,16 @@ the browser cannot honour falls back to `auto`.
 
 | Mode (`fullscreenMode`) | Used when | How |
 |-------------------------|-----------|-----|
-| `element` | `auto` and `document.fullscreenEnabled` (or the `webkit` prefix) is true; `element` | `requestFullscreen()` on the `<lux-player>` element, so the controls, captions and ad container stay in the fullscreen subtree |
-| `pseudo` | `auto` where there is no element fullscreen but `<video>` has `webkitEnterFullscreen`, which is iPhone Safari; `pseudo` | The player frame, a `<dialog>` that wraps the player root, opens with `showModal()` and so enters the top layer. The video element is not moved, so playback is not interrupted |
-| `native-video` | `native_video`, never during an ad break | `webkitEnterFullscreen()` on the video. The page's own controls and captions are not visible in this mode |
+| `element` | `auto` and the document enables the matching standard or prefixed element method; `element` | `requestFullscreen()` on the `<lux-player>` element, so the controls, captions and ad container stay in the fullscreen subtree |
+| `pseudo` | With a dialog and no element fullscreen, `auto` uses this mode on phones for canvas output, unavailable native entry, or ads that need page controls. Other devices use it when the video exposes native fullscreen. The explicit preference is `pseudo`. | The player frame, a `<dialog>` that wraps the player root, opens with `showModal()` and so enters the top layer. The video element is not moved, so playback is not interrupted |
+| `native-video` | Visible video on a phone without element fullscreen, or `native_video`, outside a client-side break | `webkitEnterFullscreen()` on the video. The page's own controls and captions are not visible in this mode |
 | `null` | No mode is possible, as on a TV browser with no fullscreen | The fullscreen control is hidden and `requestFullscreen()` rejects with `NotSupportedError` |
 
 `fullscreenMode` reports the active mode while the player is fullscreen, and otherwise the mode the next request
 would use. `requestFullscreen(options)` and `exitFullscreen()` apply the same selection. A `fullscreenchange` event
 bubbles from the element in every mode, including `pseudo` and `native-video`.
 
-Pseudo-fullscreen fixes the frame to the viewport with `100dvh` (and `100vh` as the fallback) and pads it with
+Pseudo-fullscreen sizes the frame to `100dvh`, falling back to `100svh` or `100vh`, and pads it with
 `env(safe-area-inset-*)`. The host page needs `viewport-fit=cover` in its viewport meta tag for the insets to be
 non-zero, and the demo sets it. The player locks scrolling on the document element and restores the previous
 `overflow` and `overscroll-behavior` on both axes, including inline declaration priorities. Closing the dialog
@@ -492,9 +492,9 @@ video therefore stays portrait. `unlock()` runs on exit.
 
 Platform limits:
 
-- **iOS Safari and every iOS browser.** `screen.orientation.lock` does not exist, so nothing is locked. The player is
-  in pseudo-fullscreen, and when the device is in portrait with a landscape video the `rotate-hint` part shows the
-  `rotateHint` label until the device turns.
+- **iPhone Safari.** In pseudo-fullscreen, a portrait phone with a landscape video shows the `rotate-hint`
+  part when orientation is unlocked. The hint clears after 3.5 seconds, when the phone turns, or when an error
+  appears. Native video fullscreen uses system controls.
 - **Chrome for Android.** Only a page that is fullscreen may lock the orientation, so the lock follows entry into
   element fullscreen and is dropped on exit. In pseudo-fullscreen the request is refused and the hint shows.
 - **Firefox for Android** and other browsers without the API behave like iOS Safari.

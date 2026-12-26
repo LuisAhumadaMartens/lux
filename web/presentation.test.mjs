@@ -9,8 +9,12 @@ test("auto picks element fullscreen where the browser has it", () => {
   assert.equal(resolveFullscreenMode({ preference: "auto", element: true, pseudo: false, nativeVideo: false }), FullscreenMode.ELEMENT);
 });
 
-test("auto picks pseudo-fullscreen where only native video fullscreen exists, as on iPhone", () => {
+test("auto prefers native video on phones and preserves the tablet fallback", () => {
+  assert.equal(resolveFullscreenMode({ element: false, pseudo: true, nativeVideo: true, phone: true }), FullscreenMode.NATIVE_VIDEO);
+  assert.equal(resolveFullscreenMode({ element: false, pseudo: true, nativeVideo: false, phone: true }), FullscreenMode.PSEUDO);
   assert.equal(resolveFullscreenMode({ element: false, pseudo: true, nativeVideo: true }), FullscreenMode.PSEUDO);
+  const canvas = setup({ phone: false, doc: { fullscreenEnabled: false }, visible: false });
+  assert.equal(canvas.controller.fullscreenMode, "pseudo");
 });
 
 test("auto offers nothing when no fullscreen exists", () => {
@@ -187,7 +191,17 @@ function setup({ prefixed = false, settings = {}, doc = {}, orientation = {}, po
   const handlers = new Map();
   const queries = [];
   const frames = [];
+  const timers = new Map();
+  class Element {}
+  Element.prototype.requestFullscreen = () => {};
+  Element.prototype.webkitRequestFullscreen = () => {};
   const win = {
+    Element,
+    setTimeout(callback, delay) {
+      timers.set(callback, delay);
+      return callback;
+    },
+    clearTimeout(callback) { timers.delete(callback); },
     screen: {
       orientation: {
         lock: (type) => {
@@ -234,6 +248,7 @@ function setup({ prefixed = false, settings = {}, doc = {}, orientation = {}, po
     adActive: () => ad,
     videoVisible: () => visible,
     requestElement: async () => {
+      await win.Element.prototype.requestFullscreen?.();
       document.fullscreenElement = host;
       document.dispatchEvent(new Event("fullscreenchange"));
     },
@@ -250,7 +265,11 @@ function setup({ prefixed = false, settings = {}, doc = {}, orientation = {}, po
       frames.shift()();
     }
   };
-  return { controller, host, frame, video, style, document, win, windows, locks, handlers, queries, reports, events, intents, hints, flush };
+  const setAd = (active) => {
+    ad = active;
+    controller.updateAdBreak();
+  };
+  return { controller, host, frame, video, style, document, win, windows, locks, handlers, queries, reports, events, intents, hints, flush, timers, setAd };
 }
 
 test("element fullscreen is reported, resized once and left through the document", async () => {
@@ -340,6 +359,7 @@ test("a dialog that cannot open restores the page and rejects", async () => {
 test("a request with no available mode rejects", async () => {
   const t = setup({ doc: { fullscreenEnabled: false } });
   t.frame.showModal = undefined;
+  t.video.webkitEnterFullscreen = undefined;
   t.controller.attach();
   assert.equal(t.controller.fullscreenMode, null);
   await assert.rejects(t.controller.enterFullscreen(), { name: "NotSupportedError" });
@@ -776,4 +796,207 @@ test("sync reports the current mode, forced or only when it changed", async () =
   assert.deepEqual(t.reports, []);
   t.controller.sync(true);
   assert.deepEqual(t.reports, ["inline"]);
+});
+
+test("an enabled flag needs its matching element method and canvas cannot enter native video", () => {
+  const t = setup({ visible: false });
+  t.win.Element.prototype.requestFullscreen = undefined;
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+  t.document.webkitFullscreenEnabled = true;
+  assert.equal(t.controller.fullscreenMode, "element");
+});
+
+test("a phone falls back to its dialog if native fullscreen refuses the request", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.video.webkitEnterFullscreen = () => { throw new DOMException("gesture", "NotAllowedError"); };
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+});
+
+test("an active native session hands off to the ad dialog, then restores on native confirmation", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  const modes = [];
+  t.host.addEventListener("fullscreenchange", () => modes.push(t.controller.fullscreenMode));
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  assert.equal(t.controller.fullscreenMode, "native-video");
+  t.setAd(true);
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+  assert.equal(t.frame.open, true);
+  let attempts = 0;
+  t.video.webkitEnterFullscreen = () => { attempts += 1; };
+  t.setAd(false);
+  t.setAd(false);
+  assert.equal(attempts, 1);
+  assert.equal(t.frame.open, true);
+  t.video.dispatchEvent(new Event("webkitbeginfullscreen"));
+  await Promise.resolve();
+  assert.equal(t.controller.fullscreenMode, "native-video");
+  assert.equal(t.frame.open, false);
+  assert.deepEqual(t.reports, ["fullscreen"]);
+  assert.deepEqual(modes, ["native-video", "pseudo", "native-video"]);
+  t.flush();
+  assert.equal(t.events.at(-1)[1].fullscreenMode, "native-video");
+});
+
+test("a break ending before native exit confirmation waits, then keeps the dialog on refusal", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.video.webkitExitFullscreen = () => {};
+  t.setAd(true);
+  let attempts = 0;
+  t.video.webkitEnterFullscreen = () => { attempts += 1; throw new Error("gesture"); };
+  t.setAd(false);
+  assert.equal(attempts, 0);
+  t.video.dispatchEvent(new Event("webkitendfullscreen"));
+  assert.equal(attempts, 1);
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+  assert.equal(t.frame.open, true);
+});
+
+test("a dialog opened by the viewer during a break stays open for content", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  t.setAd(true);
+  await t.controller.enterFullscreen();
+  t.setAd(false);
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+  assert.equal(t.frame.open, true);
+});
+
+test("native exit retries once during the break and waits for confirmation before opening the dialog", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  let attempts = 0;
+  t.video.webkitExitFullscreen = () => {
+    attempts += 1;
+    if (attempts === 1) {
+      throw new DOMException("busy", "InvalidStateError");
+    }
+    t.video.webkitDisplayingFullscreen = false;
+  };
+  t.setAd(true);
+  t.setAd(true);
+  assert.equal(attempts, 1);
+  assert.equal(t.controller.fullscreenMode, "native-video");
+  assert.equal(t.frame.open, false);
+  t.timers.keys().next().value();
+  assert.equal(attempts, 2);
+  t.timers.keys().next().value();
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+  assert.equal(t.timers.size, 0);
+  t.setAd(false);
+  assert.equal(t.controller.fullscreenMode, "native-video");
+});
+
+test("an ignored native exit releases the handoff and lets a later break try again", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  const exit = t.video.webkitExitFullscreen;
+  t.video.webkitExitFullscreen = () => {};
+  t.setAd(true);
+  t.timers.keys().next().value();
+  t.timers.keys().next().value();
+  assert.equal(t.timers.size, 0);
+  assert.equal(t.frame.open, false);
+  t.setAd(false);
+  assert.equal(t.controller.fullscreenMode, "native-video");
+  t.video.webkitExitFullscreen = exit;
+  t.setAd(true);
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+});
+
+test("closing the ad dialog and reopening it cancels the original native session", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.setAd(true);
+  t.frame.close();
+  await Promise.resolve();
+  await t.controller.enterFullscreen();
+  t.setAd(false);
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+});
+
+test("switching to picture-in-picture during a native exit cancels the ad dialog", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.video.webkitExitFullscreen = () => {};
+  t.setAd(true);
+  await t.controller.enterPictureInPicture();
+  t.video.dispatchEvent(new Event("webkitendfullscreen"));
+  t.setAd(false);
+  assert.equal(t.frame.open, false);
+  assert.equal(t.controller.presentation, "picture_in_picture");
+  assert.equal(t.timers.size, 0);
+});
+
+test("teardown during a delayed native exit cancels the retry and the ad dialog", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.video.webkitExitFullscreen = () => {};
+  t.setAd(true);
+  t.controller.release();
+  assert.equal(t.timers.size, 0);
+  t.video.dispatchEvent(new Event("webkitendfullscreen"));
+  assert.equal(t.frame.open, false);
+  assert.equal(t.controller.presentation, "inline");
+});
+
+test("leaving fullscreen during a break cancels the return to native", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  t.setAd(true);
+  await t.controller.enterFullscreen();
+  await t.controller.exitFullscreen();
+  t.setAd(false);
+  assert.equal(t.controller.fullscreen, false);
+});
+
+test("the rotate hint expires once per portrait visit and can be dismissed for an error", async () => {
+  const t = setup({ settings: { "ui.fullscreen.mode": "pseudo" }, portrait: true });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  const [[expire, delay]] = t.timers;
+  assert.equal(delay, 3500);
+  expire();
+  t.queries[0].dispatchEvent(new Event("change"));
+  assert.equal(t.hints.at(-1), false);
+  assert.equal(t.timers.size, 0);
+  t.queries[0].matches = false;
+  t.queries[0].dispatchEvent(new Event("change"));
+  t.queries[0].matches = true;
+  t.queries[0].dispatchEvent(new Event("change"));
+  assert.equal(t.hints.at(-1), true);
+  t.controller.dismissHint();
+  assert.equal(t.timers.size, 0);
+  assert.equal(t.hints.at(-1), false);
+});
+
+test("a phone whose browser refuses element fullscreen can still use its native video", async () => {
+  const t = setup();
+  t.win.Element.prototype.requestFullscreen = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  assert.equal(t.controller.fullscreenMode, "native-video");
+  assert.equal(t.controller.fullscreen, true);
+});
+
+test("a late native confirmation respects a user who has already closed the ad dialog", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.setAd(true);
+  t.video.webkitEnterFullscreen = () => {};
+  t.setAd(false);
+  await t.controller.exitFullscreen();
+  t.video.dispatchEvent(new Event("webkitbeginfullscreen"));
+  assert.equal(t.controller.fullscreen, false);
+  assert.deepEqual(t.reports, ["fullscreen", "inline"]);
 });

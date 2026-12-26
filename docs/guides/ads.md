@@ -60,21 +60,42 @@ restricted breaks, including seeks from system controls. Native IMA DAI integrat
 
 ## How the web player chooses fullscreen
 
-With the current `auto` setting, Lux chooses element fullscreen when the browser exposes it. The browser takes
-the entire player fullscreen, including Lux controls, styled captions and the ad container. On an iPhone with no
-element fullscreen, Lux uses pseudo-fullscreen where supported. This fills the browser's available viewport and
-keeps the Lux UI.
+With `auto`, Lux first requests fullscreen for the whole player where the browser supports it. The controls,
+styled captions and ad container stay with the video. On a phone without element fullscreen, Lux tries native
+fullscreen for video content. Safari then shows its system controls. A canvas or a refused native request
+uses a modal dialog that fills the available viewport.
 
-Set [`ui.fullscreen.mode`](../reference/settings/ui.md#ui.fullscreen.mode) to prefer `element`, `pseudo` or
-`native_video`. If the chosen mode is unavailable, Lux uses its automatic selection. Native video fullscreen
-uses Safari's system controls and is unavailable for a new fullscreen request during an active ad break.
+During a client-side IMA break, Lux keeps the ad controls on the page. If the video was in native fullscreen,
+Lux asks Safari to leave it and opens the dialog when the video confirms exit. If Safari still shows native
+video after a second, Lux retries once while the break is active. If Safari keeps the video fullscreen,
+use its exit control to reach the ad controls on the page.
 
-The [planned iPhone update](https://github.com/LuisAhumadaMartens/Lux/issues/2250) changes the automatic order
-to element fullscreen, then native video fullscreen on iPhone, then pseudo-fullscreen. During an IMA HTML5 break
-on iPhone, the planned switch to pseudo-fullscreen keeps Skip, the countdown and click-through available when
-provided. After the break, Lux can return to native fullscreen if Safari permits entry without another tap.
-Otherwise the player stays in pseudo-fullscreen. That issue also tracks verification on the iOS 27.2 simulator
-and a real iPhone.
+At the end of the break, Lux requests native video once for a dialog opened by this switch and keeps the
+dialog until Safari confirms entry. Leaving fullscreen cancels the return. A dialog opened by the viewer
+during the break stays open for content. A stitched stream can stay in native fullscreen across an ad boundary.
+
+Set [`ui.fullscreen.mode`](../reference/settings/ui.md#ui.fullscreen.mode) to `pseudo` to keep Lux controls
+throughout playback. The demo's statistics panel lists the document flags, the element methods and the native
+video method so a device report can identify the available modes.
+
+### iPhone 17 Pro simulator, iOS 27.2
+
+Mobile Safari (runtime build `24B8117`) returned `undefined` for both `document.fullscreenEnabled` and
+`document.webkitFullscreenEnabled`. A non-video element had neither `requestFullscreen` nor
+`webkitRequestFullscreen`. The video exposed `webkitEnterFullscreen`.
+
+Tapping **Full screen** in the demo with its local fragmented MP4 stream raised `webkitbeginfullscreen` and set
+`webkitDisplayingFullscreen` to `true`. In portrait and landscape, a simulated client-side break sent through
+the player API switched to the modal dialog. A landscape recheck recorded the dialog closed during native
+exit and open after `webkitendfullscreen`. Ending the break without a new tap left the dialog open.
+The screenshots show the test pattern in [native fullscreen](../research/ios-fullscreen/content.jpg) and
+[in the dialog during the break](../research/ios-fullscreen/client-break.jpg).
+
+For a separate native HLS check, Safari played a two-second fragmented MP4 playlist to `ended`. An
+`EXT-X-DATERANGE` with class `com.apple.hls.interstitial` scheduled a two-second asset one second into
+the stream. The local server recorded the content playlist and both content segments, with no request for
+the separate `X-ASSET-URI`. Interstitial playback is unconfirmed on this runtime. A physical iPhone check
+is tracked in [#2250](https://github.com/LuisAhumadaMartens/Lux/issues/2250).
 
 ## Safari caveats on iPhone and iPad
 
