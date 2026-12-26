@@ -297,6 +297,10 @@ public final class LuxUI {
         frameObservers[id] = nil
     }
 
+    func setting(for key: String) throws -> String {
+        try player.setting(for: key)
+    }
+
     public init(
         player: LuxPlayer, layout: LuxUILayout = .platformDefault,
         rightToLeft: Bool = Locale.current.language.characterDirection == .rightToLeft,

@@ -3,6 +3,11 @@ import Foundation
 import LuxConsumer
 import Observation
 
+enum LuxUITouchDevice: String {
+    case phone
+    case tablet
+}
+
 @MainActor
 @Observable
 public final class LuxUIModel {
@@ -49,6 +54,18 @@ public final class LuxUIModel {
         let handled = (try? ui.dispatchKey(key)) ?? false
         drainEffects()
         return handled
+    }
+
+    func doubleTapSeekIntent(fraction: Double, device: LuxUITouchDevice) -> LuxUIIntent? {
+        guard (0...1).contains(fraction), !viewModel.menu.open,
+              viewModel.modes.error == nil, !viewModel.modes.ad.active,
+              (try? ui.setting(for: "ui.double_tap_seek.enabled")) != "false"
+        else { return nil }
+        let devices = (try? ui.setting(for: "ui.double_tap_seek.devices")) ?? "touch"
+        let classes = devices.split(separator: ",")
+        guard classes.contains("touch") || classes.contains(Substring(device.rawValue))
+        else { return nil }
+        return .seek(steps: fraction < 0.5 ? -1 : 1)
     }
 
     public func notifyPresentation(_ presentation: LuxUIPresentation) {

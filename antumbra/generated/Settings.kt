@@ -638,6 +638,8 @@ public object LuxSettings {
   @JvmField
   public val UI_CONTROLS_VOLUME_STEP: LuxSettingKey<Double> = doubleSetting("ui.controls.volume_step")
   @JvmField
+  public val UI_DOUBLE_TAP_SEEK_DEVICES: LuxSettingKey<List<String>> = stringListSetting("ui.double_tap_seek.devices")
+  @JvmField
   public val UI_DOUBLE_TAP_SEEK_ENABLED: LuxSettingKey<Boolean> = booleanSetting("ui.double_tap_seek.enabled")
   @JvmField
   public val UI_LAYOUT_DESKTOP: LuxSettingKey<String> = stringSetting("ui.layout.desktop")
@@ -894,6 +896,7 @@ public object LuxSettings {
       UI_CONTROLS_RTL_LAYOUT,
       UI_CONTROLS_SEEK_STEP_MS,
       UI_CONTROLS_VOLUME_STEP,
+      UI_DOUBLE_TAP_SEEK_DEVICES,
       UI_DOUBLE_TAP_SEEK_ENABLED,
       UI_LAYOUT_DESKTOP,
       UI_LAYOUT_MOBILE,

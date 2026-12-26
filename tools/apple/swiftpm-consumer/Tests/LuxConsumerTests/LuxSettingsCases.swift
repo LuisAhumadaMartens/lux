@@ -199,6 +199,7 @@ func visitEveryLuxSetting(_ visitor: inout some LuxSettingVisitor) throws {
     try visitor.visit(LuxSettings.uiControlsRtlLayout)
     try visitor.visit(LuxSettings.uiControlsSeekStepMs)
     try visitor.visit(LuxSettings.uiControlsVolumeStep)
+    try visitor.visit(LuxSettings.uiDoubleTapSeekDevices)
     try visitor.visit(LuxSettings.uiDoubleTapSeekEnabled)
     try visitor.visit(LuxSettings.uiLayoutDesktop)
     try visitor.visit(LuxSettings.uiLayoutMobile)
@@ -238,4 +239,4 @@ protocol LuxSettingVisitor {
     mutating func visit<Value: Sendable & Equatable>(_ key: LuxSettingKey<Value>) throws
 }
 
-let luxSettingCount = 229
+let luxSettingCount = 230

@@ -120,6 +120,25 @@ since = "0.1.0"
 description = "Whether a double tap on the left or right half of a touch screen seeks by the seek step. The default is on, offered on touch platforms only, following ADR-0028 and the maintainer default recorded for #97."
 
 [[settings]]
+key = "ui.double_tap_seek.devices"
+type = "string_list"
+default = ["touch"]
+values = [
+  { value = "touch", description = "Touch input on any device, including a touchscreen desktop." },
+  { value = "phone", description = "A phone." },
+  { value = "tablet", description = "A tablet." },
+  { value = "desktop", description = "A desktop or laptop." },
+  { value = "tv", description = "A television with positional input." },
+]
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Enable a one-step seek on a double tap or click on either half of the video surface for the selected device classes. An empty list disables the gesture."
+
+[[settings]]
 key = "ui.fullscreen.mode"
 type = "enum"
 default = "auto"

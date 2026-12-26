@@ -578,6 +578,19 @@ jobs:
         if: env.WASM_CONFORMANCE == 'true'
         working-directory: src
         run: python3 -m unittest discover -s tools/web -p 'test_*.py'
+      - name: Play the animation guide examples in the demo
+        if: env.WASM_CONFORMANCE == 'true'
+        working-directory: src
+        env:
+          EMSDK: ${{ runner.temp }}/emsdk
+          LUX_TEST_WASM_BINDINGS: "1"
+          LUX_TEST_GUIDE_THEMES: "1"
+          LUX_WASM_BINDINGS_DIR: build/wasm-debug/web
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          cmake --preset wasm-debug -DLUX_THEME_RUNTIME_LOADER=ON
+          cmake --build --preset wasm-debug --target lux_web_bindings
+          node --test --test-name-pattern='animation guide example' tools/site/scripts/demo.browser.test.mjs
 
   settings:
     name: Validate settings

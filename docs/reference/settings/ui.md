@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-47 settings in the `ui` namespace. See the [settings reference index](README.md).
+48 settings in the `ui` namespace. See the [settings reference index](README.md).
 
 <a id="ui.controls.auto_hide_ms"></a>
 
@@ -137,6 +137,31 @@ Keyboard volume step as a fraction of full scale. The default of 0.05 follows #9
 | Stability | Experimental |
 | Since | 0.1.0 |
 | Themeable | `no` |
+
+<a id="ui.double_tap_seek.devices"></a>
+
+## `ui.double_tap_seek.devices`
+
+Enable a one-step seek on a double tap or click on either half of the video surface for the selected device classes. An empty list disables the gesture.
+
+| Field | Value |
+|-------|-------|
+| Type | `string_list` |
+| Default | `["touch"]` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Live |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+| Themeable | `no` |
+
+| Value | Meaning |
+|-------|---------|
+| `touch` | Touch input on any device, including a touchscreen desktop. |
+| `phone` | A phone. |
+| `tablet` | A tablet. |
+| `desktop` | A desktop or laptop. |
+| `tv` | A television with positional input. |
 
 <a id="ui.double_tap_seek.enabled"></a>
 
