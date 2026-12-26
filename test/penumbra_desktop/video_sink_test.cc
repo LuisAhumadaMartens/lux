@@ -30,6 +30,9 @@ class DueAtTenMilliseconds final : public VideoFrameSource {
     if (time < MediaTime::FromMilliseconds(10)) {
       return std::nullopt;
     }
+    if (protect_at_take_) {
+      protected_.store(true);
+    }
     DecodedVideoFrame frame;
     frame.presentation_time = MediaTime::FromMilliseconds(10);
     frame.format = format_;
@@ -45,6 +48,8 @@ class DueAtTenMilliseconds final : public VideoFrameSource {
 
   void HoldProtectedFrames() { protected_.store(true); }
 
+  void HoldProtectedFramesFromTheNextTake() { protect_at_take_ = true; }
+
   [[nodiscard]] bool HoldsProtectedFrames() const noexcept override {
     return protected_.load();
   }
@@ -57,6 +62,7 @@ class DueAtTenMilliseconds final : public VideoFrameSource {
   std::atomic<int> calls_{0};
   std::atomic<int> refused_{0};
   std::atomic<bool> protected_{false};
+  bool protect_at_take_ = false;
   PixelFormat format_ = PixelFormat::kI420;
   MediaTime last_refused_ = MediaTime::Unknown();
 };
@@ -213,6 +219,19 @@ TEST(DesktopVideoSinkContract, QueuedProtectedFramesMarkTheRequestThemselves) {
   EXPECT_TRUE(fixture.presenter->LastProtectedContent());
   ASSERT_TRUE(
       fixture.sink.RunFrame(MediaTime::FromMilliseconds(10), false).ok());
+  EXPECT_TRUE(fixture.presenter->LastProtectedContent());
+}
+
+TEST(DesktopVideoSinkContract, AMarkSetWhileTheFrameIsTakenMarksThatFrame) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(5), false).ok());
+  EXPECT_FALSE(fixture.presenter->LastProtectedContent());
+  fixture.source->HoldProtectedFramesFromTheNextTake();
+  ASSERT_TRUE(
+      fixture.sink.RunFrame(MediaTime::FromMilliseconds(10), false).ok());
+  EXPECT_EQ(fixture.presenter->Stats().presented_frames, 1U);
   EXPECT_TRUE(fixture.presenter->LastProtectedContent());
 }
 

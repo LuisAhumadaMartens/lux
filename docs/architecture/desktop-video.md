@@ -312,18 +312,22 @@ port clear streams, so no stream declares an encryption scheme. The mark therefo
 with the pictures decoded from them:
 
 1. `PlaybackStateMachine::DecryptSamples` sets `EncodedSample::protected_content` on every sample that reaches it
-   with encryption information, on the control sequence and before the write to the port. The mark stays on the
-   sample after it is decrypted ([port contract](port-contract.md#frame-sampling)).
+   with encryption information, and on every sample after the first of those until the next load, on the control
+   sequence and before the write to the port. The mark stays on the sample after it is decrypted
+   ([port contract](port-contract.md#frame-sampling)). A port player that the pipeline creates in the middle of a
+   protected load, after a change it could not make in place or a platform failure, is therefore marked by the first
+   sample it is given, also when it resumes in a clear period.
 2. The reference player marks the frame queue of every video track in the `WriteSamples` call that carries the first
    marked sample, before the sample reaches a decoder, so no frame of it can be queued unmarked. The queue keeps the
    mark for as long as it lives. A flush does not clear it, and neither does a `Stop` that fails: when an audio sink
    refuses to stop, the player and its video sink stay as they were, with frames still queued, and the queue still
    answers `HoldsProtectedFrames`.
-3. `DesktopVideoSink` asks the queue in the call that takes the due frame, and once more when it stops, and keeps
-   the answer for as long as it lives. It sets `PresentRequest::protected_content` on every request from then on. A
-   sink belongs to one port player, and a player to one load, so the mark of a sink never comes off. A sink that
-   outlives its load, because its player could not stop at once, is marked whether or not it presented a frame
-   before the next load began.
+3. `DesktopVideoSink` asks the queue after it takes the due frame, in the same call and before it presents, and
+   once more when it stops, and keeps the answer for as long as it lives. Asking after the take means a mark that
+   is set while the frame is taken still covers that frame. The sink sets `PresentRequest::protected_content` on
+   every request from then on. A sink belongs to one port player, and a player to one load, so the mark of a sink
+   never comes off. A sink that outlives its load, because its player could not stop at once, is marked whether or
+   not it presented a frame before the next load began.
 4. `AmbientFill` records the mark for the presenting source, and both presenters ask it before they sample. A marked
    source gets the solid fill and the solid fallback of each glass surface, the cached images are discarded on that
    presentation, and the picture is not drawn into any other image. A request without the mark does not clear it.

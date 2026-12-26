@@ -55,10 +55,13 @@ both ends of the range.
 
 Version 41 (#1744) adds `EncodedSample::protected_content`. Umbra sets it on every sample that reached the pipeline
 encrypted, and it stays set when Umbra decrypts the sample itself and writes clear bytes without encryption metadata,
-which is how the desktop port plays ClearKey. The field is false by default and a port that never reads pictures back
-ignores it. A port that can read them back treats the load as protected from the write of the first marked sample
-([frame sampling](#frame-sampling)). The reference player does this for every port built on it, and the
-conformance kit writes a marked sample to every port with a texture output and expects `kNone` from then on.
+which is how the desktop port plays ClearKey. Umbra also sets it on every sample it writes after the first encrypted
+one until the next load, so a clear period that follows protected media carries the mark, and so does the first
+sample given to a player that Umbra creates in the middle of a protected load. The field is false by default and a
+port that never reads pictures back ignores it. A port that can read them back treats its player as protected from
+the write of the first marked sample ([frame sampling](#frame-sampling)). The reference player does this for every
+port built on it, and the conformance kit writes a marked sample to every port with a texture output and expects
+`kNone` from then on.
 
 ## Common call contract
 
@@ -631,7 +634,7 @@ presentation. Direct players are allowed to return `kUnimplemented` from all com
 | `VideoFrameSource::TakeDueFrame` | Platform vsync thread; `noexcept` pull of at most one due frame for the supplied media time. Moves descriptor ownership, never pixels; empty means no frame due. No engine/port calls or task posting; the reference queue takes only its own short mutex, held to move descriptors. Generation filtering belongs to the source/reference player. |
 | `VideoFrameSource::TakeDueFrameAtCurrentTime` | Optional, presentation thread, `noexcept`. A pull with the ownership and return value of `TakeDueFrame`, for a sink that presents at once on a thread of its own. A source with a playback clock samples it while it holds the queue, so the frames and the time belong to the same seek, and ignores the fallback. The reference source reads rate, pause and audio corrections without advancing the published player position. The default forwards the sink's fallback media time to `TakeDueFrame`, so a source and a sink that do not use it need no change, and the contract version stays the same. It is the immediate case of the refresh deadline pull that ADR-0024 assigns to #90. |
 | `VideoFrameSource::TakeDueFrameAhead` | Optional, presentation thread, `noexcept`. `TakeDueFrameAtCurrentTime` for a sink that hands the frame to the platform a lead before it is shown: the source selects for its clock at now plus the lead and does not move the published position. The default ignores the lead. |
-| `VideoFrameSource::HoldsProtectedFrames` | Optional, any thread, `noexcept`, defaulted to false. Whether the frames of this source come from a protected load. The reference queue answers from an atomic and never goes back to false. A sink that can read pictures back asks before each presentation and once more when it stops. |
+| `VideoFrameSource::HoldsProtectedFrames` | Optional, any thread, `noexcept`, defaulted to false. Whether the frames of this source come from a protected load. The reference queue answers from an atomic and never goes back to false. A sink that can read pictures back asks after it takes the due frame and before it presents it, never before the take, and once more when it stops. The mark is set before the first marked sample reaches a decoder, so the answer that follows a take covers the frame taken, on whatever thread the sink presents. |
 | `VideoFrameSource::OnFrameRefused` | Optional, platform vsync thread, `noexcept`. A sink calls it for a frame that it took with `TakeDueFrame` and then could not present. The reference player's source records the frame as dropped (`refused`) for [playback evidence](playback-evidence.md) and otherwise ignores it. The default does nothing, so a source and a sink that do not record need no change, and the contract version stays the same. |
 | `VideoSink::SetVideoInfo` | Optional, defaulted to nothing. Control; the `VideoInfo` of the stream by value, before `Start` and again when a configuration change reaches presentation ([display settings](#display-settings)). The sink uses the frame rate for display rate matching and the sample aspect ratio for its geometry. No return value: a sink that cannot use a value ignores it. Has no effect after `Stop`. |
 | `VideoSink::SetDisplaySettings` | Optional, defaulted to nothing. Control; a `DisplaySettings` by value, before `Start` and at every later change. No return value: the sink reports what it could honour with its display state. Has no effect after `Stop`. |

@@ -136,13 +136,13 @@ absl::Status DesktopVideoSink::RunFrame(MediaTime media_time,
   if (frames_ == nullptr) {
     return absl::FailedPreconditionError("The video sink is not started");
   }
-  protected_content_ = protected_content_ || frames_->HoldsProtectedFrames();
   if (!presenter_->CanPresent()) {
     return absl::FailedPreconditionError(
         "No refresh is open for the presenter");
   }
   const std::optional<DecodedVideoFrame> due =
       frames_->TakeDueFrame(media_time);
+  protected_content_ = protected_content_ || frames_->HoldsProtectedFrames();
   PresentRequest request;
   request.sample_aspect_ratio = sample_aspect_ratio_;
   request.bounds = bounds_;
