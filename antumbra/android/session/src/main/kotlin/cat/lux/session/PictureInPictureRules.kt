@@ -17,15 +17,21 @@ internal fun pictureInPictureAspect(width: Int, height: Int): AspectRatio {
     }
 }
 
-internal class HeldRequest {
-    private var held = false
+internal class HeldRequest(private val target: SessionTarget) {
+    private var generation: Long? = null
 
-    fun hold() {
-        held = true
+    fun hold(): Boolean {
+        val playback = target.playbackState.value
+        if (playback.source.isEmpty() || playback.error != null) {
+            drop()
+            return false
+        }
+        generation = target.loadGeneration
+        return true
     }
 
     fun drop() {
-        held = false
+        generation = null
     }
 
     fun onPlaybackState(state: LuxPlaybackState) {
@@ -34,7 +40,12 @@ internal class HeldRequest {
         }
     }
 
-    fun release(): Boolean = held.also { held = false }
+    fun release(): Boolean {
+        onPlaybackState(target.playbackState.value)
+        val current = generation == target.loadGeneration
+        drop()
+        return current
+    }
 }
 
 internal fun entersAutomatically(

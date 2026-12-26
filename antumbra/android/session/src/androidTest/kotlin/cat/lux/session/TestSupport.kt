@@ -1,6 +1,7 @@
 package cat.lux.session
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import androidx.test.platform.app.InstrumentationRegistry
 import cat.lux.core.LuxPlaybackState
@@ -30,6 +31,22 @@ internal fun <T : Any> LinkedBlockingQueue<T>.awaitValue(expected: T) {
 }
 
 class TestActivity : Activity() {
+    internal var entryRequests = 0
+        private set
+
+    internal var lastParameters: PictureInPictureParams? = null
+        private set
+
+    override fun setPictureInPictureParams(params: PictureInPictureParams) {
+        super.setPictureInPictureParams(params)
+        lastParameters = params
+    }
+
+    override fun enterPictureInPictureMode(params: PictureInPictureParams): Boolean {
+        entryRequests++
+        return super.enterPictureInPictureMode(params)
+    }
+
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         controller?.onPictureInPictureModeChanged(isInPictureInPictureMode)
@@ -66,6 +83,7 @@ internal class RecordingTarget : SessionTarget {
             LuxTimeline(0.0, 120.0, listOf(LuxTimeRange(0.0, 10.0)), listOf(LuxTimeRange(0.0, 120.0))),
         )
     override val isClosed: Boolean = false
+    override var loadGeneration = 0L
     override var pauseRequestCount = 0L
     val calls = LinkedBlockingQueue<String>()
     val settings =
@@ -92,6 +110,7 @@ internal class RecordingTarget : SessionTarget {
     }
 
     override fun load() {
+        loadGeneration++
         calls.add("load")
     }
 

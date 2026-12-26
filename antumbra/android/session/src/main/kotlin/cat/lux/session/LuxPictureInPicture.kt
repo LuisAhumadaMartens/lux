@@ -33,7 +33,7 @@ public class LuxPictureInPicture internal constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Handler(looper).asCoroutineDispatcher().immediate)
     private val mutableActive = MutableStateFlow(false)
-    private val requestedDuringAdBreak = HeldRequest()
+    private val requestedDuringAdBreak = HeldRequest(target)
     private var closed = false
 
     public val isActive: StateFlow<Boolean> = mutableActive.asStateFlow()
@@ -78,14 +78,17 @@ public class LuxPictureInPicture internal constructor(
             return false
         }
         if (adBreakActive) {
-            requestedDuringAdBreak.hold()
-            return true
+            return requestedDuringAdBreak.hold()
         }
         return try {
             activity.enterPictureInPictureMode(parameters())
         } catch (rejected: IllegalStateException) {
             false
         }
+    }
+
+    public fun cancelPendingEntry() {
+        requestedDuringAdBreak.drop()
     }
 
     public fun onUserLeaveHint() {
@@ -104,6 +107,9 @@ public class LuxPictureInPicture internal constructor(
     public fun refresh() {
         if (closed || !isSupported || target.isClosed || activity.isDestroyed) {
             return
+        }
+        if (!target.setting(LuxSettings.UI_PIP_ENABLED)) {
+            cancelPendingEntry()
         }
         activity.setPictureInPictureParams(parameters())
     }

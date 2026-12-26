@@ -10,6 +10,7 @@ internal interface SessionTarget {
     val playbackState: StateFlow<LuxPlaybackState>
     val timeline: StateFlow<LuxTimeline>
     val isClosed: Boolean
+    val loadGeneration: Long
     val pauseRequestCount: Long
 
     fun play()
@@ -40,6 +41,9 @@ internal class PlayerSessionTarget(private val player: LuxPlayer) : SessionTarge
 
     override val isClosed: Boolean
         get() = player.isClosed
+
+    override val loadGeneration: Long
+        get() = player.loadGeneration
 
     override val pauseRequestCount: Long
         get() = player.pauseRequestCount
