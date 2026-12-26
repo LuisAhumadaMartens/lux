@@ -25,7 +25,7 @@ struct Spec {
   Slot slot;
 };
 
-constexpr std::array<Spec, 9> kBuiltIn{{
+constexpr std::array<Spec, 10> kBuiltIn{{
     {.id = ControlId::kSeekBar,
      .name = "seek_bar",
      .kind = ControlKind::kSlider,
@@ -53,6 +53,10 @@ constexpr std::array<Spec, 9> kBuiltIn{{
     {.id = ControlId::kSettings,
      .name = "settings",
      .kind = ControlKind::kMenuButton,
+     .slot = Slot::kTrailing},
+    {.id = ControlId::kPictureInPicture,
+     .name = "pip",
+     .kind = ControlKind::kToggleButton,
      .slot = Slot::kTrailing},
     {.id = ControlId::kFullscreen,
      .name = "fullscreen",
@@ -126,7 +130,17 @@ void FillVolume(const UiState& state, ControlView& view) {
   }
 }
 
-void FillBuiltIn(const UiState& state, ControlView& view) {
+void FillPictureInPicture(const UiState& state, const UiConfig& config,
+                          ControlView& view) {
+  view.visible = config.pip_enabled && state.pip_available && !InAdBreak(state);
+  view.enabled = view.visible && PlaybackAvailable(state);
+  view.pressed = InPip(state);
+  view.label_key = "control.pip";
+  view.icon_token = "icon.pip";
+}
+
+void FillBuiltIn(const UiState& state, const UiConfig& config,
+                 ControlView& view) {
   const Media& media = state.media;
   const bool in_ad = InAdBreak(state);
   switch (view.id) {
@@ -169,14 +183,17 @@ void FillBuiltIn(const UiState& state, ControlView& view) {
     }
     case ControlId::kFullscreen: {
       const bool fullscreen = Is<presentation::Fullscreen>(state.presentation);
-      view.visible = true;
-      view.enabled = true;
+      view.visible = state.fullscreen_available || fullscreen;
+      view.enabled = view.visible;
       view.pressed = fullscreen;
       view.label_key = "control.fullscreen";
       view.icon_token =
           fullscreen ? "icon.fullscreen_exit" : "icon.fullscreen_enter";
       break;
     }
+    case ControlId::kPictureInPicture:
+      FillPictureInPicture(state, config, view);
+      break;
     case ControlId::kSkipAd: {
       const auto* adbreak = std::get_if<ad::Break>(&state.ad);
       view.visible = adbreak != nullptr && !adbreak->provider_owns_skip &&
@@ -201,14 +218,15 @@ void FillBuiltIn(const UiState& state, ControlView& view) {
   }
 }
 
-ControlView BuiltInView(const UiState& state, const Spec& spec) {
+ControlView BuiltInView(const UiState& state, const UiConfig& config,
+                        const Spec& spec) {
   ControlView view;
   view.id = spec.id;
   view.name = std::string(spec.name);
   view.kind = spec.kind;
   view.role = spec.kind == ControlKind::kSlider ? Role::kSlider : Role::kButton;
   view.slot = spec.slot;
-  FillBuiltIn(state, view);
+  FillBuiltIn(state, config, view);
   return view;
 }
 
@@ -278,7 +296,7 @@ std::vector<ControlView> DeriveControls(const UiState& state,
   std::vector<ControlView> views;
   for (const Spec& spec : kBuiltIn) {
     if (!Contains(config.hidden_controls, spec.name)) {
-      views.push_back(BuiltInView(state, spec));
+      views.push_back(BuiltInView(state, config, spec));
     }
   }
   for (const CustomControl& custom : state.custom) {

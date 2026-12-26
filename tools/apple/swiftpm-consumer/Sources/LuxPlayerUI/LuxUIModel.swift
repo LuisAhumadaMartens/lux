@@ -56,6 +56,11 @@ public final class LuxUIModel {
         drainEffects()
     }
 
+    public func reportPresentationAvailable(_ presentation: LuxUIPresentation, _ available: Bool) {
+        try? ui.reportPresentationAvailable(presentation, available)
+        drainEffects()
+    }
+
     public func nowMicroseconds() -> Int64 {
         (try? ui.nowMicroseconds) ?? 0
     }
@@ -102,24 +107,22 @@ public final class LuxUIModel {
 
     func attach(_ adapter: LuxPictureInPicture) {
         pictureInPicture = adapter
-        connect(adapter)
-        if adapter.isActive {
-            reconcilePictureInPictureAfterViewUpdate()
-        }
+        bindPictureInPicture(adapter)
+        reconcilePictureInPictureAfterViewUpdate()
     }
 
     func detach(_ adapter: LuxPictureInPicture) {
         guard pictureInPicture === adapter else { return }
         pictureInPicture = nil
         adapter.activeDidChange = nil
-        if viewModel.modes.presentation == LuxUIModel.pictureInPicturePresentation {
-            reconcilePictureInPictureAfterViewUpdate()
-        }
+        adapter.availabilityDidChange = nil
+        reconcilePictureInPictureAfterViewUpdate()
     }
 
     private func reconcilePictureInPictureAfterViewUpdate() {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            reportPresentationAvailable(.pictureInPicture, pictureInPicture?.isAvailable == true)
             let wasInPictureInPicture = viewModel.modes.presentation == Self.pictureInPicturePresentation
             let isInPictureInPicture = pictureInPicture?.isActive == true
             if wasInPictureInPicture != isInPictureInPicture {

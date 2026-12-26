@@ -195,6 +195,7 @@ public enum ThemeControlId: String, CaseIterable, Sendable {
   case fullscreen = "fullscreen"
   case live = "live"
   case mute = "mute"
+  case pip = "pip"
   case play_pause = "play_pause"
   case seek_bar = "seek_bar"
   case settings = "settings"

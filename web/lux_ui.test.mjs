@@ -194,6 +194,12 @@ function createModule({ withUi = true } = {}) {
     this.HEAPU8[handled] = this.keys.has(name) ? 1 : 0;
     return 0;
   };
+  module._lux_ui_report_presentation_available = function (ui, presentation, available) {
+    if (!this.uis.has(ui)) return 2;
+    if (presentation < 1 || presentation > 2) return 1;
+    this.log.push({ presentation, available });
+    return 0;
+  };
   module._lux_ui_notify_presentation = function (ui, presentation) {
     if (!this.uis.has(ui)) return 2;
     if (presentation > 2) return 1;
@@ -656,6 +662,27 @@ test("a key dispatch also delivers effects", () => {
   ui.dispatchKey({ key: "k" });
   assert.deepEqual(kinds, [LuxUiEffect.BACK_TO_APP]);
   teardown(context);
+});
+
+test("the host reports which presentation modes it can enter", () => {
+  const context = setup();
+  const { module, ui } = context;
+  ui.reportPresentationAvailable("PICTURE_IN_PICTURE", true);
+  ui.reportPresentationAvailable(LuxUiPresentation.FULLSCREEN, false);
+  assert.deepEqual(module.log, [{ presentation: 2, available: 1 }, { presentation: 1, available: 0 }]);
+  assert.throws(() => ui.reportPresentationAvailable("windowed", true), TypeError);
+  assert.throws(() => ui.reportPresentationAvailable("FULLSCREEN", 1), TypeError);
+  teardown(context);
+});
+
+test("a presentation availability report names a module built without it", () => {
+  const module = createModule();
+  delete module._lux_ui_report_presentation_available;
+  const player = LuxPlayer.create(module);
+  const ui = LuxUi.create(player, { requestFrame: null });
+  assert.throws(() => ui.reportPresentationAvailable("FULLSCREEN", true),
+    (error) => error instanceof LuxBindingError && error.status === 3);
+  teardown({ player, ui });
 });
 
 test("the platform's presentation changes are reported by name or number", () => {

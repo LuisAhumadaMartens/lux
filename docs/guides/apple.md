@@ -236,16 +236,17 @@ pictureInPicture.start()
 ```
 
 With `LuxPlayerView`, pass `allowsPictureInPicture: true` instead of creating the Picture in Picture adapter yourself.
-The view then owns it, and a button of yours only has to send the request:
+The view then owns it:
 
 ```swift
 LuxPlayerView(player: player, model: controls, allowsPictureInPicture: true)
-controls.send(.togglePictureInPicture)
 ```
 
-The built-in controls have no Picture in Picture button. `LuxPictureInPicture.isSupported` says whether to show yours.
-The window closes when the view goes away. To keep it open after your player screen has gone, host `LuxVideoUIView`
-yourself and create the adapter for its layer, as in the first example.
+The built-in controls show a Picture in Picture button while the system can open the window and `ui.pip.enabled`
+is on. Lux's controls are suspended while the window is open, and the viewer returns with the window's own button.
+To enter from elsewhere in your app, send the request with `controls.send(.togglePictureInPicture)`. The window
+closes when the view goes away. To keep it open after your player screen has gone, host `LuxVideoUIView` yourself
+and create the adapter for its layer, as in the first example.
 
 `LuxNowPlaying` fills the lock screen and Control Centre and answers headphones and the Siri Remote.
 `LuxPictureInPicture` takes the layer you gave to `setVideoOutput(_:)`, which for `LuxVideoUIView` is the view's own

@@ -565,6 +565,7 @@
       "mute",
       "volume",
       "settings",
+      "pip",
       "fullscreen",
       "live"
     ],

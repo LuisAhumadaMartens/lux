@@ -14,7 +14,7 @@ struct Message {
   std::string_view pseudo_mirrored;
 };
 
-inline constexpr std::array<Message, 35> kMessages{{
+inline constexpr std::array<Message, 36> kMessages{{
     {.key = "ad.countdown",
      .english = "{seconds, plural, one {Skip in # second} other {Skip in # seconds}}",
      .russian = "{seconds, plural, one {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u0443} few {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u044b} many {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434} other {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u044b}}",
@@ -90,6 +90,11 @@ inline constexpr std::array<Message, 35> kMessages{{
      .russian = "\u041f\u0430\u0443\u0437\u0430",
      .pseudo_accented = "[P\u00e1\u00fas\u00e9 ~~~]",
      .pseudo_mirrored = "[Pause]"},
+    {.key = "control.pip",
+     .english = "Picture in picture",
+     .russian = "\u041a\u0430\u0440\u0442\u0438\u043d\u043a\u0430 \u0432 \u043a\u0430\u0440\u0442\u0438\u043d\u043a\u0435",
+     .pseudo_accented = "[P\u00ed\u00e7t\u00far\u00e9 \u00ed\u00f1 p\u00ed\u00e7t\u00far\u00e9 ~~~]",
+     .pseudo_mirrored = "[Picture in picture]"},
     {.key = "control.play",
      .english = "Play",
      .russian = "\u0412\u043e\u0441\u043f\u0440\u043e\u0438\u0437\u0432\u0435\u0441\u0442\u0438",

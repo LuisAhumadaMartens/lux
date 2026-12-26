@@ -62,6 +62,7 @@ internal class LuxStrings(private val resources: Resources) {
                 "control.live" to R.string.control_live,
                 "control.mute" to R.string.control_mute,
                 "control.pause" to R.string.control_pause,
+                "control.pip" to R.string.control_pip,
                 "control.play" to R.string.control_play,
                 "control.seek" to R.string.control_seek,
                 "control.settings" to R.string.control_settings,

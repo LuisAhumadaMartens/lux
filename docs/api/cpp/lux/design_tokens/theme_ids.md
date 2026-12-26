@@ -359,6 +359,9 @@ The live control.
 \var lux::design_tokens::ControlId::kMute
 The mute control.
 
+\var lux::design_tokens::ControlId::kPip
+The pip control.
+
 \var lux::design_tokens::ControlId::kPlay_pause
 The play pause control.
 

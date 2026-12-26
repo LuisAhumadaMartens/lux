@@ -4,8 +4,8 @@ A theme can bundle the fonts for the player's interface text. This guide covers 
 how to declare a face and the rules a face must pass. The contract behind it is
 [ADR-0069](../adr/0069-load-every-look-from-a-theme-folder-through-one-resolver-in-umbra.md), "Fonts".
 
-**Status:** `lux-theme` checks, subsets and packs theme fonts as described here. No player draws a bundled font yet:
-the renderers use their own or the inherited font.
+**Status:** `lux-theme` checks, subsets and packs theme fonts as described here. The web player draws the fonts of a
+theme built into it. The native renderers do not draw a bundled font yet: they use their own or the inherited font.
 
 ## The font order
 
@@ -136,3 +136,6 @@ each digit a cell as wide as the widest one.
 The WebAssembly build leaves out the sanitiser (`LUX_THEME_FONTS` is off) until the size it adds is measured. A build
 without it registers no font from a bundle loaded at run time: it reports `font_sanitiser_unavailable` and uses the
 inherited font. Fonts built into the app with the theme are not affected.
+
+The [web player element](../architecture/web-player-element.md#bundled-theme-fonts) gives each face to the browser as
+a `FontFace` built from memory, which needs no `font-src` in the page's content security policy.
