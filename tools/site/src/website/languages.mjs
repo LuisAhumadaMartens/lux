@@ -70,6 +70,7 @@ const messages = {
   "Animating a theme": ["Animar un diseño","Animar un tema"],
   "Signing a theme": ["Firmar un diseño","Signar un tema"],
   "Player themes": ["Diseños del reproductor","Temes del reproductor"],
+  "Theme": ["Diseño","Tema"],
   "Control style concept": ["Estilo de los controles","Estil dels controls"],
   "Theme roadmap": ["Próximos diseños","Plans per als temes"],
   "Player control layout preview": ["Vista previa de los controles","Previsualització dels controls"],

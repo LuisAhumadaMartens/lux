@@ -535,6 +535,19 @@ jobs:
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/player-element-theme-a11y.browser.test.mjs
+      - name: Test theme animations in Chromium and WebKit
+        if: env.WASM_CONFORMANCE == 'true'
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+        run: |
+          status=0
+          for browser in chromium webkit; do
+            echo "::group::Theme animations in $browser"
+            LUX_BROWSER="$browser" node --test scripts/theme-animation.browser.test.mjs || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
       - name: Test the demo with the built engine in headless Chromium
         if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
@@ -1520,6 +1533,20 @@ jobs:
               conformance.evidence.stamped-ladder-separate-hls-fmp4.manual_quality_switch_near_end \
               conformance.evidence.stamped-audio-languages-dash.select_audio
           fi
+      - name: Play FFmpeg multicast MPEG-TS
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.id != 'linux-clang'
+        env:
+          LUX_RUN_FFMPEG_MULTICAST: "1"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo ip route add 239.255.42.0/24 dev lo src 127.0.0.1
+          else
+            sudo route -n add -net 239.255.42.0/24 -interface lo0
+          fi
+          ctest --preset debug -R '^lux_cli_udp_ffmpeg_multicast$' --no-tests=error \
+            --output-junit "$RUNNER_TEMP/reports/junit/ffmpeg-multicast.xml"
+          python3 tools/ci/check_required_ctest_results.py "$RUNNER_TEMP/reports/junit/ffmpeg-multicast.xml" \
+            lux_cli_udp_ffmpeg_multicast
       - name: Play DASH addressing and live period vectors
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.id == 'linux-gcc'
         env:

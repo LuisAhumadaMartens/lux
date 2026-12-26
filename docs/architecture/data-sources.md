@@ -410,10 +410,15 @@ options above still win over it.
   a restart.
 - **Statistics.** `UdpByteStream::Statistics` reports received, filtered and malformed datagrams, delivered bytes,
   lost, reordered and late packets, resynchronisations and source changes.
-- **Tests.** `lux_cli_udp_playback` plays a paced MPEG-TS stream through `lux-cli` over unicast UDP, RTP with
-  reordered and missing packets, and loopback multicast. A fourth run drops five datagrams of a plain UDP stream once
-  playback has started, and passes only when playback carries on for 12 s of media past the start, with no `waiting`
-  after `playing`, no error and at least 200 presented frames.
+- **Tests.** `lux_cli_udp_playback` plays a paced MPEG-TS stream through `lux-cli` over unicast UDP, RTP with reordered
+  and missing packets, and loopback multicast. A fourth run drops five datagrams of a plain UDP stream once playback has
+  started, and passes only when playback carries on for 12 s of media past the start, with no `waiting` after `playing`,
+  no error and at least 200 presented frames. `lux_cli_udp_ffmpeg_multicast` has FFmpeg remux the fixture in a loop and
+  send it at its natural rate to a multicast group, with a time to live of 0, and joins on the interface that the system
+  routes the group to. CI first routes the group to the loopback interface. The test passes when playback advances 6 s,
+  three times the length of the clip. The scheduled and manually started CI runs on Linux and macOS set
+  `LUX_RUN_FFMPEG_MULTICAST=1` and require the test to pass. For a local run, set the same variable and put
+  `ffmpeg` on the path.
 
 Not covered yet: the Android `WifiManager.MulticastLock` and the Apple multicast entitlement (the provider only
 runs in the desktop port), RTCP, FEC, and the Windows desktop port (Windows builds the engine only). iOS and tvOS

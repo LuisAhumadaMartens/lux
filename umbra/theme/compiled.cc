@@ -309,6 +309,26 @@ ResolvedFilterOperation ReadFilterOperation(
   return operation;
 }
 
+void ReadFilterEffect(const base::JsonValue* effect,
+                      ResolvedFilterStack& stack) {
+  const std::string* name =
+      effect != nullptr ? AsString(effect->Find("name")) : nullptr;
+  if (name == nullptr) {
+    return;
+  }
+  stack.effect = *name;
+  const base::JsonValue::Object* parameters =
+      AsObject(effect->Find("parameters"));
+  if (parameters == nullptr) {
+    return;
+  }
+  for (const base::JsonMember& parameter : *parameters) {
+    if (const std::optional<double> number = AsNumber(&parameter.value)) {
+      stack.effect_parameters.emplace(parameter.key, *number);
+    }
+  }
+}
+
 ThemeAmbientFilters ReadAmbientFilters(std::string_view surfaces_body) {
   ThemeAmbientFilters result;
   const absl::StatusOr<base::JsonValue> parsed = base::ParseJson(
@@ -331,6 +351,7 @@ ThemeAmbientFilters ReadAmbientFilters(std::string_view surfaces_body) {
         stack.operations.push_back(ReadFilterOperation(*members));
       }
     }
+    ReadFilterEffect(filter.value.Find("effect"), stack);
     const PortFilterStack port = ToVideoFilterStack(stack);
     if (!port.blur_radius_px.has_value()) {
       result.emplace(filter.key, port.filter);

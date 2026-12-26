@@ -20,6 +20,7 @@
 #include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/player/source_router.h"
+#include "umbra/player/text_limits.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
 
@@ -140,6 +141,9 @@ class DashTextLoaderTest : public ::testing::Test {
         .runner = runner_,
         .load = load,
         .max_payload_bytes = std::size_t{1024} * 1024,
+        .parse = {.webvtt_style_blocks = true,
+                  .ttml_max_document_bytes = kDefaultTtmlDocumentBytes,
+                  .live_limits = limits_},
         .deliver = [this](const std::string& payload,
                           TextSegmentTiming timing) {
           delivered_.push_back(timing.start_seconds);
@@ -185,6 +189,7 @@ class DashTextLoaderTest : public ::testing::Test {
     return cues;
   }
 
+  std::shared_ptr<TextLiveLimits> limits_ = std::make_shared<TextLiveLimits>();
   base::TestTaskEnvironment environment_;
   std::shared_ptr<base::SequencedTaskRunner> runner_;
   std::shared_ptr<TextTrack> track_;
@@ -374,6 +379,21 @@ TEST_F(DashTextLoaderTest,
   EXPECT_EQ(Requests("b-init.mp4"), 1U);
   EXPECT_EQ(Requests("a-10000.m4s"), 1U);
   EXPECT_EQ(Requests("b-2000.m4s"), 1U);
+}
+
+TEST_F(DashTextLoaderTest, BoundsMp4CuesByTheConfiguredCueLimit) {
+  const Mp4Text first =
+      BuildWvtt({std::string(2000, 'a'), "two"}, {10000, 12000});
+  payloads_[Url("a-init.mp4")] = first.init;
+  payloads_[Url("a-10000.m4s")] = first.segments.at(0);
+  payloads_[Url("a-12000.m4s")] = first.segments.at(1);
+  limits_->webvtt_max_cue_text_bytes.store(1024);
+  SetMode(TextTrackMode::kShowing);
+
+  Publish(PeriodsMpd());
+
+  ASSERT_EQ(Cues().size(), 1U);
+  EXPECT_EQ(Cues().front().second, "two");
 }
 
 TEST_F(DashTextLoaderTest, RetriesAFailedInitialisationOnEveryLaterUpdate) {

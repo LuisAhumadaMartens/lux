@@ -9,18 +9,23 @@ struct PlaybackReport: Codable, Equatable {
     var stream: String
     var state = State.loading
     var position = 0.0
+    var seeking = false
+    var scrubPreview: Bool?
     var duration = 0.0
     var audio = ""
     var captions = ""
+    var video = false
     var error = ""
 
     @MainActor
     mutating func read(_ player: LuxPlayer) {
+        seeking = (try? player.isSeeking) ?? seeking
         position = (try? player.currentTime) ?? position
         let length = (try? player.duration) ?? 0
         duration = length.isFinite ? length : 0
         audio = (try? player.audioTracks)?.first(where: \.isEnabled)?.language ?? ""
         captions = (try? player.textTracks)?.first(where: { $0.mode == .showing })?.language ?? ""
+        video = (try? player.videoTracks)?.contains(where: \.isSelected) ?? false
         if let failure = try? player.mediaError() {
             error = "\(failure.code): \(failure.message)"
         }

@@ -8,9 +8,14 @@
 
 namespace umbra::pipeline {
 
+penumbra::MediaTime LiveLatencyOrigin(const LiveTimeline& timeline) {
+  return timeline.clock_position.value_or(timeline.edge);
+}
+
 penumbra::MediaTime LivePosition(const LiveTimeline& timeline) {
   return std::max(timeline.window_start,
-                  timeline.edge - timeline.target_latency);
+                  std::min(timeline.edge, LiveLatencyOrigin(timeline) -
+                                              timeline.target_latency));
 }
 
 penumbra::TimeDelta LiveEdgeAllowance(const LiveTimeline& timeline,
@@ -61,7 +66,18 @@ std::optional<penumbra::MediaTime> BehindWindowDestination(
 
 penumbra::TimeDelta LiveLatency(const LiveTimeline& timeline,
                                 penumbra::MediaTime position) {
-  return timeline.edge - position;
+  return LiveLatencyOrigin(timeline) - position;
+}
+
+penumbra::TimeDelta SmoothedLiveLatency(
+    const LiveTimeline& timeline, penumbra::MediaTime position,
+    penumbra::TimeDelta since_origin_moved) {
+  const penumbra::TimeDelta step =
+      std::max(penumbra::TimeDelta::Zero(), timeline.edge_step);
+  const penumbra::TimeDelta elapsed =
+      std::clamp(since_origin_moved, penumbra::TimeDelta::Zero(), step);
+  return std::min(LiveLatencyOrigin(timeline) + elapsed, timeline.edge + step) -
+         position;
 }
 
 }

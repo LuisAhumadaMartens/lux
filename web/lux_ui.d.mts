@@ -153,7 +153,8 @@ export type LuxUiPresentationName = keyof typeof LuxUiPresentation;
 export type LuxUiPresentationKind = LuxUiPresentationName | (typeof LuxUiPresentation)[LuxUiPresentationName];
 export type LuxUiSectionName =
   | "controls" | "menu" | "seek_bar" | "focus" | "announcements" | "modes" | "layout" | "progress"
-  | "theme_palette" | "theme_tokens" | "theme_icons" | "theme_animations" | "theme_surfaces" | "animation";
+  | "theme_palette" | "theme_tokens" | "theme_icons" | "theme_animations" | "theme_surfaces"
+  | "animation";
 export type LuxUiSectionIndex =
   | (typeof LuxUiSection)[keyof typeof LuxUiSection]
   | (typeof LuxUiThemeSection)[keyof typeof LuxUiThemeSection]

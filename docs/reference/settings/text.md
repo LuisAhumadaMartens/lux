@@ -139,7 +139,7 @@ Detect the character encoding of text subtitle files when no byte order mark is 
 
 ## `text.cue_memory_budget_kb`
 
-Maximum in-memory text cue payload retained per player.
+In-memory cue payload budget for each text track. When lowered, current and future cues remain until they have played.
 
 | Field | Value |
 |-------|-------|

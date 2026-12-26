@@ -421,6 +421,35 @@ Compares the kind, the amount and the colour.
 \var uint8_t penumbra::kMaxVideoFilterOperations
 The largest number of operations in a filter stack.
 
+\var uint8_t penumbra::kMaxVideoFilterEffectParameters
+The largest number of parameters a registered effect declares and a theme sets.
+
+\struct penumbra::VideoFilterEffectParameter
+One number that a theme passes to a registered effect.
+
+\var std::string penumbra::VideoFilterEffectParameter::name
+The name of the parameter in the theme.
+
+\var float penumbra::VideoFilterEffectParameter::value
+The value the theme sets; zero by default.
+
+\fn constexpr bool penumbra::VideoFilterEffectParameter::operator==(const VideoFilterEffectParameter&, const VideoFilterEffectParameter&)
+Compares the name and the value.
+
+\struct penumbra::VideoFilterEffect
+The registered effect that a filter stack names, as ADR-0083 defines it. A presenter that has an effect of this name draws it
+in place of the stack's operations, and every other presenter draws the stack's built-in members, which are the effect's
+fallback.
+
+\var std::string penumbra::VideoFilterEffect::name
+The name of the effect in the theme; empty when the stack names none.
+
+\var std::vector<VideoFilterEffectParameter> penumbra::VideoFilterEffect::parameters
+The parameters the theme sets, in name order; at most kMaxVideoFilterEffectParameters entries.
+
+\fn constexpr bool penumbra::VideoFilterEffect::operator==(const VideoFilterEffect&, const VideoFilterEffect&)
+Compares the name and every parameter.
+
 \struct penumbra::VideoFilterStack
 A resolved filter stack: an optional leading blur and the operations that run after it in one pass, in list order.
 
@@ -433,8 +462,11 @@ How many entries of the operation list are in use; zero by default.
 \var std::array<VideoFilterOperation, kMaxVideoFilterOperations> penumbra::VideoFilterStack::operations
 The operations in list order; entries at and after the count keep their defaults.
 
+\var VideoFilterEffect penumbra::VideoFilterStack::effect
+The registered effect the stack names; no effect by default. The other members are then its built-in fallback.
+
 \fn constexpr bool penumbra::VideoFilterStack::operator==(const VideoFilterStack&, const VideoFilterStack&)
-Compares the blur, the count and every entry.
+Compares the blur, the count, every entry and the effect.
 
 \struct penumbra::VideoFill
 What shows where the picture does not: the resolved value of `ui.video.fill.mode` and `ui.video.fill.color`.
@@ -599,6 +631,12 @@ Resolved synchronisation settings, which the reference player applies to its med
 \var DisplaySettings penumbra::PlayerConfig::display
 Resolved display settings when the player is created, which the reference player gives to its video sink before
 the sink starts. Later changes arrive through `Player::SetDisplaySettings`.
+
+\var std::optional<TimeDelta> penumbra::PlayerConfig::enqueue_ahead
+Media time to queue ahead of the render clock, from `playback.enqueue_ahead_ms`. A port that hands compressed
+samples to a platform renderer asks for samples until it holds this much; unset leaves the port's own default. Such a
+port accepts every value from 100 ms to 5 s, the range of the key, and refuses one it cannot honour with
+`kInvalidArgument`. A port that decodes and schedules frames itself ignores the field.
 
 \var AudioSessionSettings penumbra::PlayerConfig::audio_session
 Resolved audio session settings when the player is created. Later changes to the two live fields arrive through

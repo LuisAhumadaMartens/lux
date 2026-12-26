@@ -14,10 +14,25 @@ machine smooths the latency as
 [ADR-0060](../adr/0060-publish-one-live-timeline-from-the-source-and-decide-live-state-in-the-state-machine.md)
 describes.
 
+## What latency means
+
+Latency is the distance from the playhead to the **latency origin** of the [live timeline](live-timeline.md#the-value).
+
+| Stream | Origin | Latency |
+|---|---|---|
+| HLS and LL-HLS | The published edge | The end of the last listed segment or part minus the playhead |
+| DASH without `availabilityTimeOffset` | The published edge | The end of the last complete segment minus the playhead |
+| DASH with a positive or unbounded `availabilityTimeOffset` | The clock position | The synchronised wall clock minus the wall-clock time of the frame at the playhead |
+
+The third row is the definition of DASH-IF and of #219. The edge of such a stream counts the offset, because it bounds
+what may be requested, so it leads the clock and cannot measure latency. [ADR-0084](../adr/0084-measure-dash-latency-from-the-clock-when-segments-are-available-early.md) decides this, and
+[live DASH](dash-live.md#the-edge-and-the-clock) describes what the source publishes. The target, the join, the seek to
+live, `liveLatency` and the statistics all use the same origin.
+
 ## Inputs and decisions
 
-The caller reports a `LiveLatencySample` on its own cadence: the current time, the latency (the live edge minus the
-playhead) and the forward buffer, all in milliseconds. `Update` returns a `LiveLatencyDecision`:
+The caller reports a `LiveLatencySample` on its own cadence: the current time, the latency (the latency origin minus
+the playhead) and the forward buffer, all in milliseconds. `Update` returns a `LiveLatencyDecision`:
 
 | Action | Meaning |
 |---|---|
@@ -41,9 +56,11 @@ The state machine builds the configuration from the live timeline: the target, t
 those that `ResolveLiveLatencyConfig` resolved when the source published the timeline. A change of the band builds a
 new controller. The remaining tolerances keep the defaults of `LiveLatencyConfig`.
 
-- **Latency.** The sample is the published edge minus the playhead, plus the time since the edge last moved, capped at
-  one edge step. The cap removes the sawtooth of an edge that moves in steps. A machine without a clock in its
-  configuration, which the unit tests use, runs no controller. The player passes the default tick clock.
+- **Latency.** The sample is the latency origin minus the playhead, plus the time since the origin last moved, capped
+  at one edge step. The sum removes the sawtooth of an origin that moves in steps. With a clock position the origin
+  moves at every publication, so the elapsed time restarts each time, and the sum never passes the edge plus one edge
+  step. A machine without a clock in its configuration, which the unit tests use, runs no controller. The player passes
+  the default tick clock.
 - **Cadence.** One sample per `timeupdate` tick, and only while the element is playing, not seeking or rebuffering,
   and has future data.
 - **Rate.** The port receives the rate of the app multiplied by the catch-up rate. The controller is idle while the
@@ -127,16 +144,16 @@ closest resync point before the start or seek position, as [live DASH](dash-live
 
 ## Statistics
 
-While live content plays, the state machine reports the distance to the live edge on every time-update tick as
-`StatisticsSnapshot::live_latency_ms`. It reports the effective target and the bounds of the latency band, as resolved
+While live content plays, the state machine reports the smoothed distance to the latency origin on every time-update
+tick as `StatisticsSnapshot::live_latency_ms`. It reports the effective target and the bounds of the latency band, as resolved
 for the timeline, whenever they change and clears them on a new load. They appear in the unstable debug statistics as
 `live_target_latency_ms`, `live_min_latency_ms` and `live_max_latency_ms`, so a `ServiceDescription` or an app setting
 can be checked against what the controller actually uses.
 
 ## Tests
 
-The live acceptance workflow measures per-frame latency for desktop HLS, LL-HLS, LL-DASH, UDP, and RTMP over loopback.
-Run the HLS, LL-DASH and UDP measurements locally after building `lux-cli`.
+The live acceptance workflow measures per-frame latency for desktop HLS, LL-HLS, LL-DASH, UDP, RTP, RTMP, SRT and
+RTSP over loopback. Run the HLS, LL-DASH, UDP and RTP measurements locally after building `lux-cli`.
 
 ```sh
 python3 tools/live_acceptance/live_frame_latency.py \
@@ -144,12 +161,21 @@ python3 tools/live_acceptance/live_frame_latency.py \
 python3 tools/live_acceptance/live_frame_latency.py \
   build/debug/antumbra/apps/lux-cli/lux-cli /tmp/lux-udp-frame-latency --protocol udp
 python3 tools/live_acceptance/live_frame_latency.py \
+  build/debug/antumbra/apps/lux-cli/lux-cli /tmp/lux-rtp-frame-latency --protocol rtp
+python3 tools/live_acceptance/live_frame_latency.py \
   build/debug/antumbra/apps/lux-cli/lux-cli /tmp/lux-ll-dash-frame-latency --protocol ll-dash
 ```
 
 The RTMP case runs on the hosted Linux runner with the pinned MediaMTX instance. FFmpeg publishes H.264 and
 AAC to its dedicated `live/frame-latency` path. The harness waits for the encoder to report output before opening
-that path in Lux and requires audio and video playback to continue without a stall after startup.
+that path in Lux and requires audio and video playback to continue without a stall after startup. The SRT and RTSP
+cases publish the same stream to that path and play it back from MediaMTX over the protocol under test, with the same
+checks. FFmpeg reports its first frame before MediaMTX has the stream, so these two cases open Lux only after MediaMTX
+describes the path over RTSP. MediaMTX offers RTSP only over TCP, so Lux's automatic transport selection falls back from UDP after the server
+refuses it.
+
+The UDP and RTP cases need no media server. FFmpeg sends an MPEG transport stream straight to the port Lux listens on,
+as bare datagrams for UDP and in RTP packets for RTP.
 
 The LL-HLS case also runs only on the hosted runner. FFmpeg publishes over RTMP to a second MediaMTX instance, which
 packages segments of at least 1 s with 200 ms parts and serves them over TLS, so that the transport can use HTTP/2.
@@ -166,7 +192,7 @@ kept in `origin.jsonl`.
 
 The producer draws a frame ID in the existing complementary luma grid and records the host monotonic time
 immediately before sending the frame to FFmpeg. FFmpeg publishes a sliding HLS transport-stream playlist,
-a continuous MPEG transport stream over UDP, or an FLV stream over RTMP. Lux reads the stamp from the frame
+a continuous MPEG transport stream over UDP or RTP, or an FLV stream over RTMP. Lux reads the stamp from the frame
 taken by the headless video sink. The harness joins the two logs by frame ID and subtracts the source time
 from the sink observation time.
 The measurement includes encoding, transport, decoding, and queuing. HLS transport includes the time to publish
@@ -182,8 +208,8 @@ at the software sink. Catch-up tolerance and physical display timing use separat
 ### Convergence from off target
 
 `live_convergence.py` checks the controller against the frame stamps instead of the latency that Lux reports. It starts
-desktop playback behind the target, or too close to the edge, plays for two minutes with the default rate band, and
-needs no media server.
+desktop playback behind the target, or too close to the edge, plays with the default rate band for two minutes (HLS)
+or two and a half (LL-DASH), and needs no media server.
 
 ```sh
 python3 tools/live_acceptance/live_convergence.py \
@@ -194,8 +220,13 @@ python3 tools/live_acceptance/live_convergence.py \
 |----------|--------|--------|-------|--------|
 | `hls-behind` | HLS | 4 s | 5 s | `hls.live.start_offset_ms` |
 | `hls-ahead` | HLS | 5 s | 3 s | `hls.live.start_offset_ms` |
-| `ll-dash-behind` | LL-DASH | 3 s | 4.2 s | `dash.live.start_delay_ms` |
-| `ll-dash-ahead` | LL-DASH | 4 s | 2 s | `dash.live.start_delay_ms` |
+| `ll-dash-behind` | LL-DASH | 3 s | 5.3 s behind the edge | `dash.live.start_delay_ms` |
+| `ll-dash-ahead` | LL-DASH | 4 s | 3.3 s behind the edge | `dash.live.start_delay_ms` |
+
+The LL-DASH target is measured from the clock and its start from the edge, which leads the clock by up to the 1.8 s
+`availabilityTimeOffset` of the origin and trails it by up to 0.2 s. The join latency is therefore 3.5 to 5.5 s in
+`ll-dash-behind` and 1.5 to 3.5 s in `ll-dash-ahead`, at least half a second off the target wherever the edge is when
+playback joins.
 
 A scenario passes when all of these hold:
 
@@ -203,15 +234,17 @@ A scenario passes when all of these hold:
 - every clock rate stays between 97% and 103%, and every correction goes towards the target;
 - playback returns to normal speed and stays there for at least 10 s before the end;
 - the median frame latency moves at least 300 ms towards the target from its value in the first second of playback;
-- the median frame latency of the last two 5 s windows differs by at most 100 ms.
+- the median frame latency of the last two 5 s windows differs by at most 100 ms;
+- in the LL-DASH scenarios, the median frame latency of the last 5 s is within 500 ms of the target.
 
 Pass `--scenario` to run one of them. Each writes the two medians and the time to the last correction to
 `convergence.json` in the directory that holds its frame stamps and evidence log.
 
-The frame latency is not the distance that the controller holds at the target. HLS adds the time to encode and publish
-a segment. In LL-DASH the published edge counts `availabilityTimeOffset`, so it leads the newest encoded frame and the
-frame latency settles below the target, as [issue 2221](https://github.com/LuisAhumadaMartens/lux/issues/2221) records.
-The check therefore measures movement and stability, not the absolute value.
+In HLS the frame latency is not the distance that the controller holds at the target, because the edge of a playlist
+trails the encoder by the time to encode and publish a segment. The HLS scenarios therefore check movement and
+stability, not the absolute value. In LL-DASH the controller holds the wall-clock latency, as
+[what latency means](#what-latency-means) describes, so the frame latency must settle at the target. The 500 ms
+tolerance covers the 300 ms inside which the controller does not correct, the encoder and the software sink.
 
 `LiveCatchUpTest` in `test/umbra/pipeline/playback_state_machine_test.cc` covers the wiring. The controller tests live in
 `test/umbra/pipeline/live_latency_controller_test.cc`.

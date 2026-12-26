@@ -19,6 +19,19 @@ since = "0.1.0"
 description = "Playback path preference on ports with a URL-player capability."
 
 [[settings]]
+key = "playback.enqueue_ahead_ms"
+type = "integer"
+default = 500
+range = { min = 100, max = 5000 }
+unit = "ms"
+platforms = ["macos", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Media time queued ahead of the render clock on ports that hand compressed samples to a platform renderer."
+
+[[settings]]
 key = "playback.lifecycle.pause_on_stop"
 type = "boolean"
 default = true

@@ -115,11 +115,12 @@ for example because the activity has stopped.
 Settings have no change notification, so call `LuxPictureInPicture.refresh()` after changing `ui.pip.enabled` or
 `ui.pip.auto_enter`.
 
-`isActive` reports the mode. The application or renderer hides its controls and caption overlay while it is true.
+`isActive` reports the mode. The Compose player view
+[reports it to the headless UI](android-compose.md#picture-in-picture) by itself. Any other renderer hides its controls
+and caption overlay while it is true.
 
 ## Not here yet
 
-- Feeding `isActive` into the headless UI's `pip` presentation mode, which needs the UI binding.
 - Captions inside the picture-in-picture window (`ui.pip.mirror_captions`).
 - A check of the module's public API against a committed baseline, as `:core` has.
 

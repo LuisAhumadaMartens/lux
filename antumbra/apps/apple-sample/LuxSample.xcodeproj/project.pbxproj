@@ -36,7 +36,7 @@
         };
         C00000000000000000000005 = {
             isa = PBXGroup;
-            children = (C00000000000000000000121, C00000000000000000000122);
+            children = (C00000000000000000000123, C00000000000000000000121, C00000000000000000000122);
             path = UITests;
             sourceTree = "<group>";
         };
@@ -77,6 +77,7 @@
         C0000000000000000000010A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogScreen.swift; sourceTree = "<group>"; };
         C00000000000000000000111 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStore.swift; sourceTree = "<group>"; };
         C00000000000000000000112 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
+        C00000000000000000000123 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConformanceTests.swift; sourceTree = "<group>"; };
         C00000000000000000000121 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmokeTests.swift; sourceTree = "<group>"; };
         C00000000000000000000122 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackServer.swift; sourceTree = "<group>"; };
         C00000000000000000000201 = { isa = PBXBuildFile; fileRef = C00000000000000000000101; };
@@ -91,6 +92,7 @@
         C0000000000000000000020A = { isa = PBXBuildFile; fileRef = C0000000000000000000010A; };
         C0000000000000000000020B = { isa = PBXBuildFile; fileRef = C00000000000000000000111; };
         C0000000000000000000020C = { isa = PBXBuildFile; fileRef = C00000000000000000000112; };
+        C00000000000000000000223 = { isa = PBXBuildFile; fileRef = C00000000000000000000123; };
         C00000000000000000000221 = { isa = PBXBuildFile; fileRef = C00000000000000000000121; };
         C00000000000000000000222 = { isa = PBXBuildFile; fileRef = C00000000000000000000122; };
         C00000000000000000000011 = { isa = XCConfigurationList; buildConfigurations = (C00000000000000000000014); defaultConfigurationName = Debug; };
@@ -159,7 +161,7 @@
             productType = "com.apple.product-type.bundle.ui-testing";
         };
         C00000000000000000000022 = { isa = PBXSourcesBuildPhase; files = (C00000000000000000000201, C00000000000000000000202, C00000000000000000000203, C00000000000000000000204, C00000000000000000000205, C00000000000000000000206, C00000000000000000000207, C00000000000000000000208, C00000000000000000000209, C0000000000000000000020A, C0000000000000000000020B, C0000000000000000000020C); };
-        C00000000000000000000023 = { isa = PBXSourcesBuildPhase; files = (C00000000000000000000221, C00000000000000000000222); };
+        C00000000000000000000023 = { isa = PBXSourcesBuildPhase; files = (C00000000000000000000223, C00000000000000000000221, C00000000000000000000222); };
         C00000000000000000000024 = { isa = PBXFrameworksBuildPhase; files = (C0000000000000000000000D, C0000000000000000000000E); };
         C00000000000000000000025 = { isa = PBXTargetDependency; target = C00000000000000000000020; targetProxy = C00000000000000000000026; };
         C00000000000000000000026 = {

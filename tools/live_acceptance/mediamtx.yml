@@ -15,7 +15,8 @@ hlsSegmentCount: 7
 hlsSegmentDuration: 2s
 hlsAlwaysRemux: true
 webrtc: false
-srt: false
+srt: true
+srtAddress: 127.0.0.1:8891
 api: false
 metrics: false
 pprof: false

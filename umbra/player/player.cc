@@ -89,6 +89,7 @@
 #include "umbra/player/settings_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/player/statistics.h"
+#include "umbra/player/text_limits.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
 #include "umbra/player/time_ranges.h"
@@ -1152,6 +1153,8 @@ class Player::Impl {
          .fit = ToVideoFit(settings.Get(settings::kUiVideoFit)),
          .fill = ReadVideoFill(settings)});
     machine_.SetAudioSessionSettings(ReadAudioSessionSettings(settings));
+    machine_.SetEnqueueAhead(penumbra::TimeDelta::FromMilliseconds(
+        settings.Get(settings::kPlaybackEnqueueAheadMs)));
     ConfigureDecryption(settings);
     if (!src_set_) {
       ReportPlaybackPath(std::nullopt);
@@ -1447,19 +1450,58 @@ class Player::Impl {
     return internal::AnswerCanPlayType(type, capabilities_.get());
   }
 
+  [[nodiscard]] std::size_t CueMemoryBudgetBytes(
+      const settings::Snapshot& snapshot) const {
+    const std::int64_t configured =
+        snapshot.Get(settings::kTextCueMemoryBudgetKb);
+    const bool use_option =
+        !snapshot.IsOverridden(settings::kTextCueMemoryBudgetKb.Index()) &&
+        cue_budget_kb_ != PlayerOptions{}.text_cue_memory_budget_kb;
+    return static_cast<std::size_t>(use_option ? cue_budget_kb_ : configured) *
+           1024;
+  }
+
+  [[nodiscard]] std::size_t CueMemoryBudgetBytes() const {
+    return CueMemoryBudgetBytes(internal::SettingsAccess::Snapshot(settings_));
+  }
+
+  void RefreshTextLimits(const settings::Snapshot& snapshot) const {
+    text_limits_->cue_memory_budget_bytes.store(CueMemoryBudgetBytes(snapshot));
+    text_limits_->webvtt_max_cue_text_bytes.store(static_cast<std::size_t>(
+        snapshot.Get(settings::kTextWebvttMaxCueTextBytes)));
+  }
+
+  [[nodiscard]] internal::TextParseOptions TextParse() const {
+    const settings::Snapshot snapshot =
+        internal::SettingsAccess::Snapshot(settings_);
+    RefreshTextLimits(snapshot);
+    return {.webvtt_style_blocks =
+                snapshot.Get(settings::kTextWebvttEnableStyleBlocks),
+            .ttml_max_document_bytes = static_cast<std::size_t>(
+                snapshot.Get(settings::kTextTtmlMaxDocumentBytes)),
+            .live_limits = text_limits_};
+  }
+
+  void ApplyCueMemoryBudget() {
+    const std::size_t budget = CueMemoryBudgetBytes();
+    text_limits_->cue_memory_budget_bytes.store(budget);
+    for (std::size_t index = 0; index < tracks_.length(); ++index) {
+      if (const std::shared_ptr<TextTrack> track = tracks_.item(index)) {
+        internal::TextTrackBudget::Set(*track, budget);
+      }
+    }
+  }
+
   internal::TextTrackRoutingOptions TextTrackOptions() const {
     internal::TextTrackRoutingOptions options;
     options.caption_fonts = caption_fonts_;
+    options.parse = TextParse();
     options.cue_memory_budget_bytes =
-        static_cast<size_t>(cue_budget_kb_) * 1024;
+        text_limits_->cue_memory_budget_bytes.load();
     const auto max_bytes = settings_.Get("text.sideload.max_bytes");
     const auto fallback_encoding = settings_.Get("text.srt.fallback_encoding");
     const auto auto_detect = settings_.Get("text.charset.auto_detect");
     const auto auto_discover = settings_.Get("text.sideload.auto_discover");
-    const auto style_blocks = settings_.Get("text.webvtt.enable_style_blocks");
-    if (style_blocks.has_value()) {
-      options.webvtt_style_blocks = std::get<bool>(*style_blocks);
-    }
     if (max_bytes.has_value()) {
       options.max_payload_bytes =
           static_cast<size_t>(std::get<std::int64_t>(*max_bytes));
@@ -2312,9 +2354,8 @@ class Player::Impl {
 
   std::shared_ptr<TextTrack> AddTextTrack(TextTrackKind kind, std::string label,
                                           std::string language) {
-    auto track =
-        std::make_shared<TextTrack>(kind, std::move(label), std::move(language),
-                                    static_cast<size_t>(cue_budget_kb_) * 1024);
+    auto track = std::make_shared<TextTrack>(
+        kind, std::move(label), std::move(language), CueMemoryBudgetBytes());
     tracks_.Add(track);
     return track;
   }
@@ -2345,21 +2386,18 @@ class Player::Impl {
     const std::string fallback_encoding =
         std::get<std::string>(*fallback_setting);
     const bool auto_detect = std::get<bool>(*auto_detect_setting);
-    const std::optional<SettingValue> style_blocks_setting =
-        settings_.Get("text.webvtt.enable_style_blocks");
-    const bool style_blocks = !style_blocks_setting.has_value() ||
-                              std::get<bool>(*style_blocks_setting);
+    const internal::TextParseOptions parse = TextParse();
     const std::weak_ptr<int> alive = alive_;
     load_text_track_(
         std::move(url), max_bytes,
-        [this, alive, track, fallback_encoding, auto_detect, style_blocks,
+        [this, alive, track, fallback_encoding, auto_detect, parse,
          converter =
              charset_converter_](absl::StatusOr<std::string> result) mutable {
           if (alive.expired()) {
             return;
           }
           static_cast<void>(control_->PostTask(
-              [this, alive, track, fallback_encoding, auto_detect, style_blocks,
+              [this, alive, track, fallback_encoding, auto_detect, parse,
                converter = std::move(converter),
                result = std::move(result)]() mutable {
                 if (alive.expired()) {
@@ -2369,7 +2407,7 @@ class Player::Impl {
                 if (!result.ok() ||
                     !internal::LoadTextTrackPayload(
                         *track, *result, fallback_encoding, auto_detect, 0.0,
-                        &warnings, style_blocks, std::move(converter))) {
+                        &warnings, parse, std::move(converter))) {
                   tracks_.Remove(track->id());
                   return;
                 }
@@ -3036,6 +3074,14 @@ class Player::Impl {
   }
 
   void ApplySetting(std::string_view key, const SettingValue& value) {
+    if (key == "text.cue_memory_budget_kb") {
+      ApplyCueMemoryBudget();
+      return;
+    }
+    if (key == "text.webvtt.max_cue_text_bytes") {
+      RefreshTextLimits(internal::SettingsAccess::Snapshot(settings_));
+      return;
+    }
     if (key == "text.enabled" || key == "text.auto_select" ||
         key == "text.cea608.default_channel" ||
         key == "text.cea708.prefer_over_608") {
@@ -3205,8 +3251,7 @@ class Player::Impl {
     if (video_selection_changed) {
       QueueTrackEvent(pipeline::MediaEventType::kVideoTracksChange);
     }
-    url_text_tracks_.Sync(machine_.UrlTextTracks(),
-                          static_cast<size_t>(cue_budget_kb_) * 1024);
+    url_text_tracks_.Sync(machine_.UrlTextTracks(), CueMemoryBudgetBytes());
   }
 
   void UpdateQoeEnabled() {
@@ -3245,6 +3290,8 @@ class Player::Impl {
   std::atomic<std::uint32_t> log_category_mask_;
   std::atomic<std::uint32_t> trace_category_mask_;
   int cue_budget_kb_;
+  std::shared_ptr<internal::TextLiveLimits> text_limits_ =
+      std::make_shared<internal::TextLiveLimits>();
   LogSink log_sink_;
   TraceSink trace_sink_;
   std::shared_ptr<int> alive_ = std::make_shared<int>(0);

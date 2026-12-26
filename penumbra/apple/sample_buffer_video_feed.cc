@@ -55,8 +55,8 @@ bool MarkIfLate(CMSampleBufferRef buffer, MediaTime now) {
   if (!now.is_finite()) {
     return false;
   }
-  const CMTime end = PresentationEnd(buffer);
-  if (!CMTIME_IS_NUMERIC(end) || CMTimeCompare(end, ToCoreMediaTime(now)) > 0) {
+  const MediaTime end = PresentationEndOf(buffer);
+  if (!end.is_finite() || end > now) {
     return false;
   }
   if (HasFlag(buffer, kCMSampleAttachmentKey_DoNotDisplay)) {
@@ -71,6 +71,10 @@ bool MarkIfLate(CMSampleBufferRef buffer, MediaTime now) {
   return true;
 }
 
+}
+
+MediaTime PresentationEndOf(CMSampleBufferRef buffer) {
+  return FromCoreMediaTime(PresentationEnd(buffer));
 }
 
 SampleBufferVideoFeed::SampleBufferVideoFeed(

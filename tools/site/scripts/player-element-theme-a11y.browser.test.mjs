@@ -202,8 +202,7 @@ async function openSettings(tab, where) {
     .catch((error) => assert.fail(`${where}: the settings menu did not open: ${error.message}`));
 }
 
-async function checkSubmenus(tab, density, where) {
-  const items = '.menu [role^="menuitem"], .menu .menu-back';
+async function forEachSubmenu(tab, where, body) {
   const submenus = await tab.evaluate(() => [...globalThis.fixture.element.shadowRoot
     .querySelectorAll('.menu [aria-haspopup="menu"]')].map((node) => node.dataset.index));
   assert.ok(submenus.length > 0, `${where}: the settings menu has submenus`);
@@ -212,19 +211,58 @@ async function checkSubmenus(tab, density, where) {
       .querySelector(`.menu [data-index="${wanted}"]`).click(), index);
     await tab.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".menu .menu-back") !== null,
       null, { timeout: 5000 });
-    assertTargets(await inspectTargets(tab, items), density, `${where} submenu ${index}`);
-    assert.deepEqual(await axeViolations(tab), [], `${where} submenu ${index}`);
+    await body(index);
     await tab.evaluate(() => globalThis.fixture.element.shadowRoot.querySelector(".menu .menu-back").click());
     await tab.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".menu .menu-back") === null,
       null, { timeout: 5000 });
   }
 }
 
+async function openStats(tab) {
+  await tab.evaluate(() => globalThis.fixture.element.shadowRoot.querySelector('[data-chrome="stats"]').click());
+  await tab.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".stats").getClientRects().length > 0,
+    null, { timeout: 5000 });
+}
+
+async function enterPseudoFullscreen(tab) {
+  await tab.evaluate(() => {
+    globalThis.fixture.player.setSetting("ui.fullscreen.mode", "pseudo");
+    return globalThis.fixture.element.requestFullscreen();
+  });
+  await tab.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".frame").matches(":modal"),
+    null, { timeout: 5000 });
+}
+
+async function leaveFullscreen(tab) {
+  await tab.evaluate(() => globalThis.fixture.element.exitFullscreen());
+  await tab.waitForFunction(() => !globalThis.fixture.element.shadowRoot.querySelector(".frame").open,
+    null, { timeout: 5000 });
+}
+
+async function failToLoad(tab) {
+  await tab.evaluate(() => {
+    globalThis.fixture.player.src = `${location.origin}/media/missing.m3u8`;
+  });
+  await tab.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".error").getClientRects().length > 0,
+    null, { timeout: 15000 });
+}
+
+async function assertNoViolations(tab, where) {
+  assert.deepEqual(await axeViolations(tab), [], where);
+}
+
 async function axeViolations(tab) {
-  const analysed = await tab.evaluate(() => globalThis.axe.run(document, { resultTypes: ["violations"] }));
-  return analysed.violations
-    .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
-    .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
+  return tab.evaluate(async () => {
+    const frame = globalThis.fixture.element.shadowRoot.querySelector(".frame");
+    const accepted = (rule, node) => rule === "aria-allowed-role" && node.element === frame
+      && frame.getAttribute("role") === "presentation";
+    const { violations } = await globalThis.axe.run(document, { resultTypes: ["violations"], elementRef: true });
+    return violations.flatMap((violation) => {
+      const nodes = violation.nodes.filter((node) => !accepted(violation.id, node));
+      return nodes.length === 0 ? []
+        : [`${violation.id} (${violation.impact}): ${nodes.map((node) => node.target.join(" ")).join(", ")}`];
+    });
+  });
 }
 
 function enabledControls(tab) {
@@ -319,16 +357,33 @@ for (const theme of officialThemes) {
 
         await openSettings(tab, where);
         assertTargets(await inspectTargets(tab, '.menu [role^="menuitem"]'), variant.density, `${where} menu`);
-        await checkSubmenus(tab, variant.density, where);
+        await forEachSubmenu(tab, where, async (index) => {
+          assertTargets(await inspectTargets(tab, '.menu [role^="menuitem"], .menu .menu-back'), variant.density,
+            `${where} submenu ${index}`);
+        });
       });
     });
 
     for (const scheme of ["dark", "light"]) {
-      test(`${where}: axe finds nothing serious in the ${scheme} scheme`, { skip }, async () => {
+      test(`${where}: axe finds no violation in the ${scheme} scheme`, { skip }, async () => {
         await withPlayer(variant, scheme, async (tab) => {
-          assert.deepEqual(await axeViolations(tab), [], where);
+          await assertNoViolations(tab, where);
           await openSettings(tab, where);
-          assert.deepEqual(await axeViolations(tab), [], `${where} menu`);
+          await assertNoViolations(tab, `${where} menu`);
+          await forEachSubmenu(tab, where, (index) => assertNoViolations(tab, `${where} submenu ${index}`));
+        });
+      });
+
+      test(`${where}: axe finds no violation in other player states in the ${scheme} scheme`, { skip }, async () => {
+        await withPlayer(variant, scheme, async (tab) => {
+          await openStats(tab);
+          await assertNoViolations(tab, `${where} statistics`);
+          await enterPseudoFullscreen(tab);
+          await assertNoViolations(tab, `${where} pseudo-fullscreen`);
+          await leaveFullscreen(tab);
+          await assertNoViolations(tab, `${where} after pseudo-fullscreen`);
+          await failToLoad(tab);
+          await assertNoViolations(tab, `${where} load error`);
         });
       });
     }

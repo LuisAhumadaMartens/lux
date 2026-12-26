@@ -84,6 +84,7 @@ const routes = [
   ["/av1.mp4", resolve(repositoryRoot, "test/fixtures/decode/av1_main.mp4")],
   [progressiveSource, resolve(repositoryRoot, "test/umbra/demux/fixtures/progressive_faststart.mp4")],
   ["/vp8-vorbis.webm", resolve(repositoryRoot, "test/umbra/demux/fixtures/webm_vp8_vorbis.webm")],
+  ["/hero/", resolve(repositoryRoot, "tools/site/demo/media/hero")],
   ["/stamped.mp4", resolve(repositoryRoot, "test/fixtures/web/stamped/stamped_av1.mp4")],
   ["/av-sync.webm", resolve(repositoryRoot, "test/fixtures/web/av_sync/flash_beep_vp9_vorbis.webm")],
   ["/captions.vtt", resolve(repositoryRoot, "test/antumbra/desktop_ui/captions/sidecar.vtt")],
@@ -2303,6 +2304,57 @@ async function judgeEvidence(lines, expectation) {
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+test(`${browserName} plays the homepage hero WebM to the end on the WebCodecs path`, {
+  skip: skipDesktop,
+}, async (t) => {
+  const { context, page, failures } = await openWebCodecs("/hero/hero.webm");
+  try {
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.waitForFunction(() => globalThis.fixture.player.ended, undefined, { timeout: 30000 })
+      .catch(async (error) => {
+        throw await annotateWithDiagnostics(page, error);
+      });
+    const state = await webCodecsState(page);
+    assert.equal(state.canvasShown, true, JSON.stringify(state));
+    assert.ok(state.drawn >= 10, JSON.stringify(state));
+    assert.ok(state.worklets >= 1, JSON.stringify(state));
+    await assertOutputLog(page, t, "webcodecs", "preferred");
+    assert.deepEqual([state.error, state.errors], [null, []]);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test(`${browserName} plays the homepage hero HLS when only ManagedMediaSource exists`, {
+  skip: skip || (browserName !== "webkit" && "ManagedMediaSource without MediaSource is a WebKit case"),
+}, async (t) => {
+  const { context, page, failures } = await openEngine({}, "/hero/index.m3u8", () => {
+    delete globalThis.MediaSource;
+    delete globalThis.WebKitMediaSource;
+  });
+  try {
+    assert.deepEqual(await page.evaluate(() => [typeof globalThis.MediaSource, typeof globalThis.ManagedMediaSource]),
+      ["undefined", "function"]);
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.waitForFunction(() => globalThis.fixture.player.ended, undefined, { timeout: 30000 });
+    const video = await fixture(page, ({ element, player, errors }) => ({
+      width: element.videoElement.videoWidth,
+      height: element.videoElement.videoHeight,
+      time: player.currentTime,
+      error: player.error?.message ?? null,
+      errors,
+    }));
+    assert.deepEqual([video.width, video.height], [160, 90], JSON.stringify(video));
+    assert.ok(Math.abs(video.time - 2) < 0.2, JSON.stringify(video));
+    await assertOutputLog(page, t, "mse", "device_requires_mse");
+    assert.deepEqual([video.error, video.errors], [null, []]);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
 
 test("a VP8 and Vorbis WebM file plays to the end on the WebCodecs path and holds the open-frame bound", {
   skip: skipChromium,

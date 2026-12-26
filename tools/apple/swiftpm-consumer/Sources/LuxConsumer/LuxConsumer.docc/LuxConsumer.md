@@ -31,6 +31,13 @@ Swift access to the Lux player on iOS and tvOS.
 - ``LuxNowPlaying``
 - ``LuxNowPlayingMetadata``
 
+### Using themes
+
+- ``LuxThemeReport``
+- ``LuxThemeOperation``
+- ``LuxThemeDiagnostic``
+- ``LuxThemeSeverity``
+
 ### Supplying the network stack
 
 - ``LuxHTTPTransport``

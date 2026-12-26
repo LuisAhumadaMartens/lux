@@ -7,8 +7,9 @@ sRGB](https://github.com/LuisAhumadaMartens/Lux/issues/1758). Drawing your whole
 [iOS](https://github.com/LuisAhumadaMartens/Lux/issues/1759),
 [tvOS](https://github.com/LuisAhumadaMartens/Lux/issues/1761),
 [Android](https://github.com/LuisAhumadaMartens/Lux/issues/1762) and
-[Google TV](https://github.com/LuisAhumadaMartens/Lux/issues/1763). Registering a bundle in a player at run time,
-without building it, is tracked in [#1764](https://github.com/LuisAhumadaMartens/Lux/issues/1764).
+[Google TV](https://github.com/LuisAhumadaMartens/Lux/issues/1763). A build with the runtime loader can
+[register a bundle while it runs](#register-a-bundle-while-the-player-runs) through the C, web, Swift and Kotlin APIs
+or the [desktop window API](../architecture/desktop-ui.md#switching-and-registering-themes).
 
 A Lux theme is a folder of data: a manifest, design tokens and SVG icons. It holds no code, style sheets or markup, so
 one theme describes the look on every platform. This guide turns a copy of the classic theme into a theme called Dusk,
@@ -426,5 +427,121 @@ Two settings choose what a player draws from what it embeds:
 The desktop player draws its default theme when it does not embed the `id` it is given; `lux_ui_create` in the C API
 fails instead. To see your theme, play a file with the [`lux-cli`](lux-cli.md) of this build.
 
-No SDK can register a bundle yet, so keep the `.lux` file and its source.
-[Signing a theme](signing-a-theme.md) describes how you will publish releases from Lux 1.0.
+Keep the `.lux` file and its source. [Signing a theme](signing-a-theme.md) describes how you will publish releases from
+Lux 1.0.
+
+## Register a bundle while the player runs
+
+A tool that edits or previews themes can give a `.lux` bundle to a running player instead of building it in. This needs
+a build of Lux configured with `-DLUX_THEME_RUNTIME_LOADER=ON`, which links the theme parser into the player
+([compiled and runtime themes](../architecture/compiled-and-runtime-themes.md) lists what that costs). The npm package
+and the default web, Apple and Android builds leave it out. Such a player registers nothing and reports
+`theme.registry.unavailable`.
+
+The steps are the same everywhere:
+
+1. Register the bytes of the bundle. The player checks them as `lux-theme check` does.
+2. Set `ui.theme.id` to the identifier of the theme. A UI that is already open changes without stopping playback.
+3. Read the theme report. It says whether the operation worked and lists every diagnostic. Before there is a UI, it
+   describes the registration, and creating the UI writes a new one.
+
+Registering the same `id` again replaces the theme, at once if the settings already select it, so you can register each
+saved bundle of a theme you are editing. A lower `version` needs an explicit downgrade, and the `id` of a theme that
+the build holds needs an explicit change of publisher. You can also pass the digest of the bundle, as the 64
+hexadecimal digits that `pack` prints after `sha256:`, and a bundle that differs is refused. When
+`ui.theme.signature` is `required`, every registration is refused, because Lux does not verify signatures yet.
+
+In C, the report is JSON text:
+
+```c title="test/c_api/theme_guide_sample.c"
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "umbra/c_api/abi.h"
+#include "umbra/c_api/c_api.h"
+
+static void PrintThemeReport(lux_handle player) {
+  size_t size = 0;
+  char* report = NULL;
+  if (lux_theme_read_report(player, NULL, &size) !=
+      LUX_STATUS_BUFFER_TOO_SMALL) {
+    return;
+  }
+  report = malloc(size);
+  if (report != NULL &&
+      lux_theme_read_report(player, report, &size) == LUX_STATUS_OK &&
+      fwrite(report, 1, size, stdout) == size) {
+    putchar('\n');
+  }
+  free(report);
+}
+
+int UseDuskTheme(lux_handle player, const uint8_t* bundle, size_t bundle_size) {
+  static const char kKey[] = "ui.theme.id";
+  static const char kDusk[] = "com.example.theme.dusk";
+  lux_theme_registration registration = {0};
+  uint8_t registered = 0;
+  int selected = 0;
+  registration.struct_size = sizeof(registration);
+  registration.bundle = bundle;
+  registration.bundle_size = bundle_size;
+  if (lux_theme_register(player, &registration, &registered) == LUX_STATUS_OK &&
+      registered != 0) {
+    selected = lux_settings_set(player, kKey, sizeof(kKey) - 1, kDusk,
+                                sizeof(kDusk) - 1) == LUX_STATUS_OK;
+  }
+  PrintThemeReport(player);
+  return selected;
+}
+```
+
+On the web, `registerTheme` returns the report:
+
+```js title="web/samples/theme_guide_sample.mjs"
+export function useTheme(player, bundle) {
+  const registration = player.registerTheme(bundle);
+  if (!registration.registered) {
+    return registration;
+  }
+  player.setSetting("ui.theme.id", registration.id);
+  return player.getThemeReport();
+}
+```
+
+In Swift:
+
+```swift title="tools/apple/swiftpm-consumer/Tests/LuxConsumerTests/ThemeGuideSample.swift"
+import Foundation
+import LuxConsumer
+
+@MainActor
+func useTheme(_ bundle: Data, on player: LuxPlayer) throws -> LuxThemeReport? {
+    let registration = try player.registerTheme(bundle)
+    guard registration.registered == true else {
+        return registration
+    }
+    try player.setSetting(registration.id, for: LuxSettings.uiThemeId)
+    return try player.themeReport
+}
+```
+
+In Kotlin:
+
+```kotlin title="antumbra/android/core/src/test/kotlin/com/example/themes/ThemeGuideSample.kt"
+package com.example.themes
+
+import cat.lux.core.LuxPlayer
+import cat.lux.core.LuxThemeReport
+import cat.lux.settings.LuxSettings
+
+fun useTheme(player: LuxPlayer, bundle: ByteArray): LuxThemeReport? {
+    val registration = player.registerTheme(bundle)
+    if (registration.registered != true) {
+        return registration
+    }
+    player.setSetting(LuxSettings.UI_THEME_ID, registration.id)
+    return player.themeReport
+}
+```

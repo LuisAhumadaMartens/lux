@@ -178,11 +178,29 @@ struct VideoFilterOperation {
 };
 
 inline constexpr uint8_t kMaxVideoFilterOperations = 8;
+inline constexpr uint8_t kMaxVideoFilterEffectParameters = 16;
+
+struct VideoFilterEffectParameter {
+  std::string name;
+  float value = 0.0F;
+
+  friend constexpr bool operator==(const VideoFilterEffectParameter&,
+                                   const VideoFilterEffectParameter&) = default;
+};
+
+struct VideoFilterEffect {
+  std::string name;
+  std::vector<VideoFilterEffectParameter> parameters;
+
+  friend constexpr bool operator==(const VideoFilterEffect&,
+                                   const VideoFilterEffect&) = default;
+};
 
 struct VideoFilterStack {
   float blur_percent = 0.0F;
   uint8_t operation_count = 0;
   std::array<VideoFilterOperation, kMaxVideoFilterOperations> operations = {};
+  VideoFilterEffect effect = {};
 
   friend constexpr bool operator==(const VideoFilterStack&,
                                    const VideoFilterStack&) = default;
@@ -269,6 +287,7 @@ struct PlayerConfig {
   SyncSettings sync;
   DisplaySettings display;
   AudioSessionSettings audio_session;
+  std::optional<TimeDelta> enqueue_ahead;
   bool allow_preroll = false;
   bool preserves_pitch = true;
   double playback_rate = 1.0;

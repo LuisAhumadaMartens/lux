@@ -39,6 +39,9 @@
 #include "umbra/theme/store.h"
 #include "umbra/theme/theme_files.h"
 
+extern "C" int UseDuskTheme(lux_handle player, const uint8_t* bundle,
+                            size_t bundle_size);
+
 namespace {
 
 using Json = umbra::base::JsonValue;
@@ -490,6 +493,10 @@ TEST_F(CApiThemeTest, RegisterValidatesItsArguments) {
   registration.expected_digest_size = 64;
   EXPECT_EQ(lux_theme_register(player_, &registration, &registered),
             LUX_STATUS_INVALID_ARGUMENT);
+  registration = Registration(bundle);
+  registration.expected_digest = "";
+  EXPECT_EQ(lux_theme_register(player_, &registration, &registered),
+            LUX_STATUS_INVALID_ARGUMENT);
   EXPECT_EQ(registered, 0);
   EXPECT_TRUE(ReportText().empty());
 }
@@ -536,6 +543,22 @@ TEST_F(CApiThemeTest, ARegisteredThemeIsReportedAndSelectedLive) {
   report = Report();
   EXPECT_EQ(StringOf(report.Find("operation")), "selection");
   EXPECT_EQ(BoolOf(report.Find("applied")), true);
+}
+
+TEST_F(CApiThemeTest, TheDesignGuideSampleRegistersAndSelectsItsTheme) {
+  const lux_ui_handle ui = CreateUi();
+  Take(ui);
+  const std::string refused = "not a bundle";
+  EXPECT_EQ(UseDuskTheme(player_, BytesOf(refused), refused.size()), 0);
+  EXPECT_EQ(ThemeOf(ui), kClassic);
+
+  const std::string bundle = Bundle("com.example.theme.dusk", "1.0.0");
+  EXPECT_EQ(UseDuskTheme(player_, BytesOf(bundle), bundle.size()), 1);
+
+  Take(ui);
+  EXPECT_EQ(ThemeOf(ui), "com.example.theme.dusk");
+  EXPECT_EQ(BoolOf(Report().Find("applied")), true);
+  EXPECT_EQ(lux_ui_destroy(ui), LUX_STATUS_OK);
 }
 
 TEST_F(CApiThemeTest, AUiCanStartWithAThemeRegisteredBeforeIt) {
@@ -594,6 +617,26 @@ TEST_F(CApiThemeTest, ALowerVersionFailsUnlessADowngradeIsPassed) {
       Register(Bundle(kDusk, "1.9.0"), LUX_THEME_REGISTRATION_ALLOW_DOWNGRADE))
       << ReportText();
   EXPECT_EQ(StringOf(Report().Find("version")), "1.9.0");
+}
+
+TEST_F(CApiThemeTest, ARefusedDowngradeOfTheDrawnThemeNamesItsBundle) {
+  const lux_ui_handle ui = CreateUi();
+  Select(kDusk);
+  ASSERT_TRUE(Register(Bundle(kDusk, "2.0.0"))) << ReportText();
+  Take(ui);
+  ASSERT_EQ(ThemeOf(ui), kDusk);
+
+  EXPECT_FALSE(Register(Bundle(kDusk, "1.9.0")));
+
+  const Json report = Report();
+  EXPECT_EQ(StringOf(report.Find("operation")), "registration");
+  EXPECT_EQ(BoolOf(report.Find("registered")), false);
+  EXPECT_EQ(BoolOf(report.Find("applied")), false);
+  EXPECT_EQ(StringOf(report.Find("id")), kDusk);
+  EXPECT_EQ(StringOf(report.Find("version")), "1.9.0");
+  EXPECT_TRUE(Reports(report, "theme.registry.version")) << ReportText();
+  EXPECT_EQ(Take(ui).changed_sections & kThemeBits, 0U);
+  EXPECT_EQ(ThemeOf(ui), kDusk);
 }
 
 TEST_F(CApiThemeTest, ReplacingABuiltInThemeNeedsAChangeOfPublisher) {

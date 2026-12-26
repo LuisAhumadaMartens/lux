@@ -82,7 +82,8 @@ void DescribeLiveSource(pipeline::test::SourceControl& source) {
       .min_rate = 0.97,
       .max_rate = 1.03,
       .edge_step = penumbra::TimeDelta::FromSeconds(2),
-      .segment_duration = penumbra::TimeDelta::FromSeconds(2)};
+      .segment_duration = penumbra::TimeDelta::FromSeconds(2),
+      .clock_position = std::nullopt};
   source.description.start_position = penumbra::MediaTime::FromSeconds(14);
   source.first_sample_ms = 14000;
 }

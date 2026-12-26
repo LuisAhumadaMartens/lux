@@ -43,6 +43,18 @@ The web demo is a static page that runs the Lux engine in the browser. It is pub
 The page is responsive and every control is a native button or input, so it is usable on phones and operable
 with the arrow keys on television browsers. Arrow keys move between presets.
 
+## The homepage player
+
+The player at the top of [lux.cat](https://lux.cat/) loops a two-second test pattern with a tone. It ships in
+two encodings, both at `demo/media/hero/`, so that every browser shows the same picture:
+
+- A browser with `MediaSource` loads `hero.webm` (VP8 and Opus) and plays it on the WebCodecs path. The sound
+  is Opus because WebKit's `AudioDecoder` does not decode Vorbis.
+- A browser with only `ManagedMediaSource`, such as Safari on iPhone, loads `index.m3u8`, fragmented MP4 with
+  H.264 and AAC. The engine plays it through Media Source Extensions, which cannot take WebM there.
+
+The files are committed, and `tools/site/demo/media/generate_hero.sh` makes them again with FFmpeg.
+
 ## Threading and isolation
 
 GitHub Pages cannot set the `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers that

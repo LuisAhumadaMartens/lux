@@ -18,7 +18,7 @@ installed header. The layering allowlist now checks the installed and internal d
 internal directory permits only standard headers, Abseil and Penumbra interface headers. Abseil links and
 internal include paths are build-only, never exported to installed consumers.
 
-`penumbra::kApiVersion` is **38**. Version 1 was the player, component and platform-hook contract. Version 2
+`penumbra::kApiVersion` is **40**. Version 1 was the player, component and platform-hook contract. Version 2
 (#84, #73, ADR-0026 and ADR-0027) replaced `ComponentFactory::CreateVideoDecoder` and `CreateAudioDecoder` with
 `GetDecoderCandidates` and `CreateDecoder`, added `PlayerConfig.decoder`, and added the HTTP transport and
 stream-provider interfaces below, whose new pure virtual methods on `Port` are source-incompatible.
@@ -40,9 +40,18 @@ Version 36 (#140) adds `SystemFontProvider` and `Port::GetSystemFontProvider`, a
 Version 37 (#1743, ADR-0070) adds `VideoFill`, `VideoColour` and `DisplaySettings::fill`, which a presenter draws where the picture does not ([display settings](#display-settings)), and the port capability `FrameSampling` with `VideoSink::GetFrameSampling` and `PlaybackSnapshot::frame_sampling` ([frame sampling](#frame-sampling)); the fill defaults to opaque black and the capability to `kNone`, so a port that draws no fill and offers no sampling needs no code beyond following the wider structures.
 
 Version 38 (#1744, ADR-0070) adds `VideoFilterKind`, `VideoFilterOperation`, `VideoFilterStack` and `VideoFill::filter`, the filter stack an ambient fill applies to its copy of the picture ([filter stacks](#filter-stacks)); the stack is empty by default, so a presenter without the ambient pass needs no code.
+
+Version 39 (#1747, ADR-0083) adds `VideoFilterEffect`, `VideoFilterEffectParameter` and `VideoFilterStack::effect`, the registered effect that a stack names beside its built-in fallback ([filter stacks](#filter-stacks)); the name is empty by default and the built-in members are unchanged, so a presenter that draws no effects needs no code beyond following the wider structure.
 Reject a mismatch with `kInvalidArgument`; never guess a compatible layout. A source-incompatible change (including a new pure virtual method, changed ownership/thread semantics or changed enum meaning) increments the integer. Additive optional value fields may keep the version only when their defaults preserve old behaviour. Enum values cannot be reused or silently reinterpreted. There is no
 stable binary ABI: core and ports rebuild together with one toolchain. An out-of-tree installed port contract
 requires a separately reviewed packaging/ABI decision.
+
+Version 40 (#204, ADR-0067) adds `PlayerConfig::enqueue_ahead`, the value of `playback.enqueue_ahead_ms`: the media
+time a port that hands compressed samples to a platform renderer queues ahead of the render clock. The field is unset
+by default, which leaves the port's own default. A port that uses it accepts every value from 100 ms to 5 s, the range
+of the key, and refuses a value it cannot honour with `kInvalidArgument`, so a value the settings store accepts never
+fails a load. A port that schedules decoded frames itself ignores the field. The conformance kit creates a player at
+both ends of the range.
 
 ## Common call contract
 
@@ -329,7 +338,8 @@ of the theme when a theme is active. The fill is `live`: a change reaches the pr
 ### Filter stacks
 
 `VideoFill::filter` (`VideoFilterStack`) is the stack that `ui.video.fill.filter` names in the active theme, already
-resolved: a tint colour is an 8-bit sRGB value, and a registered effect is replaced by its built-in fallback. Umbra
+resolved: a tint colour is an 8-bit sRGB value, and a stack that names a registered effect carries the effect in
+`VideoFilterStack::effect` and its built-in fallback in the other members. Umbra
 sends it with `kAmbient` only. When the name is not a stack of the active theme, or the stack blurs by pixels, which
 only a glass surface may do, Umbra sends `kSolid` with an empty stack instead. An empty name sends `kAmbient` with
 an empty stack, which draws the unfiltered copy.
@@ -364,6 +374,16 @@ uploads the same texels.
 shader that implements the pass is tested against them. `test/fixtures/video_filter_parity.json` holds the letterbox
 pixels of each operation, with a tolerance for each, and the desktop presenters and the web element are both tested
 against it.
+
+`VideoFilterStack::effect` (`VideoFilterEffect`) is the registered effect of the stack
+([ADR-0083](../adr/0083-register-native-video-effects-per-renderer-and-draw-them-as-the-final-pass.md)). Its `name` is
+empty for a stack of built-in operations. Otherwise `parameters` holds the numbers the theme sets, in name order and at
+most `kMaxVideoFilterEffectParameters` of them, and `blur_percent` and `operations` are the effect's validated fallback.
+A presenter that has an effect of that name draws it in place of the second stage. It draws the fallback when it has no
+such effect, when the theme sets a parameter the effect does not declare, or when the effect's code does not build.
+A presenter that knows no effects ignores the member and draws the fallback, which is always correct. The desktop
+presenters take their effects from the window
+([registered effects](desktop-video.md#registered-effects)).
 
 ### Frame sampling
 

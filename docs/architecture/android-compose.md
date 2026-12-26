@@ -28,6 +28,20 @@ The layout class of the `LuxUi` selects the token density and the input behaviou
 the `LuxUi` and the player, and handles host effects, such as a fullscreen request, through `ui.listener` or
 `ui.effects`.
 
+## Picture-in-picture
+
+`LuxPlayerView` follows the picture-in-picture mode of its activity and reports it to the `LuxUi`, so the controls go
+while the window is small and come back afterwards, with the menu that was open
+([ADR-0040](../adr/0040-fullscreen-and-picture-in-picture.md)). If the player was in full screen before, leaving
+picture-in-picture produces a fullscreen request among the host effects. The activity has to be a `ComponentActivity`,
+or another `OnPictureInPictureModeChangedProvider`. With any other activity, and with `LuxPlayerChrome` on its own, the
+application calls `LuxUi.notifyPresentation` itself. [`lux-session`](android-media-session.md#picture-in-picture)
+enters the mode.
+
+The view queues activity callbacks on the main thread, so an activity that already forwards the mode can do so
+before or after calling `super`. Once the activity has reported the transition, the queued report leaves the
+current presentation in place, including any restored fullscreen state.
+
 ## What it draws
 
 - The seek bar with the buffered ranges and the ad markers, and the time or the distance from the live edge.

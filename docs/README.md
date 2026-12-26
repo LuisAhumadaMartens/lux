@@ -12,6 +12,7 @@
 | [The web](guides/web.md) | Build the engine and play a stream in a `<lux-player>` element |
 | [Apple platforms](guides/apple.md) | Build the XCFramework, add it to a Swift package and observe a player |
 | [lux-cli](guides/lux-cli.md) | Build the command-line player, play a stream and read the result |
+| [Sample videos](sample-videos.md) | Render, encode and lay out the clips served from `media.lux.cat`, with their credits |
 | [A/V sync capture](guides/av-sync-capture.md) | Measure flash and beep timing with an iPhone in Slo-mo |
 | [HLS, DASH and live](guides/live-streaming.md) | Load a stream, hold a live latency and use low-latency mode |
 | [Text and captions](guides/text-and-captions.md) | Add and show text tracks and apply caption preferences |

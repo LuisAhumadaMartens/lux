@@ -15,10 +15,15 @@ const bindingsDirectory = resolve(repositoryRoot, process.env.LUX_WASM_BINDINGS_
 const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1" && "needs the wasm-release module; set LUX_TEST_WASM_BINDINGS=1";
 
 const types = new Map([[".mjs", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".wasm", "application/wasm"]]);
-const routes = [["/web/", resolve(repositoryRoot, "web")], ["/engine/", bindingsDirectory]];
+const routes = [
+  ["/web/", resolve(repositoryRoot, "web")],
+  ["/engine/", bindingsDirectory],
+  ["/scripts/", resolve(repositoryRoot, "tools/site/scripts")],
+];
 const designTokens = resolve(repositoryRoot, "antumbra/generated/design-tokens.css");
 const contentSecurityPolicy = "default-src 'self'; style-src 'self'; img-src 'self'; script-src 'self' 'wasm-unsafe-eval'";
 
+const CLASSIC = "cat.lux.theme.classic";
 const INLINE = "cat.lux.theme.inline";
 const EDGE = "cat.lux.theme.edge";
 
@@ -82,7 +87,8 @@ after(async () => {
 });
 
 async function withPlayer(options, body) {
-  const { path = "/", settings = {}, context: contextOptions = {}, emulate = null, attributes = {} } = options;
+  const { path = "/", settings = {}, context: contextOptions = {}, emulate = null, attributes = {},
+    size = { width: 800, height: 450 }, playback = null } = options;
   const context = await browser.newContext({ colorScheme: "dark", viewport: { width: 1000, height: 700 }, ...contextOptions });
   try {
     const tab = await context.newPage();
@@ -99,15 +105,15 @@ async function withPlayer(options, body) {
       });
     });
     await tab.goto(`${origin}${path}`);
-    await tab.evaluate(async ({ values, hostAttributes }) => {
+    await tab.evaluate(async ({ values, hostAttributes, hostSize, shared }) => {
       const { defineLuxPlayer } = await import("/web/lux_player_element.mjs");
       const { LuxPlayer } = await import("/web/lux.mjs");
       const { default: create } = await import("/engine/lux_web_bindings.mjs");
       const module = await create();
       const element = document.querySelector("lux-player");
       element.style.display = "block";
-      element.style.width = "800px";
-      element.style.height = "450px";
+      element.style.width = `${hostSize.width}px`;
+      element.style.height = `${hostSize.height}px`;
       for (const [name, value] of Object.entries(hostAttributes)) {
         element.setAttribute(name, value);
       }
@@ -118,9 +124,59 @@ async function withPlayer(options, body) {
       for (const [key, value] of Object.entries(values)) {
         player.setSetting(key, value);
       }
-      element.player = player;
+      if (shared === null) {
+        element.player = player;
+      } else {
+        const { LuxUi } = await import("/web/lux_ui.mjs");
+        const { FakeMediaPlayer } = await import("/scripts/fake-media-player.mjs");
+        const { FakeLuxUi, defaultSections } = await import("/scripts/fake-ui.mjs");
+        const microseconds = (seconds) => seconds * 1_000_000;
+        const sections = defaultSections({
+          layout: shared.layout, duration: microseconds(shared.duration), position: microseconds(shared.position),
+          fraction: shared.position / shared.duration, elapsed: shared.position, total: shared.duration,
+        });
+        const fixedNames = ["controls", "menu", "seek_bar", "focus", "announcements", "modes"];
+        class SharedStateUi extends FakeLuxUi {
+          constructor(media, uiOptions) {
+            super(media, uiOptions, sections);
+            this.engineUi = LuxUi.create(player, uiOptions);
+            this.engineUi.addEventListener("frame", (event) => {
+              this.dispatchEvent(new CustomEvent("frame", { detail: event.detail }));
+            });
+          }
+
+          takeFrame() {
+            const fixed = super.takeFrame();
+            const themed = this.engineUi.takeFrame();
+            return { ...themed, changed: themed.changed | fixed.changed };
+          }
+
+          section(name) {
+            return fixedNames.includes(name) ? super.section(name) : this.engineUi.section(name);
+          }
+
+          reportContexts(contexts) {
+            this.engineUi.reportContexts(contexts);
+          }
+
+          reportGamut(gamut) {
+            this.engineUi.reportGamut(gamut);
+          }
+
+          dispose() {
+            this.engineUi.dispose();
+            super.dispose();
+          }
+        }
+        const media = new FakeMediaPlayer();
+        media.getSetting = (key) => player.getSetting(key);
+        media.duration = shared.duration;
+        media.currentTime = shared.position;
+        element.uiFactory = (source, uiOptions) => new SharedStateUi(source, uiOptions);
+        element.player = media;
+      }
       globalThis.fixture = { element, player, errors };
-    }, { values: settings, hostAttributes: attributes });
+    }, { values: settings, hostAttributes: attributes, hostSize: size, shared: playback });
     await tab.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".region") !== null);
     await body(tab);
     assert.deepEqual(await tab.evaluate(() => globalThis.fixture.errors), []);
@@ -395,7 +451,65 @@ test("goes back to the built-in structure when the player is removed", { skip },
   });
 });
 
-const CLASSIC = "cat.lux.theme.classic";
+const frames = [
+  {
+    name: "desktop", size: { width: 640, height: 360 }, density: "desktop", settings: {},
+    context: { viewport: { width: 640, height: 360 } },
+  },
+  {
+    name: "mobile", size: { width: 384, height: 216 }, density: "phone", settings: {},
+    context: { hasTouch: true, isMobile: true, viewport: { width: 384, height: 216 } },
+  },
+  {
+    name: "tv", size: { width: 960, height: 540 }, density: "tv", settings: { "ui.spatial_navigation": "on" },
+    context: { viewport: { width: 960, height: 540 } },
+  },
+];
+
+function inFrame(frame, theme, duration = 600) {
+  return {
+    settings: { "ui.theme.id": theme, ...frame.settings },
+    context: frame.context,
+    size: frame.size,
+    attributes: { "data-lux-density": frame.density },
+    playback: { layout: frame.name, duration, position: duration / 2 },
+  };
+}
+
+function geometry(tab) {
+  return tab.evaluate(async () => {
+    const settle = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await settle();
+    await settle();
+    const element = globalThis.fixture.element;
+    const shadow = element.shadowRoot;
+    const host = element.getBoundingClientRect();
+    const shown = [...shadow.querySelectorAll("button, input.volume, .time, .seekbar")]
+      .filter((node) => node.getClientRects().length > 0 && node.getBoundingClientRect().width > 0
+        && getComputedStyle(node).visibility !== "hidden")
+      .map((node) => ({ name: node.dataset.control ?? node.dataset.chrome ?? node.className, box: node.getBoundingClientRect() }));
+    const clipped = shown.filter(({ box }) => box.left < host.left - 0.5 || box.right > host.right + 0.5
+      || box.top < host.top - 0.5 || box.bottom > host.bottom + 0.5).map(({ name }) => name);
+    const overlaps = shown.flatMap((first, index) => shown.slice(index + 1)
+      .filter((second) => Math.min(first.box.right, second.box.right) - Math.max(first.box.left, second.box.left) > 0.5
+        && Math.min(first.box.bottom, second.box.bottom) - Math.max(first.box.top, second.box.top) > 0.5)
+      .map((second) => `${first.name}+${second.name}`));
+    const centre = (node) => {
+      const box = node.getBoundingClientRect();
+      return (box.top + box.bottom) / 2;
+    };
+    const seek = shadow.querySelector(".seekbar input");
+    const seekBox = seek.getBoundingClientRect();
+    const thumbCentre = (seekBox.top + Number.parseFloat(getComputedStyle(seek).paddingTop) + seekBox.bottom) / 2;
+    return {
+      clipped,
+      overlaps,
+      seekWidth: shadow.querySelector(".seekbar").getBoundingClientRect().width,
+      thumbOffset: Math.abs(thumbCentre - centre(shadow.querySelector(".seekbar .track"))),
+      thumbRoom: host.bottom - thumbCentre,
+    };
+  });
+}
 
 function drawnTheme(tab) {
   return tab.evaluate(() => {
@@ -410,6 +524,83 @@ function drawnTheme(tab) {
     };
   });
 }
+
+for (const theme of [CLASSIC, INLINE, EDGE]) {
+  for (const frame of frames) {
+    test(`keeps every ${frame.name} control of ${theme} usable`, { skip }, async () => {
+      for (const duration of [600, 9000]) {
+        await withPlayer(inFrame(frame, theme, duration), async (tab) => {
+          const measured = await geometry(tab);
+          assert.deepEqual({ clipped: measured.clipped, overlaps: measured.overlaps }, { clipped: [], overlaps: [] });
+          assert.ok(measured.seekWidth >= 132, `the seek bar is ${measured.seekWidth}px wide`);
+          assert.ok(measured.thumbOffset <= 0.5, `the thumb is ${measured.thumbOffset}px off its track`);
+          assert.ok(measured.thumbRoom >= 8, `the thumb has ${measured.thumbRoom}px below its centre`);
+        });
+      }
+    });
+  }
+}
+
+test("folds the centre controls of a short player into the bottom row and restores them", { skip }, async () => {
+  const [, mobile] = frames;
+  await withPlayer(inFrame(mobile, EDGE), async (tab) => {
+    const place = () => tab.evaluate(async () => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const shadow = globalThis.fixture.element.shadowRoot;
+      const button = shadow.querySelector('[data-control="play_pause"]');
+      return { region: button.closest(".region").dataset.region, focused: shadow.activeElement === button };
+    });
+    const resize = (width, height) => tab.evaluate((size) => {
+      globalThis.fixture.element.style.width = `${size.width}px`;
+      globalThis.fixture.element.style.height = `${size.height}px`;
+    }, { width, height });
+    await tab.evaluate(() => globalThis.fixture.element.shadowRoot.querySelector('[data-control="play_pause"]').focus());
+    assert.deepEqual(await place(), { region: "bottom", focused: true });
+    await tab.setViewportSize({ width: 800, height: 450 });
+    await resize(800, 450);
+    assert.deepEqual(await place(), { region: "centre", focused: true });
+    await tab.setViewportSize({ width: 384, height: 216 });
+    await resize(384, 216);
+    assert.deepEqual(await place(), { region: "bottom", focused: true });
+    await tab.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent = '.region[data-region="bottom"] [data-control="play_pause"] { flex: 0 0 100%; }';
+      globalThis.fixture.element.shadowRoot.append(style);
+    });
+    const heights = [240, 256, 272, 288, 304, 320, 336, 352, 368, 384];
+    const growing = new Map();
+    for (const height of heights) {
+      await resize(384, height);
+      growing.set(height, await place());
+    }
+    assert.deepEqual(growing.get(heights.at(-1)), { region: "centre", focused: true });
+    for (const height of heights.toReversed()) {
+      await resize(384, height);
+      assert.deepEqual(await place(), growing.get(height), `at ${height}px`);
+    }
+  });
+});
+
+test("moves the progress bar to its own row when the other controls leave it no room", { skip }, async () => {
+  const [desktop] = frames;
+  const narrow = {
+    ...inFrame(desktop, INLINE),
+    size: { width: 480, height: 270 },
+    context: { viewport: { width: 480, height: 270 } },
+  };
+  await withPlayer(narrow, async (tab) => {
+    const measured = await geometry(tab);
+    assert.deepEqual({ clipped: measured.clipped, overlaps: measured.overlaps }, { clipped: [], overlaps: [] });
+    assert.equal(measured.seekWidth, 448);
+    const above = await tab.evaluate(() => {
+      const shadow = globalThis.fixture.element.shadowRoot;
+      return shadow.querySelector(".seekbar").getBoundingClientRect().bottom
+        <= shadow.querySelector('[data-control="play_pause"]').getBoundingClientRect().top;
+    });
+    assert.ok(above);
+  });
+});
 
 test("follows a live theme switch while idle without rebuilding the controls", { skip }, async () => {
   const choose = (id, options = []) => ({ "ui.theme.id": id, "ui.theme.options": options });

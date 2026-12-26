@@ -123,7 +123,9 @@ Construction-time default for the keyframe selection policy used by FastSeek(). 
 `playback.seek.fast_mode_snap`, so an integrator or user value for that setting overrides it.
 
 \var umbra::player::PlayerOptions::text_cue_memory_budget_kb
-Maximum cue storage for each text track, in kibibytes. It must be from 64 to 65536.
+Maximum cue storage for each text track, in kibibytes. It must be from 64 to 65536. The
+`text.cue_memory_budget_kb` setting replaces it once an integrator, user or source sets that key, and a change
+applies to existing tracks at once.
 
 \var umbra::player::PlayerOptions::minimum_audible_rate
 Lowest playback rate at which converted audio is audible. Defaults to 0.25 and must be between 0.25 and 4.0,
@@ -481,11 +483,14 @@ the value changes. It is an experimental extension with no HTML counterpart.
 Returns the distance from the playhead to the live edge in seconds.
 
 The live edge is the end of the last segment that the source can fetch, so the value falls while playback advances
-and rises each time a new segment becomes available. Empty when the presentation is not live. It is an experimental
+and rises each time a new segment becomes available. For a DASH stream whose segments can be fetched before they are
+complete, the distance is measured from the synchronised wall clock instead, because that edge runs ahead of the
+clock. Empty when the presentation is not live. It is an experimental
 extension with no HTML counterpart.
 
 \fn std::optional<double> umbra::player::Player::target_latency() const
-Returns the distance from the live position to the live edge in seconds.
+Returns the distance from the live position to the live edge in seconds, or to the synchronised wall clock where
+Player::live_latency() is measured from it.
 
 It is the latency that Player::SeekToLive() and the initial join aim for. The `live.target_latency_ms` setting takes
 precedence when it differs from its default, then the manifest (`ServiceDescription`, `HOLD-BACK`,

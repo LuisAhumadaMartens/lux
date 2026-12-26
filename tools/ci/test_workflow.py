@@ -397,6 +397,21 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(upload["if"], "always()")
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/reports")
 
+    def test_ffmpeg_multicast_playback_must_run_where_ffmpeg_is_installed(self):
+        steps = self.workflow["jobs"]["build"]["steps"]
+        names = [step.get("name") for step in steps]
+        installed = names.index("Check playback evidence")
+        played = names.index("Play FFmpeg multicast MPEG-TS")
+        self.assertLess(installed, played)
+        self.assertEqual(steps[played]["if"], steps[installed]["if"])
+        self.assertEqual(steps[played]["env"]["LUX_RUN_FFMPEG_MULTICAST"], "1")
+        self.assertIn("sudo ip route add 239.255.42.0/24 dev lo src 127.0.0.1\n", steps[played]["run"])
+        self.assertIn("sudo route -n add -net 239.255.42.0/24 -interface lo0\n", steps[played]["run"])
+        self.assertIn(r"ctest --preset debug -R '^lux_cli_udp_ffmpeg_multicast$' --no-tests=error",
+                      steps[played]["run"])
+        self.assertIn('check_required_ctest_results.py "$RUNNER_TEMP/reports/junit/ffmpeg-multicast.xml"',
+                      steps[played]["run"])
+
     def test_only_the_pinned_clang_build_is_instrumented_for_coverage(self):
         build = self.workflow["jobs"]["build"]
         coverage = {entry["id"]: entry["coverage"]
