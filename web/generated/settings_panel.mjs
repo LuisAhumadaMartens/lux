@@ -5262,7 +5262,7 @@ export const settingsPanelDescriptors = [
         "description": "Distort the picture to the box."
       }
     ],
-    "description": "How the picture sits in the player box. Captions and controls are laid out in the box, so cover never pushes a caption out of view. A theme sets it with the manifest member fit. Apple and Android apply it once their presenters land.",
+    "description": "How the picture sits in the player box. Captions and controls are laid out in the box, so cover never pushes a caption out of view. A theme sets it with the manifest member fit. The SwiftUI renderer applies it on Apple platforms. Android applies it once its presenter lands.",
     "apply": "live",
     "audience": "end_user",
     "stability": "experimental",

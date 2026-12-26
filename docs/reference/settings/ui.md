@@ -869,7 +869,7 @@ The colour of the solid fill and the fallback of the ambient fill: a token refer
 | Type | `string` |
 | Default | `"{player.video.backdrop}"` |
 | Format | A token reference such as `{player.video.backdrop}`, or a colour in `#RRGGBB` or `#RRGGBBAA` form |
-| Platforms | Linux, macOS, Windows, Web |
+| Platforms | Linux, macOS, Windows, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | Integrator |
 | Stability | Experimental |
@@ -919,13 +919,13 @@ What shows where the picture does not. A theme must set it. Solid stays the defa
 
 ## `ui.video.fit`
 
-How the picture sits in the player box. Captions and controls are laid out in the box, so cover never pushes a caption out of view. A theme sets it with the manifest member fit. Apple and Android apply it once their presenters land.
+How the picture sits in the player box. Captions and controls are laid out in the box, so cover never pushes a caption out of view. A theme sets it with the manifest member fit. The SwiftUI renderer applies it on Apple platforms. Android applies it once its presenter lands.
 
 | Field | Value |
 |-------|-------|
 | Type | `enum` |
 | Default | `"contain"` |
-| Platforms | Linux, macOS, Windows, Web |
+| Platforms | Linux, macOS, Windows, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |
 | Stability | Experimental |

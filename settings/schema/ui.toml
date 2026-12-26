@@ -527,13 +527,13 @@ values = [
   { value = "stretch", description = "Distort the picture to the box." },
 ]
 unit = ""
-platforms = ["linux", "macos", "windows", "web"]
+platforms = ["linux", "macos", "windows", "ios", "ipados", "tvos", "web"]
 audience = "end_user"
 stability = "experimental"
 themeable = "optional"
 apply = "live"
 since = "0.1.0"
-description = "How the picture sits in the player box. Captions and controls are laid out in the box, so cover never pushes a caption out of view. A theme sets it with the manifest member fit. Apple and Android apply it once their presenters land."
+description = "How the picture sits in the player box. Captions and controls are laid out in the box, so cover never pushes a caption out of view. A theme sets it with the manifest member fit. The SwiftUI renderer applies it on Apple platforms. Android applies it once its presenter lands."
 
 [[settings]]
 key = "ui.video.fill.mode"
@@ -558,7 +558,7 @@ type = "string"
 default = "{player.video.backdrop}"
 format = "fill_colour"
 unit = ""
-platforms = ["linux", "macos", "windows", "web"]
+platforms = ["linux", "macos", "windows", "ios", "ipados", "tvos", "web"]
 audience = "integrator"
 stability = "experimental"
 themeable = "required"

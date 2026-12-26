@@ -249,6 +249,12 @@ public enum LuxSettings {
         case remaining
     }
 
+    public enum UiVideoFit: String, Sendable, CaseIterable {
+        case contain
+        case cover
+        case stretch
+    }
+
     public static let abrBandwidthMinSampleBytes = LuxSettingKey<Int>.integer(
         "abr.bandwidth.min_sample_bytes",
         allowedValues: "a byte count from 1024 to 1048576"
@@ -1160,5 +1166,13 @@ public enum LuxSettings {
     public static let uiTvSeekStepMs = LuxSettingKey<Int>.integer(
         "ui.tv.seek_step_ms",
         allowedValues: "whole milliseconds from 1000 to 60000"
+    )
+    public static let uiVideoFillColor = LuxSettingKey<String>.text(
+        "ui.video.fill.color",
+        allowedValues: "any string"
+    )
+    public static let uiVideoFit = LuxSettingKey<LuxSettings.UiVideoFit>.enumeration(
+        "ui.video.fit",
+        allowedValues: "one of: contain, cover, stretch"
     )
 }

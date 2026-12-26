@@ -26,7 +26,7 @@ SLICES = {
     ),
 }
 
-GENERATED_SWIFT = ("DesignTokens.swift", "UiStringCatalogue.swift")
+GENERATED_SWIFT = ("DesignTokens.swift", "ThemeIds.swift", "UiStringCatalogue.swift")
 C_API_PREFIX = "_lux_"
 DEPLOYMENT_TARGET = "17.0"
 
@@ -265,6 +265,7 @@ def main():
     shutil.copytree(icons / "LuxIcons.xcassets", test_resources / "LuxIcons.xcassets")
     shutil.copy2(icons / "icon_tokens.json", test_resources)
     shutil.copy2(args.source / "test/fixtures/decode/h264_high_bframes.mp4", test_resources)
+    shutil.copy2(args.source / "test/fixtures/apple_theme/square.mp4", test_resources)
     for document in sorted((args.source / "test/umbra/player_ui/caption_golden").glob("*.json")):
         shutil.copy2(document, test_resources)
     shutil.copytree(xcframework, consumer / "Frameworks/Lux.xcframework")

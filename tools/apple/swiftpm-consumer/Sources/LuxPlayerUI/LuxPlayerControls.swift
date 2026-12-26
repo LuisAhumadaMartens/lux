@@ -9,6 +9,8 @@ public struct LuxPlayerControls: View {
     private let icons: LuxUIIcons?
     private let overrides: DesignTokens.Overrides
     private let density: DesignTokens.Density
+    private let font: String?
+    private let title: String?
 
     @State private var ownedRemote: LuxRemoteController
     @FocusState private var focused: String?
@@ -16,26 +18,49 @@ public struct LuxPlayerControls: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.luxDisplayGamut) private var displayGamut
 
     public init(
         model: LuxUIModel,
         icons: LuxUIIcons? = nil,
-        density: DesignTokens.Density = .phone,
+        density: DesignTokens.Density = .platformDefault,
         overrides: DesignTokens.Overrides = DesignTokens.Overrides(),
-        remote: LuxRemoteController? = nil
+        remote: LuxRemoteController? = nil,
+        font: String? = nil,
+        title: String? = nil
     ) {
         self.model = model
         _ownedRemote = State(initialValue: remote ?? LuxRemoteController(target: model))
         self.icons = icons
         self.density = density
         self.overrides = overrides
+        self.font = font
+        self.title = title
     }
 
     private var theme: LuxUITheme {
-        LuxUITheme(
+        let resolved = model.viewModel.theme
+        return LuxUITheme(
             context: LuxUITheme.context(
                 colorScheme: colorScheme, contrast: contrast, reduceMotion: reduceMotion, density: density),
-            overrides: overrides)
+            overrides: overrides,
+            resolved: resolved.tokens.isEmpty ? nil : resolved,
+            inheritedFont: font)
+    }
+
+    private var contexts: LuxUIContexts {
+        let themeDensity: LuxUIContexts.Density =
+            switch density {
+            case .phone: .phone
+            case .tablet: .tablet
+            case .desktop: .desktop
+            case .tv: .tv
+            }
+        return LuxUIContexts(
+            scheme: colorScheme == .dark ? .dark : .light,
+            highContrast: contrast == .increased,
+            density: themeDensity,
+            reducedMotion: reduceMotion)
     }
 
     public var body: some View {
@@ -49,7 +74,10 @@ public struct LuxPlayerControls: View {
             if !modes.chromeVisible, !modes.ad.active, !model.viewModel.menu.open, modes.error == nil {
                 LuxUIRemoteSurface(remote: remote)
             }
-            if modes.chromeVisible {
+            if modes.chromeVisible, theme.resolved != nil, model.viewModel.layout.active {
+                LuxUIThemedControls(
+                    model: model, icons: icons, theme: theme, remote: remote, focus: $focused, title: title)
+            } else if modes.chromeVisible {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     LuxUIControlBar(model: model, icons: icons, theme: theme.onScrim, remote: remote, focus: $focused)
@@ -59,7 +87,7 @@ public struct LuxPlayerControls: View {
             if modes.spinner {
                 ProgressView()
                     .progressViewStyle(.circular)
-                    .tint(theme.onScrim.tokens.lux_token_color_stext_sprimary.luxColor)
+                    .tint(theme.mediaForeground)
                     .accessibilityIdentifier("lux.spinner")
                     .allowsHitTesting(false)
             }
@@ -72,6 +100,12 @@ public struct LuxPlayerControls: View {
         }
         .environment(\.layoutDirection, modes.rtl ? .rightToLeft : .leftToRight)
         .modifier(LuxUIRemoteCommands(remote: remote))
+        .onChange(of: contexts, initial: true) {
+            model.report(contexts: contexts)
+        }
+        .onChange(of: displayGamut, initial: true) {
+            model.report(gamut: displayGamut == .P3 ? .displayP3 : .srgb)
+        }
         .onChange(of: model.viewModel.announcements.queue.last?.sequence) {
             announceLatest()
         }
@@ -118,27 +152,26 @@ struct LuxUIControlBar: View {
         let progress = controls.filter { $0.slot == "progress" }
         let leading = controls.filter { $0.slot == "leading" }
         let trailing = controls.filter { $0.slot == "trailing" }
-        let tokens = theme.tokens
-        VStack(spacing: tokens.lux_token_spacing_ssmall) {
+        VStack(spacing: theme.spacingSmall) {
             ForEach(progress) { control in
                 LuxUIControlView(control: control, model: model, icons: icons, theme: theme, remote: remote, focus: focus)
             }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: tokens.lux_token_spacing_smedium) {
+                HStack(spacing: theme.spacingMedium) {
                     controlViews(leading)
                     Spacer(minLength: 0)
                     controlViews(trailing)
                 }
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: tokens.lux_token_spacing_smedium), count: 2),
-                    spacing: tokens.lux_token_spacing_smedium
+                    columns: Array(repeating: GridItem(.flexible(), spacing: theme.spacingMedium), count: 2),
+                    spacing: theme.spacingMedium
                 ) {
                     controlViews(leading + trailing)
                 }
             }
         }
-        .padding(tokens.lux_token_spacing_smedium)
-        .background(tokens.lux_token_color_ssurface_sscrim.luxColor)
+        .padding(theme.spacingMedium)
+        .background(theme.scrim)
         .modifier(LuxUIFocusSection())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lux.controls")
@@ -187,7 +220,6 @@ struct LuxUIControlView: View {
     @ScaledMetric private var minimumTarget: CGFloat = 44
 
     var body: some View {
-        let tokens = theme.tokens
         let label = model.messages.string(for: control.labelKey)
         if control.role == "slider" {
             LuxUISlider(control: control, model: model, theme: theme, label: label, remote: remote, focus: focus)
@@ -197,13 +229,17 @@ struct LuxUIControlView: View {
                                                      : .activate(controlID: Int32(control.controlID)))
             } label: {
                 icon(label: label)
-                    .frame(minWidth: max(minimumTarget, tokens.lux_token_target_sminimum), minHeight: max(minimumTarget, tokens.lux_token_target_sminimum))
-                    .foregroundStyle(
-                        (control.enabled
-                            ? tokens.lux_token_color_stext_sprimary
-                            : tokens.lux_token_color_stext_sdisabled).luxColor)
+                    .frame(
+                        minWidth: max(minimumTarget, theme.targetMinimum),
+                        minHeight: max(minimumTarget, theme.targetMinimum))
+                    .foregroundStyle(foreground)
+                    .background(
+                        theme.buttonBackground(
+                            enabled: control.enabled, pressed: control.pressed == true, focused: isFocused),
+                        in: RoundedRectangle(cornerRadius: theme.buttonRadius))
+                    .opacity(control.enabled ? 1 : theme.disabledOpacity)
             }
-            .buttonStyle(.plain)
+            .modifier(LuxUIControlButtonStyle(theme: theme))
             .disabled(!control.enabled)
             .modifier(LuxUIFocusBinding(focus: focus, name: control.isFocusTarget ? control.name : nil))
             .accessibilityLabel(label)
@@ -212,14 +248,32 @@ struct LuxUIControlView: View {
         }
     }
 
+    private var isFocused: Bool {
+        LuxUIPlatform.isTelevision && focus.wrappedValue == control.name
+    }
+
+    private var foreground: Color {
+        theme.buttonForeground(enabled: control.enabled, pressed: control.pressed == true, focused: isFocused)
+    }
+
+    private var themeIcon: LuxUIThemeDrawing? {
+        guard control.iconToken.hasPrefix("icon.") else { return nil }
+        return theme.resolved?.icons[String(control.iconToken.dropFirst("icon.".count))]
+    }
+
     @ViewBuilder
     private func icon(label: String) -> some View {
-        if let image = icons?.image(for: control.iconToken) {
+        if let drawing = themeIcon {
+            LuxUIThemeDrawingView(
+                drawing: drawing, currentColor: foreground.cgColor ?? CGColor(gray: 1, alpha: 1),
+                tokens: theme.resolved ?? LuxUIResolvedTheme())
+                .frame(width: minimumTarget * 0.6, height: minimumTarget * 0.6)
+        } else if let image = icons?.image(for: control.iconToken) {
             image.renderingMode(.template).resizable().scaledToFit()
                 .environment(\.layoutDirection, .leftToRight)
                 .frame(width: minimumTarget * 0.6, height: minimumTarget * 0.6)
         } else {
-            Text(label).font(.body)
+            Text(label).luxFont(theme)
         }
     }
 }
@@ -237,18 +291,17 @@ struct LuxUISlider: View {
     private var isSeekBar: Bool { control.name == "seek_bar" }
 
     var body: some View {
-        let tokens = theme.tokens
         let seek = model.viewModel.seekBar
         let fraction = isSeekBar ? seek.fraction : normalised
         let rightToLeft = model.viewModel.modes.controlBarRightToLeft
-        let target = max(44, tokens.lux_token_target_sminimum)
+        let target = max(44, theme.targetMinimum)
         GeometryReader { proxy in
             ZStack(alignment: rightToLeft ? .trailing : .leading) {
-                Capsule().fill(tokens.lux_token_color_stext_sdisabled.luxColor)
-                Capsule().fill(tokens.lux_token_color_saccent_splayed.luxColor)
+                Capsule().fill(theme.seekTrack)
+                Capsule().fill(theme.seekPlayed)
                     .frame(width: max(0, proxy.size.width * fraction))
             }
-            .frame(height: max(tokens.lux_token_spacing_smedium, 8))
+            .frame(height: max(theme.spacingMedium, 8))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .modifier(
@@ -263,6 +316,9 @@ struct LuxUISlider: View {
         .disabled(!control.enabled)
         .modifier(LuxUISliderRemote(remote: remote, focusable: control.isFocusTarget, seeks: control.takesRemoteSeek))
         .modifier(LuxUIFocusBinding(focus: focus, name: control.isFocusTarget ? control.name : nil))
+        .modifier(
+            LuxUIFocusIndicator(
+                isFocused: LuxUIPlatform.isTelevision && focus.wrappedValue == control.name, theme: theme))
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(accessibilityValue)
@@ -316,17 +372,14 @@ struct LuxUIErrorPanel: View {
     let theme: LuxUITheme
 
     var body: some View {
-        let tokens = theme.tokens
-        VStack(spacing: tokens.lux_token_spacing_ssmall) {
-            Text(model.messages.string(for: "error.title")).font(.headline)
+        VStack(spacing: theme.spacingSmall) {
+            Text(model.messages.string(for: "error.title")).luxFont(theme, title: true)
             Text(model.messages.string(for: "error.message", args: ["code": .integer(Int64(error.code)), "category": .string("other")]))
-                .font(.body)
+                .luxFont(theme)
         }
-        .padding(tokens.lux_token_spacing_slarge)
-        .foregroundStyle(tokens.lux_token_color_stext_sprimary.luxColor)
-        .background(
-            tokens.lux_token_color_ssurface_selevated.luxColor,
-            in: RoundedRectangle(cornerRadius: tokens.lux_token_radius_smedium))
+        .padding(theme.spacingLarge)
+        .foregroundStyle(theme.textPrimary)
+        .background(theme.elevated, in: RoundedRectangle(cornerRadius: theme.radiusMedium))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("lux.error")
     }
@@ -337,11 +390,11 @@ struct LuxUIMenuView: View {
     let theme: LuxUITheme
 
     var body: some View {
-        let tokens = theme.tokens
         let menu = model.viewModel.menu
         VStack(alignment: .leading, spacing: 0) {
             if !menu.path.isEmpty {
                 Button(model.messages.string(for: "control.settings")) { model.send(.menuBack) }
+                    .modifier(LuxUIMenuBackStyle(theme: theme))
                     .accessibilityIdentifier("lux.menu.back")
             }
             ViewThatFits(in: .vertical) {
@@ -352,11 +405,10 @@ struct LuxUIMenuView: View {
             }
             .id(menu.path)
         }
-        .foregroundStyle(tokens.lux_token_color_stext_sprimary.luxColor)
-        .background(
-            tokens.lux_token_color_ssurface_selevated.luxColor,
-            in: RoundedRectangle(cornerRadius: tokens.lux_token_radius_smedium))
-        .padding(tokens.lux_token_spacing_smedium)
+        .luxFont(theme)
+        .foregroundStyle(theme.textPrimary)
+        .background(theme.elevated, in: RoundedRectangle(cornerRadius: theme.radiusMedium))
+        .padding(theme.spacingMedium)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lux.menu")
     }
@@ -375,10 +427,10 @@ struct LuxUIMenuView: View {
                             Image(systemName: "checkmark").accessibilityHidden(true)
                         }
                     }
-                    .padding(theme.tokens.lux_token_spacing_smedium)
+                    .padding(theme.spacingMedium)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .modifier(LuxUIMenuRowStyle(theme: theme))
                 .accessibilityAddTraits(node.selected ? .isSelected : [])
                 .accessibilityIdentifier("lux.menu.item.\(node.id)")
             }

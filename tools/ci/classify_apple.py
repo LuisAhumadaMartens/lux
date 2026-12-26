@@ -23,6 +23,7 @@ APPLE_PREFIXES = (
     "test/api_conformance/ad_timelines/",
     "test/api_conformance/traces/",
     "test/conformance_driver/",
+    "test/fixtures/apple_theme/",
     "test/penumbra_conformance/",
     "test/umbra/player_ui/caption_golden/",
 )

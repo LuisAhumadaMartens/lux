@@ -236,6 +236,7 @@ public struct LuxUIIntent: Sendable, Equatable {
     public static let toggleCaptions = LuxUIIntent(LUX_UI_INTENT_TOGGLE_CAPTIONS)
     public static let seekToLive = LuxUIIntent(LUX_UI_INTENT_SEEK_TO_LIVE)
     public static let adClickThrough = LuxUIIntent(LUX_UI_INTENT_AD_CLICK_THROUGH)
+    public static let cycleTimeMode = LuxUIIntent(LUX_UI_INTENT_CYCLE_TIME_MODE)
 }
 
 public enum LuxUIEffect: Sendable, Equatable {
@@ -301,14 +302,16 @@ public final class LuxUI {
     }
 
     public init(
-        player: LuxPlayer, layout: LuxUILayout = .desktop,
-        rightToLeft: Bool = Locale.current.language.characterDirection == .rightToLeft
+        player: LuxPlayer, layout: LuxUILayout = .platformDefault,
+        rightToLeft: Bool = Locale.current.language.characterDirection == .rightToLeft,
+        drawsThemeLayout: Bool = true
     ) throws {
         self.player = player
         var config = lux_ui_config()
         config.struct_size = UInt32(MemoryLayout<lux_ui_config>.size)
         config.layout = layout.rawValue
         config.right_to_left = rightToLeft ? 1 : 0
+        config.draws_theme_layout = drawsThemeLayout ? 1 : 0
         try Self.check(lux_ui_create(player.rawHandle, &config, &handle))
         observer = player.addDrainObserver { [weak self] in
             self?.deliverFrame()

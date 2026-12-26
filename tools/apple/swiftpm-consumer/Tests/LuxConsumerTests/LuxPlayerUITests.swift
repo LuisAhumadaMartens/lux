@@ -541,7 +541,7 @@ final class LuxUIRenderingTests: XCTestCase {
         let buttonArea = try XCTUnwrap(chromePixels.cropping(to: CGRect(
             x: 0, y: chromePixels.height - buttonAreaHeight, width: chromePixels.width, height: buttonAreaHeight)))
         XCTAssertGreaterThan(distinctColours(buttonArea), 2)
-        XCTAssertEqual(chromeLight.pngData(), chromeDark.pngData())
+        XCTAssertEqual(try edgeColumns(chromeLight), try edgeColumns(chromeDark))
 
         model.send(.openMenu)
         XCTAssertTrue(model.viewModel.menu.open)

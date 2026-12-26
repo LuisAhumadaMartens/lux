@@ -316,6 +316,9 @@ public struct LuxUIModes: Sendable, Equatable, Decodable {
     public let pip: LuxUIPictureInPictureState
     public let layout: String
     public let rtl: Bool
+    public let videoFit: String?
+    public let videoFillMode: String?
+    public let videoFillColor: String?
     private let projectedControlBarDirection: Bool?
 
     public var controlBarRightToLeft: Bool { projectedControlBarDirection ?? false }
@@ -328,11 +331,15 @@ public struct LuxUIModes: Sendable, Equatable, Decodable {
             countdownSeconds: 0, podIndex: 0, podSize: 0),
         presentation: "inline",
         pip: LuxUIPictureInPictureState(suspended: false, held: false, restore: "inline", captionsMirrored: false),
-        layout: "mobile", rtl: false, projectedControlBarDirection: false)
+        layout: "mobile", rtl: false, videoFit: nil, videoFillMode: nil, videoFillColor: nil,
+        projectedControlBarDirection: false)
 
     private enum CodingKeys: String, CodingKey {
         case version, phase, spinner, error, ad, presentation, pip, layout, rtl
         case chromeVisible = "chrome_visible"
+        case videoFit = "video_fit"
+        case videoFillMode = "video_fill_mode"
+        case videoFillColor = "video_fill_color"
         case projectedControlBarDirection = "control_bar_rtl"
     }
 }
@@ -344,6 +351,10 @@ public struct LuxUIViewModel: Sendable, Equatable {
     public var focus = LuxUIFocus.empty
     public var announcements = LuxUIAnnouncements.empty
     public var modes = LuxUIModes.empty
+    public var theme = LuxUIResolvedTheme()
+    public var layout = LuxUIThemeLayout.empty
+    public var progress = LuxUIProgress.empty
+    public var size = LuxUISize.empty
 
     public init() {}
 

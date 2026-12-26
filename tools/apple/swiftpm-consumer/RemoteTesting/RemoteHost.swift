@@ -35,6 +35,16 @@ struct RemoteHost: App {
         }
     }
 
+    private func loadClip() async {
+        guard let address = ProcessInfo.processInfo.environment["LUX_REMOTE_CLIP"] else { return }
+        do {
+            try await player.load(address)
+        } catch {
+            guard !Task.isCancelled else { return }
+            fatalError("Cannot load the clip: \(error)")
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             if exited {
@@ -50,6 +60,7 @@ struct RemoteHost: App {
                                 exit.wrappedValue = true
                             }
                         }
+                        await loadClip()
                     }
             }
         }

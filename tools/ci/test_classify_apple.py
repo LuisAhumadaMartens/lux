@@ -16,9 +16,10 @@ class ClassifyAppleTest(unittest.TestCase):
                      "test/api_conformance/ad_timelines/client-side.timeline",
                      "test/api_conformance/traces/reload.trace",
                      "test/conformance_driver/driver.cc",
-                     "antumbra/apps/apple-sample/Sources/PlayerScreen.swift",
-                     "test/fixtures/apple_sample/master.m3u8",
-                     "test/umbra/player_ui/caption_golden/webvtt_default.json"):
+                      "antumbra/apps/apple-sample/Sources/PlayerScreen.swift",
+                      "test/fixtures/apple_sample/master.m3u8",
+                      "test/fixtures/apple_theme/square.mp4",
+                      "test/umbra/player_ui/caption_golden/webvtt_default.json"):
             with self.subTest(path=path):
                 self.assertTrue(is_apple_input(path))
 
