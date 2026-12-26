@@ -155,7 +155,7 @@ Without offers, the load starts uncommitted and reports `none`. The first ad sig
 | Signal | Model |
 |---|---|
 | `SetStitchedAdBreaks()` with at least one break, or `SetAdTimeMapping()` with a mapping | `stitched` |
-| `SetClientSideAdBreaks()` with at least one break. The schedule of an integration's provider reaches the player through this call | `client_side` |
+| `SetClientSideAdBreaks()` with at least one break, which is how the schedule of an integration's provider reaches the player; or the declaration of an integration that has ads for every load, as [Support](#support) defines | `client_side` |
 | `SetServerGuidedAdBreaks()` with at least one break, or the first HLS Interstitial or DASH Alternative MPD event in the manifest while its setting is on | `server_guided` |
 
 - An empty list and a null mapping clear what was set. They are not signals.
@@ -208,7 +208,7 @@ play the break:
 | `server_guided` | An offer, or markers in the manifest | The player can play the assets of the source's format. On the pipeline, the player feeds that format's schedule to the splicer (HLS Interstitials and DASH Alternative MPD events). On a URL player, the player declares `interstitials` and the source is HLS | `playback_path` |
 | `server_guided` | `SetServerGuidedAdBreaks()` | The path is the pipeline, where the caller's breaks are part of the sample stream, or a URL player that declares `interstitials` | `playback_path` |
 | `client_side` | An offer | An integration has declared itself; the path is the pipeline; and the output is a media element when the integration declared `needs_content_video_element` | `no_provider`, `playback_path`, `output` |
-| `client_side` | `SetClientSideAdBreaks()` | The path is the pipeline; and the output is a media element when an integration declared `needs_content_video_element`. The caller is the integration, so `no_provider` does not apply | `playback_path`, `output` |
+| `client_side` | `SetClientSideAdBreaks()`, or a declaration with ads for every load | The path is the pipeline; and the output is a media element when an integration declared `needs_content_video_element`. The caller is the integration, so `no_provider` does not apply | `playback_path`, `output` |
 
 A model whose settings switch it off has the cause `disabled`, whatever the output.
 
@@ -216,11 +216,18 @@ A model whose settings switch it off has the cause `disabled`, whatever the outp
 JavaScript, so a client-side integration tells the player that it exists and passes its `ProviderCapabilities`. It
 does so before the load, or at the latest before the commitment point, and withdraws the declaration when it is
 destroyed. This is one call on the player, carried through the C ABI for the web session; the engine task names
-it. `attachImaAds` declares the session when it is called, before the provider exists (ADR-0075). An offer of
-`client_side` on a load with no declaration has the cause `no_provider`.
+it. An offer of `client_side` on a load with no declaration has the cause `no_provider`.
+
+A declaration lasts until it is withdrawn, so it covers every load, while an offer list covers one. An integration
+that has ads for every load says so in its declaration. `attachImaAds` does, when it is called and before the
+provider exists (ADR-0075), because its ad tag is requested only after the output commits. On a load without
+offers such a declaration is a `client_side` signal that waits at the commitment point as a setter call made when
+the load began would. The integration then reads the decision and requests its ads only when the model is
+`client_side`. The desktop ad session declares itself without that statement, because it plays ads only when the
+application passes it a response.
 
 Until #256 feeds the schedule to the splicer, the player schedules no marker on the pipeline. Markers there are
-not a signal until then, so a load without offers behaves as it did before this decision, and an offer of
+not a signal until then, so a load without offers treats them as it did before this decision, and an offer of
 `server_guided` has the cause `playback_path`. Breaks set through `SetServerGuidedAdBreaks()` are supported on the
 pipeline before and after #256.
 
@@ -322,7 +329,8 @@ and a fake provider:
     the model survives a seek, a failed break and a recreated player.
 12. No offers, breaks of one model set before the manifest is parsed and markers of another in the manifest: the
     setter's model is committed and the markers are not scheduled. With the setter's model unsupported, the markers
-    are not tried.
+    are not tried. The same with the declaration of an integration that has ads for every load in place of the
+    setter, on an output that is a media element and on one that is not (cause `output`).
 13. The load takes the offer list: a second load without a new list has no offers, loads the element's `src` and
     never the URL of an earlier offer.
 
