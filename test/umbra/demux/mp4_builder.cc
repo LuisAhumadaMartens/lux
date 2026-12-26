@@ -270,7 +270,11 @@ Bytes SampleEntry(const TrackSpec& track) {
 
 Bytes Stsd(const TrackSpec& track) {
   Writer writer;
-  writer.U32(1).Add(SampleEntry(track));
+  writer.U32(static_cast<uint32_t>(1 + track.more_sample_entries.size()))
+      .Add(SampleEntry(track));
+  for (const Bytes& entry : track.more_sample_entries) {
+    writer.Add(entry);
+  }
   return FullBox("stsd", 0, 0, writer.Data());
 }
 
@@ -307,11 +311,11 @@ Bytes Stsc(const TrackSpec& track) {
   const size_t tail = track.samples.size() % track.samples_per_chunk;
   const bool has_tail = tail != 0 && chunks > 0;
   writer.U32(has_tail ? 2 : 1);
-  writer.U32(1).U32(track.samples_per_chunk).U32(1);
+  writer.U32(1).U32(track.samples_per_chunk).U32(track.description_index);
   if (has_tail) {
     writer.U32(static_cast<uint32_t>(chunks))
         .U32(static_cast<uint32_t>(tail))
-        .U32(1);
+        .U32(track.description_index);
   }
   return FullBox("stsc", 0, 0, writer.Data());
 }

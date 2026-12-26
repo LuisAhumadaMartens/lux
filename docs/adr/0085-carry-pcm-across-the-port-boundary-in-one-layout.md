@@ -66,9 +66,19 @@ load on every port that does not decode it yet.
   decode none of them, every stream is kept and the load fails with `LUX-4001` as before. The source decides
   once, when it opens: a later announcement of the same tracks neither revives a skipped track nor drops one that
   is playing, so the track lists an application saw stay true for the whole load.
+- **A skipped track is not read.** The source names the tracks it left out to the demuxer
+  (`Demuxer::IgnoreTracks`, called from `OnStreams`). The MP4 demuxer then takes them out of its read schedule
+  and its seek map, so it asks for none of their bytes and a fault in their data cannot end the tracks that
+  play. Demuxers of containers that interleave every track in one byte stream keep the default, and the source
+  drops those samples as they arrive.
 - **A lossless track never fails a file that opened before.** A PCM or ALAC track with an unreadable sample
   entry, a zero timescale or a sample table that cannot be indexed is skipped with the same warning, protected
-  ALAC included.
+  ALAC included. The same holds for a chunk that refers to a sample description the track does not have and for
+  a sample above the size limit: the demuxer checks both when the file opens, so the track is refused before it
+  is announced and not in the middle of playback.
+- **The announcement describes the first sample.** A track with several sample descriptions is announced with
+  the one its first playable sample uses, not with the first in the list, so the layout a port is configured
+  with is the layout of the bytes it receives.
 - **`canPlayType` answers for both.** `alac` and the four `pcm-` names are accepted in `video/mp4` and
   `audio/mp4` and passed to the port, with the named format in `AudioInfo::sample_format` for PCM, so the codec
   string a track reports gets the same answer the load would.

@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -9,13 +10,16 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "capturing_sink.h"
 #include "gtest/gtest.h"
 #include "mp4_builder.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/media_time.h"
 #include "penumbra/interface/stream_info.h"
 #include "test_support.h"
 #include "umbra/codec/pcm.h"
+#include "umbra/demux/demuxer.h"
 #include "umbra/demux/mp4_demuxer.h"
 #include "umbra/demux/mp4_tables.h"
 #include "umbra/demux/mp4_types.h"
@@ -559,6 +563,273 @@ TEST(Mp4LosslessAudioTest, APcmSampleShorterThanOneFrameIsLeftOut) {
   }
 }
 
+TEST(Mp4LosslessAudioTest, AnnouncesTheDescriptionTheSamplesUse) {
+  ProgressiveSpec spec;
+  TrackSpec audio = PcmTrack(QuickTimeEntry("sowt", 2, 16), 8, 1500);
+  audio.more_sample_entries = {QuickTimeEntry("in32", 2, 32)};
+  audio.description_index = 2;
+  audio.samples_per_chunk = 1500;
+  audio.constant_sample_size = 1;
+  spec.tracks = {VideoTrack(4), audio};
+  const BuiltFile file = BuildProgressive(spec);
+  const Parsed parsed(file);
+  ASSERT_TRUE(parsed.result.status.ok()) << parsed.result.status;
+  ASSERT_EQ(parsed.output.streams.size(), 2U);
+  const penumbra::StreamInfo& stream = parsed.output.streams[1];
+  EXPECT_EQ(stream.codec_string, "pcm-s32");
+  EXPECT_EQ(AudioOf(stream).sample_format, penumbra::SampleFormat::kS32);
+  const std::vector<penumbra::EncodedSample> samples =
+      parsed.output.SamplesOf(kAudioId);
+  ASSERT_EQ(samples.size(), 2U);
+  EXPECT_EQ(samples[0].config_change, nullptr);
+  EXPECT_EQ(samples[1].config_change, nullptr);
+  const codec::PcmLayout layout{.bits_per_sample = 32,
+                                .big_endian = true,
+                                .floating_point = false,
+                                .is_signed = true};
+  EXPECT_EQ(DataOf(samples[0]),
+            codec::ToCanonicalPcm(layout, FramesOf(file, kAudioId, 0, 1024)));
+  EXPECT_EQ(samples[1].duration.value, 476);
+}
+
+TEST(Mp4LosslessAudioTest, AnnouncesAnotherCodecWhenTheSamplesUseIt) {
+  ProgressiveSpec spec;
+  TrackSpec audio;
+  audio.id = kAudioId;
+  audio.timescale = 44100;
+  audio.more_sample_entries = {AlacEntry(AlacRecord(16, 2))};
+  audio.description_index = 2;
+  audio.samples = {MakeSample(100, 4096, 0, true),
+                   MakeSample(100, 4096, 0, true)};
+  spec.tracks = {VideoTrack(4), audio};
+  const Parsed parsed(BuildProgressive(spec));
+  ASSERT_TRUE(parsed.result.status.ok()) << parsed.result.status;
+  ASSERT_EQ(parsed.output.streams.size(), 2U);
+  EXPECT_EQ(parsed.output.streams[1].codec, penumbra::CodecId::kAlac);
+  const std::vector<penumbra::EncodedSample> samples =
+      parsed.output.SamplesOf(kAudioId);
+  ASSERT_EQ(samples.size(), 2U);
+  EXPECT_EQ(samples[0].config_change, nullptr);
+}
+
+TEST(Mp4LosslessAudioTest, GroupedPcmKeepsItsCompositionOffsets) {
+  ProgressiveSpec spec;
+  TrackSpec audio = PcmTrack(QuickTimeEntry("sowt", 2, 16), 4, 2500);
+  audio.samples_per_chunk = 1500;
+  audio.constant_sample_size = 1;
+  audio.use_ctts = true;
+  for (size_t index = 0; index < audio.samples.size(); ++index) {
+    audio.samples[index].cts = index < 700 ? 5 : 9;
+  }
+  spec.tracks = {VideoTrack(4), audio};
+  const BuiltFile file = BuildProgressive(spec);
+  const Parsed parsed(file);
+  ASSERT_TRUE(parsed.result.status.ok()) << parsed.result.status;
+  const std::vector<penumbra::EncodedSample> samples =
+      parsed.output.SamplesOf(kAudioId);
+  ASSERT_EQ(samples.size(), 3U);
+  const std::vector<int64_t> dts = {0, 700, 1500};
+  const std::vector<int64_t> pts = {5, 709, 1509};
+  const std::vector<int64_t> frames = {700, 800, 1000};
+  for (size_t index = 0; index < samples.size(); ++index) {
+    EXPECT_EQ(samples[index].dts.value, dts[index]) << index;
+    EXPECT_EQ(samples[index].pts.value, pts[index]) << index;
+    EXPECT_EQ(samples[index].duration.value, frames[index]) << index;
+    EXPECT_EQ(DataOf(samples[index]),
+              FramesOf(file, kAudioId, static_cast<size_t>(dts[index]),
+                       static_cast<size_t>(frames[index])))
+        << index;
+  }
+}
+
+TEST(Mp4LosslessAudioTest, ALosslessTrackThatCannotBeReadIsSkippedAtOpening) {
+  struct Case {
+    Bytes entry;
+    uint32_t constant_size;
+  };
+  const std::vector<Case> cases = {
+      {QuickTimeEntry("sowt", 2, 16), 4},
+      {QuickTimeEntry("sowt", 2, 16), 1},
+      {AlacEntry(AlacRecord(16, 2)), 0},
+  };
+  for (const Case& entry : cases) {
+    const LogCapture log;
+    ProgressiveSpec spec;
+    TrackSpec audio = PcmTrack(entry.entry, 4, 50);
+    audio.samples_per_chunk = 50;
+    audio.constant_sample_size = entry.constant_size;
+    audio.description_index = 2;
+    spec.tracks = {VideoTrack(4), audio};
+    RecordingOutput output;
+    Mp4Demuxer demuxer(output);
+    const DriveResult result = Drive(demuxer, BuildProgressive(spec), 4096);
+    ASSERT_TRUE(result.status.ok()) << result.status;
+    ASSERT_EQ(output.streams.size(), 1U);
+    EXPECT_EQ(output.streams[0].track_id, kVideoId);
+    EXPECT_EQ(output.samples.size(), 4U);
+    EXPECT_EQ(demuxer.Stats().skipped_tracks, 1U);
+    const std::vector<observability::LogRecord> warnings = log.Warnings();
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(FieldOf(warnings[0], "track"), "2");
+    EXPECT_NE(FieldOf(warnings[0], "reason").find("missing sample description"),
+              std::string::npos);
+  }
+}
+
+TEST(Mp4LosslessAudioTest, ALosslessSampleOverTheLimitSkipsItsTrack) {
+  const LogCapture log;
+  ProgressiveSpec spec;
+  TrackSpec audio = PcmTrack(AlacEntry(AlacRecord(16, 2)), 40, 6);
+  audio.constant_sample_size = 0;
+  spec.tracks = {VideoTrack(4), audio};
+  Bytes bytes = BuildProgressive(spec).Flatten();
+  const Bytes name = {'s', 't', 's', 'z'};
+  const auto found = std::ranges::find_end(bytes, name);
+  ASSERT_FALSE(found.empty());
+  const auto third_size = found.begin() + 24;
+  ASSERT_LT(third_size + 4, bytes.end());
+  ASSERT_EQ(*(third_size + 3), 40);
+  *third_size = 0x7F;
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  const DriveResult result = DriveBytes(demuxer, bytes, 4096);
+  ASSERT_TRUE(result.status.ok()) << result.status;
+  ASSERT_EQ(output.streams.size(), 1U);
+  EXPECT_EQ(output.samples.size(), 4U);
+  const std::vector<observability::LogRecord> warnings = log.Warnings();
+  ASSERT_EQ(warnings.size(), 1U);
+  EXPECT_NE(FieldOf(warnings[0], "reason").find("sample limit"),
+            std::string::npos);
+}
+
+class IgnoringOutput final : public DemuxerOutput {
+ public:
+  explicit IgnoringOutput(std::vector<uint32_t> ignored)
+      : ignored_(std::move(ignored)) {}
+
+  void Attach(Demuxer& demuxer) { demuxer_ = &demuxer; }
+
+  void OnStreams(std::vector<penumbra::StreamInfo> streams) override {
+    demuxer_->IgnoreTracks(ignored_);
+    recorded.OnStreams(std::move(streams));
+  }
+  void OnMetadataStream(const MetadataStreamInfo& stream) override {
+    recorded.OnMetadataStream(stream);
+  }
+  void OnSeekMap(std::shared_ptr<const SeekMap> map) override {
+    recorded.OnSeekMap(std::move(map));
+  }
+  void OnSample(penumbra::EncodedSample sample) override {
+    recorded.OnSample(std::move(sample));
+  }
+  void OnTimedMetadata(TimedMetadataItem item) override {
+    recorded.OnTimedMetadata(std::move(item));
+  }
+  void OnProducerReferenceTime(
+      const ProducerReferenceTime& reference) override {
+    recorded.OnProducerReferenceTime(reference);
+  }
+
+  RecordingOutput recorded;
+
+ private:
+  std::vector<uint32_t> ignored_;
+  Demuxer* demuxer_ = nullptr;
+};
+
+ProgressiveSpec VideoThenAudioWithAMissingDescription() {
+  ProgressiveSpec spec;
+  TrackSpec video = VideoTrack(6);
+  video.samples_per_chunk = 6;
+  TrackSpec audio;
+  audio.id = kAudioId;
+  audio.timescale = 44100;
+  audio.description_index = 2;
+  audio.samples_per_chunk = 4;
+  for (size_t index = 0; index < 4; ++index) {
+    audio.samples.push_back(MakeSample(100, 1024, 0, true));
+  }
+  spec.tracks = {video, audio};
+  return spec;
+}
+
+TEST(Mp4IgnoredTrackTest, AFaultInAnIgnoredTrackDoesNotFailTheFile) {
+  const BuiltFile file =
+      BuildProgressive(VideoThenAudioWithAMissingDescription());
+  RecordingOutput plain;
+  Mp4Demuxer reading(plain);
+  EXPECT_EQ(Drive(reading, file, 4096).status.code(),
+            absl::StatusCode::kDataLoss);
+
+  IgnoringOutput output({kAudioId});
+  Mp4Demuxer demuxer(output);
+  output.Attach(demuxer);
+  const DriveResult result = Drive(demuxer, file, 4096);
+  ASSERT_TRUE(result.status.ok()) << result.status;
+  EXPECT_EQ(output.recorded.streams.size(), 2U);
+  EXPECT_EQ(output.recorded.samples.size(), 6U);
+  EXPECT_TRUE(output.recorded.SamplesOf(kAudioId).empty());
+}
+
+TEST(Mp4IgnoredTrackTest, AnIgnoredTrackIsNeverFetched) {
+  ProgressiveSpec spec;
+  TrackSpec video = VideoTrack(6);
+  video.samples_per_chunk = 6;
+  TrackSpec audio = PcmTrack(AlacEntry(AlacRecord(16, 2)), 4000, 100);
+  audio.constant_sample_size = 0;
+  audio.samples_per_chunk = 100;
+  spec.tracks = {video, audio};
+  const BuiltFile file = BuildProgressive(spec);
+  RecordingOutput plain;
+  Mp4Demuxer reading(plain);
+  const DriveResult whole = Drive(reading, file, 4096);
+  ASSERT_TRUE(whole.status.ok()) << whole.status;
+  EXPECT_EQ(plain.SamplesOf(kAudioId).size(), 100U);
+
+  IgnoringOutput output({kAudioId});
+  Mp4Demuxer demuxer(output);
+  output.Attach(demuxer);
+  const DriveResult result = Drive(demuxer, file, 4096);
+  ASSERT_TRUE(result.status.ok()) << result.status;
+  EXPECT_EQ(output.recorded.samples.size(), 6U);
+  EXPECT_LT(result.bytes_fetched + 300000, whole.bytes_fetched);
+}
+
+TEST(Mp4IgnoredTrackTest, SeeksByTheTracksThatAreRead) {
+  ProgressiveSpec spec;
+  TrackSpec audio = PcmTrack(AlacEntry(AlacRecord(16, 2)), 200, 40, 1000);
+  audio.constant_sample_size = 0;
+  audio.samples_per_chunk = 40;
+  for (SampleSpec& sample : audio.samples) {
+    sample.duration = 1000;
+  }
+  TrackSpec video = VideoTrack(30);
+  video.samples_per_chunk = 30;
+  spec.tracks = {audio, video};
+  const BuiltFile file = BuildProgressive(spec);
+  RecordingOutput plain;
+  Mp4Demuxer reading(plain);
+  ASSERT_TRUE(Drive(reading, file, 4096).status.ok());
+  ASSERT_NE(plain.seek_map, nullptr);
+  const penumbra::MediaTime target = penumbra::MediaTime::FromMilliseconds(500);
+  const std::optional<SeekPoint> with_audio =
+      plain.seek_map->SeekPointFor(target);
+  ASSERT_TRUE(with_audio.has_value());
+
+  IgnoringOutput output({kAudioId});
+  Mp4Demuxer demuxer(output);
+  output.Attach(demuxer);
+  ASSERT_TRUE(Drive(demuxer, file, 4096).status.ok());
+  ASSERT_NE(output.recorded.seek_map, nullptr);
+  const std::optional<SeekPoint> video_only =
+      output.recorded.seek_map->SeekPointFor(target);
+  ASSERT_TRUE(video_only.has_value());
+  EXPECT_GT(video_only->byte_offset, with_audio->byte_offset);
+  const absl::StatusOr<uint64_t> resumed = demuxer.Seek(*video_only);
+  ASSERT_TRUE(resumed.ok()) << resumed.status();
+  EXPECT_EQ(*resumed, video_only->byte_offset);
+}
+
 SttsEntry Durations(uint32_t count, uint32_t delta) {
   SttsEntry entry;
   entry.count = count;
@@ -643,6 +914,58 @@ TEST(PcmSampleListTest, VariableDurationsAreSummedPerBlock) {
   EXPECT_EQ((*list)->at(0).duration, 1000U + (24U * 3U));
   EXPECT_EQ((*list)->at(1).dts, 1072);
   EXPECT_EQ((*list)->at(1).duration, 476U * 3U);
+}
+
+CttsEntry Offsets(uint32_t count, int32_t offset) {
+  CttsEntry entry;
+  entry.count = count;
+  entry.offset = offset;
+  return entry;
+}
+
+TEST(PcmSampleListTest, BlocksSplitWhereTheCompositionOffsetChanges) {
+  RawSampleTable table = PcmTable(3000);
+  table.ctts = {Offsets(700, 5), Offsets(0, 40), Offsets(300, 5),
+                Offsets(1500, -3)};
+  const std::vector<uint32_t> four = {4};
+  const auto list = BuildPcmSampleList(table, four, 100);
+  ASSERT_TRUE(list.ok()) << list.status();
+  const std::vector<int64_t> dts = {0, 1000, 2000, 2500};
+  const std::vector<int32_t> offsets = {5, -3, -3, 0};
+  const std::vector<uint32_t> frames = {1000, 1000, 500, 500};
+  const std::vector<uint64_t> positions = {1000, 5000, 9000, 11000};
+  ASSERT_EQ((*list)->size(), dts.size());
+  for (size_t index = 0; index < dts.size(); ++index) {
+    const SampleRef& ref = (**list)[index];
+    EXPECT_EQ(ref.dts, dts[index]) << index;
+    EXPECT_EQ(ref.cts_offset, offsets[index]) << index;
+    EXPECT_EQ(ref.duration, frames[index]) << index;
+    EXPECT_EQ(ref.size, frames[index] * 4) << index;
+    EXPECT_EQ(ref.offset, positions[index]) << index;
+  }
+}
+
+TEST(PcmSampleListTest, GroupsLikeTheSampleIndexForEveryFrame) {
+  RawSampleTable table = PcmTable(2600);
+  table.constant_size = 4;
+  table.ctts = {Offsets(3, 7), Offsets(1030, 0), Offsets(900, 2)};
+  const std::vector<uint32_t> four = {4};
+  const auto grouped = BuildPcmSampleList(table, four, 100);
+  const auto single = BuildSampleList(table, 10000);
+  ASSERT_TRUE(grouped.ok()) << grouped.status();
+  ASSERT_TRUE(single.ok()) << single.status();
+  size_t frame = 0;
+  for (const SampleRef& block : **grouped) {
+    const SampleRef& first = (**single)[frame];
+    EXPECT_EQ(block.dts, first.dts) << frame;
+    EXPECT_EQ(block.offset, first.offset) << frame;
+    for (uint32_t index = 0; index < block.duration; ++index) {
+      EXPECT_EQ((**single)[frame + index].cts_offset, block.cts_offset)
+          << frame + index;
+    }
+    frame += block.duration;
+  }
+  EXPECT_EQ(frame, 2600U);
 }
 
 TEST(PcmSampleListTest, RejectsTablesThatDoNotCoverTheFrames) {

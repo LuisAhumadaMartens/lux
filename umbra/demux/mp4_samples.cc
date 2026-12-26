@@ -144,6 +144,48 @@ class DurationCursor {
   uint32_t used_ = 0;
 };
 
+struct OffsetRun {
+  int32_t offset = 0;
+  uint32_t frames = 0;
+};
+
+class OffsetCursor {
+ public:
+  explicit OffsetCursor(std::span<const CttsEntry> runs) : runs_(runs) {}
+
+  [[nodiscard]] OffsetRun Take(uint32_t frames) {
+    Settle();
+    if (run_ >= runs_.size()) {
+      return {.offset = 0, .frames = frames};
+    }
+    const int32_t offset = runs_[run_].offset;
+    uint32_t taken = 0;
+    while (taken < frames && run_ < runs_.size() &&
+           runs_[run_].offset == offset) {
+      const uint32_t step = std::min(frames - taken, runs_[run_].count - used_);
+      taken += step;
+      used_ += step;
+      Settle();
+    }
+    if (run_ >= runs_.size() && offset == 0) {
+      taken = frames;
+    }
+    return {.offset = offset, .frames = taken};
+  }
+
+ private:
+  void Settle() {
+    while (run_ < runs_.size() && used_ == runs_[run_].count) {
+      ++run_;
+      used_ = 0;
+    }
+  }
+
+  std::span<const CttsEntry> runs_;
+  size_t run_ = 0;
+  uint32_t used_ = 0;
+};
+
 struct PcmChunk {
   uint64_t offset = 0;
   uint32_t frames = 0;
@@ -151,19 +193,26 @@ struct PcmChunk {
   uint16_t description = 0;
 };
 
+struct PcmTimeline {
+  DurationCursor durations;
+  OffsetCursor offsets;
+  int64_t dts = 0;
+};
+
 absl::Status AppendPcmChunk(PcmChunk chunk, uint64_t limit,
-                            DurationCursor& durations, int64_t& dts,
-                            SampleList& list) {
+                            PcmTimeline& timeline, SampleList& list) {
   while (chunk.frames > 0) {
     if (list.size() >= limit) {
       return codec::Corrupt("sample count exceeds the supported limit");
     }
-    const uint32_t frames = std::min(chunk.frames, kPcmFramesPerSample);
-    const std::optional<uint64_t> duration = durations.Take(frames);
+    const OffsetRun run =
+        timeline.offsets.Take(std::min(chunk.frames, kPcmFramesPerSample));
+    const std::optional<uint64_t> duration =
+        timeline.durations.Take(run.frames);
     if (!duration.has_value()) {
       return codec::Corrupt("stts covers fewer samples than stsz");
     }
-    const uint64_t size = static_cast<uint64_t>(frames) * chunk.frame_bytes;
+    const uint64_t size = static_cast<uint64_t>(run.frames) * chunk.frame_bytes;
     if (*duration > std::numeric_limits<uint32_t>::max() ||
         size > std::numeric_limits<uint32_t>::max() ||
         std::numeric_limits<uint64_t>::max() - chunk.offset < size) {
@@ -173,12 +222,13 @@ absl::Status AppendPcmChunk(PcmChunk chunk, uint64_t limit,
     ref.offset = chunk.offset;
     ref.size = static_cast<uint32_t>(size);
     ref.duration = static_cast<uint32_t>(*duration);
-    ref.dts = dts;
+    ref.dts = timeline.dts;
+    ref.cts_offset = run.offset;
     ref.description = chunk.description;
     list.push_back(std::move(ref));
-    dts += static_cast<int64_t>(*duration);
+    timeline.dts += static_cast<int64_t>(*duration);
     chunk.offset += size;
-    chunk.frames -= frames;
+    chunk.frames -= run.frames;
   }
   return absl::OkStatus();
 }
@@ -246,9 +296,10 @@ absl::StatusOr<std::shared_ptr<const SampleList>> BuildPcmSampleList(
   }
   LUX_RETURN_IF_ERROR(ValidateChunkMap(table));
   const uint64_t limit = std::min(sample_budget, kMaxSamplesPerTrack);
-  DurationCursor durations(table.stts);
+  PcmTimeline timeline{.durations = DurationCursor(table.stts),
+                       .offsets = OffsetCursor(table.ctts),
+                       .dts = 0};
   uint64_t remaining = table.sample_count;
-  int64_t dts = 0;
   size_t run = 0;
   for (size_t chunk = 0; chunk < table.chunk_offsets.size() && remaining > 0;
        ++chunk) {
@@ -268,7 +319,7 @@ absl::StatusOr<std::shared_ptr<const SampleList>> BuildPcmSampleList(
          .frames = frames,
          .frame_bytes = frame_bytes[entry.description_index - 1],
          .description = static_cast<uint16_t>(entry.description_index)},
-        limit, durations, dts, *list));
+        limit, timeline, *list));
     remaining -= frames;
   }
   if (remaining > 0) {

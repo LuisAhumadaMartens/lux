@@ -417,11 +417,10 @@ class ProgressiveSource::Impl final
       return stream.type() != penumbra::StreamType::kText &&
              PortDecodes(stream);
     };
-    if (std::ranges::none_of(streams, decodable)) {
-      return;
-    }
+    const bool any_decodable = std::ranges::any_of(streams, decodable);
     for (const penumbra::StreamInfo& stream : streams) {
-      if (stream.type() == penumbra::StreamType::kText || decodable(stream)) {
+      if (!any_decodable || stream.type() == penumbra::StreamType::kText ||
+          decodable(stream)) {
         continue;
       }
       skipped_tracks_.insert(stream.track_id);
@@ -431,6 +430,11 @@ class ProgressiveSource::Impl final
               .Field("codec", penumbra::CodecName(stream.codec))
               .Field("codec_string", stream.codec_string)
           << "skipping a track this device cannot decode";
+    }
+    if (demuxer_ != nullptr) {
+      const std::vector<uint32_t> ignored(skipped_tracks_.begin(),
+                                          skipped_tracks_.end());
+      demuxer_->IgnoreTracks(ignored);
     }
   }
 

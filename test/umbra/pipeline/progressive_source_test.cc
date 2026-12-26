@@ -960,6 +960,130 @@ TEST_F(ProgressiveSeekResolutionTest, KeepsEveryTrackWhenThePortDecodesNone) {
   Run();
 }
 
+demux::test::TrackSpec OneChunkOfVideo(size_t count) {
+  demux::test::TrackSpec track;
+  track.id = 1;
+  track.timescale = 30000;
+  track.codec = demux::test::TestCodec::kAvc;
+  track.samples_per_chunk = static_cast<uint32_t>(count);
+  for (size_t index = 0; index < count; ++index) {
+    track.samples.push_back(demux::test::MakeSample(
+        60 + static_cast<uint32_t>(index), 1001, 0, true));
+  }
+  return track;
+}
+
+demux::test::TrackSpec OneChunkOfAudio(size_t count) {
+  demux::test::TrackSpec track;
+  track.id = 2;
+  track.timescale = 44100;
+  track.samples_per_chunk = static_cast<uint32_t>(count);
+  for (size_t index = 0; index < count; ++index) {
+    track.samples.push_back(demux::test::MakeSample(400, 4096, 0, true));
+  }
+  return track;
+}
+
+demux::test::Bytes AlacSampleEntry() {
+  const demux::test::Bytes record = {0,  0, 0x10, 0,   0, 16, 40,   10,
+                                     14, 2, 0,    255, 0, 0,  0x40, 0,
+                                     0,  1, 0x77, 0,   0, 0,  0xAC, 0x44};
+  return demux::test::Box(
+      "alac", demux::test::SoundSampleEntryPayload(
+                  2, 16, 44100, {demux::test::FullBox("alac", 0, 0, record)}));
+}
+
+demux::test::Bytes PcmSampleEntry() {
+  return demux::test::Box(
+      "sowt", demux::test::SoundSampleEntryPayload(2, 16, 44100, {}));
+}
+
+TEST_F(ProgressiveSeekResolutionTest,
+       PlaysTheVideoWhenALosslessTrackCannotBeRead) {
+  for (const demux::test::Bytes& entry :
+       {PcmSampleEntry(), AlacSampleEntry()}) {
+    demux::test::TrackSpec audio = OneChunkOfAudio(8);
+    audio.sample_entry = entry;
+    audio.description_index = 2;
+    demux::test::ProgressiveSpec spec;
+    spec.tracks = {OneChunkOfVideo(6), audio};
+    auto warnings = std::make_shared<WarningRecorder>();
+    observability::SetSink(warnings);
+    auto source = OpenBytes(demux::test::BuildProgressive(spec).Flatten());
+    observability::SetSink(nullptr);
+    ASSERT_NE(source, nullptr);
+    EXPECT_FALSE(sink_->error.has_value());
+    const SourceDescription& description = *sink_->description;
+    ASSERT_EQ(description.streams.size(), 1U);
+    EXPECT_EQ(description.streams[0].info.codec, penumbra::CodecId::kH264);
+    EXPECT_TRUE(description.audio_tracks.empty());
+    EXPECT_EQ(sink_->delivered[1], 6U);
+    EXPECT_EQ(sink_->delivered.size(), 1U);
+    EXPECT_EQ(sink_->eos, 1U);
+    ASSERT_EQ(warnings->messages.size(), 1U);
+    EXPECT_EQ(warnings->messages[0], "skipping a track that cannot be played");
+  }
+}
+
+TEST_F(ProgressiveSeekResolutionTest, NeverReadsALosslessTrackThePortRefuses) {
+  demux::test::TrackSpec audio = OneChunkOfAudio(8);
+  audio.sample_entry = AlacSampleEntry();
+  demux::test::ProgressiveSpec spec;
+  spec.tracks = {OneChunkOfVideo(6), audio};
+  const demux::test::BuiltFile file = demux::test::BuildProgressive(spec);
+  const auto first_audio = std::ranges::find(
+      file.expected, 2U, &demux::test::ExpectedSample::track_id);
+  ASSERT_NE(first_audio, file.expected.end());
+  std::vector<uint8_t> bytes = file.Flatten();
+  ASSERT_LT(first_audio->offset, bytes.size());
+  bytes.resize(first_audio->offset);
+  auto warnings = std::make_shared<WarningRecorder>();
+  observability::SetSink(warnings);
+  auto source =
+      OpenBytes(std::move(bytes), 1000, true,
+                std::make_shared<RefusingCodec>(penumbra::CodecId::kAlac));
+  observability::SetSink(nullptr);
+  ASSERT_NE(source, nullptr);
+  EXPECT_FALSE(sink_->error.has_value());
+  const SourceDescription& description = *sink_->description;
+  ASSERT_EQ(description.streams.size(), 1U);
+  EXPECT_EQ(description.streams[0].info.codec, penumbra::CodecId::kH264);
+  EXPECT_TRUE(description.audio_tracks.empty());
+  EXPECT_EQ(sink_->delivered[1], 6U);
+  EXPECT_EQ(sink_->eos, 1U);
+  ASSERT_EQ(warnings->messages.size(), 1U);
+  EXPECT_EQ(warnings->messages[0],
+            "skipping a track this device cannot decode");
+}
+
+TEST_F(ProgressiveSeekResolutionTest,
+       AFaultInATrackThePortRefusesDoesNotFailTheFile) {
+  demux::test::TrackSpec audio = OneChunkOfAudio(8);
+  audio.description_index = 2;
+  demux::test::ProgressiveSpec spec;
+  spec.tracks = {OneChunkOfVideo(6), audio};
+  std::vector<uint8_t> bytes = demux::test::BuildProgressive(spec).Flatten();
+  auto unfiltered = OpenBytes(bytes);
+  ASSERT_NE(unfiltered, nullptr);
+  ASSERT_TRUE(sink_->error.has_value());
+  EXPECT_EQ(sink_->error->severity, base::ErrorSeverity::kFatal);
+
+  auto warnings = std::make_shared<WarningRecorder>();
+  observability::SetSink(warnings);
+  auto source =
+      OpenBytes(std::move(bytes), 1000, true,
+                std::make_shared<RefusingCodec>(penumbra::CodecId::kAac));
+  observability::SetSink(nullptr);
+  ASSERT_NE(source, nullptr);
+  EXPECT_FALSE(sink_->error.has_value());
+  ASSERT_EQ(sink_->description->streams.size(), 1U);
+  EXPECT_EQ(sink_->delivered[1], 6U);
+  EXPECT_EQ(sink_->eos, 1U);
+  ASSERT_EQ(warnings->messages.size(), 1U);
+  EXPECT_EQ(warnings->messages[0],
+            "skipping a track this device cannot decode");
+}
+
 TEST_F(ProgressiveSeekResolutionTest, ALateStartingFlvCountsFromPositionZero) {
   auto source = OpenBytes(Fixture("h264_aac_rebased.flv"));
   ASSERT_NE(source, nullptr);

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -190,6 +191,10 @@ class Demuxer {
   [[nodiscard]] virtual absl::StatusOr<uint64_t> Seek(
       const SeekPoint& point) = 0;
   virtual void Reset(uint64_t offset) = 0;
+
+  virtual void IgnoreTracks(std::span<const uint32_t> track_ids) {
+    static_cast<void>(track_ids);
+  }
 
   [[nodiscard]] virtual penumbra::Timestamp ContainerTimestamp(
       uint32_t track_id, penumbra::Timestamp stamped) const {

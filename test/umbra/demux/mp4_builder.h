@@ -93,6 +93,8 @@ struct TrackSpec {
   Bytes sample_entry;
   uint32_t constant_sample_size = 0;
   bool quicktime_data_handler = false;
+  std::vector<Bytes> more_sample_entries;
+  uint32_t description_index = 1;
 };
 
 struct ExpectedSample {

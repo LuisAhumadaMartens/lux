@@ -52,6 +52,7 @@ class Mp4Demuxer final : public Demuxer {
   [[nodiscard]] absl::StatusOr<StepResult> Step() override;
   [[nodiscard]] absl::StatusOr<uint64_t> Seek(const SeekPoint& point) override;
   void Reset(uint64_t offset) override;
+  void IgnoreTracks(std::span<const uint32_t> track_ids) override;
   [[nodiscard]] penumbra::Timestamp ContainerTimestamp(
       uint32_t track_id, penumbra::Timestamp stamped) const override;
   [[nodiscard]] penumbra::TimeDelta SharedTrackDelay() const override;
@@ -65,7 +66,9 @@ class Mp4Demuxer final : public Demuxer {
     std::shared_ptr<const SampleList> samples;
     std::shared_ptr<const SampleList> moov_samples;
     size_t cursor = 0;
+    uint16_t announced_description = 0;
     uint16_t current_description = 0;
+    bool ignored = false;
     bool discontinuity_pending = false;
     bool config_change_pending = false;
     uint32_t caption_stream_id = 0;
@@ -115,6 +118,9 @@ class Mp4Demuxer final : public Demuxer {
   void FinishSamplePhase();
   void ResetState(uint64_t offset);
   [[nodiscard]] size_t NextTrack() const;
+  [[nodiscard]] bool IsIgnored(uint32_t track_id) const;
+  [[nodiscard]] const penumbra::StreamInfo* AnnouncedStream(
+      const Track& track) const;
   [[nodiscard]] const SampleEntryInfo* EntryFor(const Track& track,
                                                 uint16_t description) const;
 
@@ -136,6 +142,7 @@ class Mp4Demuxer final : public Demuxer {
   uint64_t resume_box_ = 0;
   Movie movie_;
   std::vector<Track> tracks_;
+  std::vector<uint32_t> ignored_tracks_;
   std::vector<std::optional<int64_t>> expected_dts_;
   std::vector<PendingEmsg> pending_emsg_;
   std::map<std::pair<std::string, std::string>, uint32_t> emsg_streams_;
