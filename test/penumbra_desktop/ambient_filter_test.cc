@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <sstream>
 #include <string_view>
 #include <variant>
@@ -39,6 +41,23 @@ VideoFilterStack Brightness(float amount) {
   stack.operation_count = 1;
   stack.operations.at(0) = {.kind = VideoFilterKind::kBrightness,
                             .amount = amount};
+  return stack;
+}
+
+std::shared_ptr<const AmbientEffect> Refraction(bool blur) {
+  auto effect = std::make_shared<AmbientEffect>();
+  effect->name = "cat.lux.effect.refraction";
+  effect->parameters = {{.name = "strength", .value = 0.25F},
+                        {.name = "scale", .value = 2.0F}};
+  effect->blur = blur;
+  effect->msl = {1};
+  return effect;
+}
+
+VideoFilterStack Refracted(float blur_percent) {
+  VideoFilterStack stack = Brightness(0.5F);
+  stack.blur_percent = blur_percent;
+  stack.effect.name = "cat.lux.effect.refraction";
   return stack;
 }
 
@@ -279,6 +298,109 @@ TEST_F(AmbientRefilterTest, TheFillColourOnlyMattersToAFilteredPicture) {
   EXPECT_TRUE(Advance(Brightness(0.5F), other).sample.has_value());
   Settle();
   EXPECT_TRUE(Advance(Brightness(0.5F), kBackdrop).sample.has_value());
+}
+
+TEST(AmbientEffectTest, ARegisteredEffectReplacesTheColourPass) {
+  const std::shared_ptr<const AmbientEffect> effect = Refraction(false);
+  VideoFilterStack stack = Refracted(0.0F);
+  stack.effect.parameters = {{.name = "scale", .value = 3.0F}};
+  const std::vector<AmbientFilterPass> passes = PlanAmbientFilter(
+      stack, kBackdrop, Size(256, 144), Size(1920, 1080), effect);
+  ASSERT_EQ(passes.size(), 1U);
+  ASSERT_TRUE(passes.front().effect.has_value());
+  EXPECT_EQ(passes.front().effect->effect, effect);
+  EXPECT_EQ(passes.front().size, Size(256, 144));
+  const AmbientEffectUniforms& uniforms = passes.front().effect->uniforms;
+  EXPECT_FLOAT_EQ(uniforms.extent.at(0), 256.0F);
+  EXPECT_FLOAT_EQ(uniforms.extent.at(1), 144.0F);
+  EXPECT_FLOAT_EQ(uniforms.extent.at(2), 1.0F / 256.0F);
+  EXPECT_FLOAT_EQ(uniforms.extent.at(3), 1.0F / 144.0F);
+  EXPECT_FLOAT_EQ(uniforms.backdrop.at(0), 1.0F);
+  EXPECT_FLOAT_EQ(uniforms.backdrop.at(2), 0.2F);
+  EXPECT_FLOAT_EQ(uniforms.parameters.at(0), 0.25F);
+  EXPECT_FLOAT_EQ(uniforms.parameters.at(1), 3.0F);
+  EXPECT_FLOAT_EQ(uniforms.parameters.at(2), 0.0F);
+}
+
+TEST(AmbientEffectTest, TheLeadingBlurRunsOnlyForAnEffectThatAsksForIt) {
+  const VideoFilterStack stack = Refracted(25.0F);
+  const std::vector<AmbientFilterPass> sharp = PlanAmbientFilter(
+      stack, kBackdrop, Size(256, 144), Size(1920, 1080), Refraction(false));
+  ASSERT_EQ(sharp.size(), 1U);
+  EXPECT_TRUE(sharp.front().effect.has_value());
+
+  const std::vector<AmbientFilterPass> blurred = PlanAmbientFilter(
+      stack, kBackdrop, Size(256, 144), Size(1920, 1080), Refraction(true));
+  const std::vector<AmbientFilterPass> built_in =
+      PlanAmbientFilter(stack, kBackdrop, Size(256, 144), Size(1920, 1080));
+  ASSERT_EQ(blurred.size(), built_in.size());
+  EXPECT_EQ(Count(blurred, AmbientFilterStage::kBlur), 2U);
+  for (size_t index = 0; index + 1 < blurred.size(); ++index) {
+    EXPECT_FALSE(blurred.at(index).effect.has_value());
+    EXPECT_EQ(blurred.at(index).size, built_in.at(index).size);
+  }
+  EXPECT_TRUE(blurred.back().effect.has_value());
+  EXPECT_EQ(blurred.back().size, Size(256, 144));
+}
+
+TEST(AmbientEffectTest, AnEffectAddsNoPassBeyondTheBlurChainAndOneFinalPass) {
+  for (const PixelSize box :
+       {Size(1920, 1080), Size(1080, 1920), Size(1, 8192), Size(8192, 1)}) {
+    const PixelSize working = AmbientWorkingSize(box);
+    const std::vector<AmbientFilterPass> passes = PlanAmbientFilter(
+        Refracted(25.0F), kBackdrop, working, box, Refraction(true));
+    ASSERT_FALSE(passes.empty());
+    ASSERT_LT(passes.size(), kAmbientMaxFilterPasses);
+    EXPECT_EQ(std::ranges::count_if(passes,
+                                    [](const AmbientFilterPass& pass) {
+                                      return pass.effect.has_value();
+                                    }),
+              1);
+    EXPECT_TRUE(passes.back().effect.has_value());
+    for (const AmbientFilterPass& pass : passes) {
+      EXPECT_LE(pass.size.width, working.width);
+      EXPECT_LE(pass.size.height, working.height);
+    }
+  }
+}
+
+TEST(AmbientEffectTest, AParameterTheEffectDoesNotDeclareDrawsTheFallback) {
+  VideoFilterStack stack = Refracted(0.0F);
+  stack.effect.parameters = {{.name = "tilt", .value = 1.0F}};
+  const std::vector<AmbientFilterPass> passes = PlanAmbientFilter(
+      stack, kBackdrop, Size(256, 144), Size(1920, 1080), Refraction(false));
+  ASSERT_EQ(passes.size(), 1U);
+  EXPECT_FALSE(passes.front().effect.has_value());
+  EXPECT_EQ(StageOf(passes.front()), AmbientFilterStage::kColour);
+  EXPECT_FALSE(
+      AmbientEffectValues(*Refraction(false), stack.effect).has_value());
+}
+
+TEST(AmbientEffectTest, AnEffectOfAnotherNameDrawsTheFallback) {
+  VideoFilterStack stack = Refracted(0.0F);
+  stack.effect.name = "cat.lux.effect.other";
+  const std::vector<AmbientFilterPass> passes = PlanAmbientFilter(
+      stack, kBackdrop, Size(256, 144), Size(1920, 1080), Refraction(false));
+  ASSERT_EQ(passes.size(), 1U);
+  EXPECT_FALSE(passes.front().effect.has_value());
+}
+
+TEST(AmbientEffectTest, AnEffectWithTooManyParametersDrawsTheFallback) {
+  auto effect = std::make_shared<AmbientEffect>(*Refraction(false));
+  effect->parameters.assign(kMaxVideoFilterEffectParameters + 1,
+                            {.name = "extra", .value = 0.0F});
+  const std::vector<AmbientFilterPass> passes = PlanAmbientFilter(
+      Refracted(0.0F), kBackdrop, Size(256, 144), Size(1920, 1080), effect);
+  ASSERT_EQ(passes.size(), 1U);
+  EXPECT_FALSE(passes.front().effect.has_value());
+}
+
+TEST(AmbientEffectTest, EffectsAreFoundByNameAndAnEmptyNameFindsNone) {
+  const std::shared_ptr<const AmbientEffect> effect = Refraction(false);
+  const AmbientEffects effects = {nullptr, effect};
+  EXPECT_EQ(FindAmbientEffect(effects, "cat.lux.effect.refraction"), effect);
+  EXPECT_EQ(FindAmbientEffect(effects, "cat.lux.effect.other"), nullptr);
+  EXPECT_EQ(FindAmbientEffect(effects, ""), nullptr);
 }
 
 }

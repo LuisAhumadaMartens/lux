@@ -145,6 +145,11 @@ class FakeNode {
     this.attributes.delete(name);
   }
 
+  querySelector(selector) {
+    const name = selector.slice(":scope > .".length);
+    return this.children.find((child) => child.attributes.get("class") === name) ?? null;
+  }
+
   append(child) {
     child.parent = this;
     this.children.push(child);

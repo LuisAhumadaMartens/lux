@@ -120,6 +120,35 @@ TEST_F(CaptionFrameTest, AnEmptyFrameHasNoCuesAndNoTrackShowing) {
   EXPECT_TRUE(Contains(json, R"("bitmap_cues":[])"));
 }
 
+TEST_F(CaptionFrameTest, TurningAssOffHidesAssCuesUntilItIsTurnedOnAgain) {
+  auto track = AddTrack(TextTrackKind::kSubtitles);
+  ASSERT_TRUE(player::internal::LoadTextTrackPayload(
+      *track,
+      "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[Events]\n"
+      "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+      "Effect, Text\n"
+      "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Styled line\n",
+      "utf-8", false));
+  track->Update(1.5);
+  AddVtt("00:00:01.000 --> 00:00:02.000\nPlain line\n", 1.5);
+  Take();
+  EXPECT_TRUE(Contains(Json(), "Styled line"));
+
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("text.ass.enabled", false));
+  });
+  EXPECT_TRUE(Take().changed);
+  EXPECT_FALSE(Contains(Json(), "Styled line"));
+  EXPECT_TRUE(Contains(Json(), "Plain line"));
+  EXPECT_EQ(track->active_cues().size(), 1U);
+
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("text.ass.enabled", true));
+  });
+  EXPECT_TRUE(Take().changed);
+  EXPECT_TRUE(Contains(Json(), "Styled line"));
+}
+
 TEST_F(CaptionFrameTest, AnUnchangedDocumentKeepsItsVersion) {
   AddVtt("00:00.000 --> 00:05.000\nHello", 1.0);
   const CaptionFrameInfo first = Take();

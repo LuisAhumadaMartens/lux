@@ -135,8 +135,8 @@ can be checked against what the controller actually uses.
 
 ## Tests
 
-The live acceptance workflow measures per-frame latency for desktop HLS, LL-HLS, LL-DASH, UDP, and RTMP over loopback.
-Run the HLS, LL-DASH and UDP measurements locally after building `lux-cli`.
+The live acceptance workflow measures per-frame latency for desktop HLS, LL-HLS, LL-DASH, UDP, RTP, RTMP, SRT and
+RTSP over loopback. Run the HLS, LL-DASH, UDP and RTP measurements locally after building `lux-cli`.
 
 ```sh
 python3 tools/live_acceptance/live_frame_latency.py \
@@ -144,12 +144,21 @@ python3 tools/live_acceptance/live_frame_latency.py \
 python3 tools/live_acceptance/live_frame_latency.py \
   build/debug/antumbra/apps/lux-cli/lux-cli /tmp/lux-udp-frame-latency --protocol udp
 python3 tools/live_acceptance/live_frame_latency.py \
+  build/debug/antumbra/apps/lux-cli/lux-cli /tmp/lux-rtp-frame-latency --protocol rtp
+python3 tools/live_acceptance/live_frame_latency.py \
   build/debug/antumbra/apps/lux-cli/lux-cli /tmp/lux-ll-dash-frame-latency --protocol ll-dash
 ```
 
 The RTMP case runs on the hosted Linux runner with the pinned MediaMTX instance. FFmpeg publishes H.264 and
 AAC to its dedicated `live/frame-latency` path. The harness waits for the encoder to report output before opening
-that path in Lux and requires audio and video playback to continue without a stall after startup.
+that path in Lux and requires audio and video playback to continue without a stall after startup. The SRT and RTSP
+cases publish the same stream to that path and play it back from MediaMTX over the protocol under test, with the same
+checks. FFmpeg reports its first frame before MediaMTX has the stream, so these two cases open Lux only after MediaMTX
+describes the path over RTSP. MediaMTX offers RTSP only over TCP, so Lux's automatic transport selection falls back from UDP after the server
+refuses it.
+
+The UDP and RTP cases need no media server. FFmpeg sends an MPEG transport stream straight to the port Lux listens on,
+as bare datagrams for UDP and in RTP packets for RTP.
 
 The LL-HLS case also runs only on the hosted runner. FFmpeg publishes over RTMP to a second MediaMTX instance, which
 packages segments of at least 1 s with 200 ms parts and serves them over TLS, so that the transport can use HTTP/2.
@@ -166,7 +175,7 @@ kept in `origin.jsonl`.
 
 The producer draws a frame ID in the existing complementary luma grid and records the host monotonic time
 immediately before sending the frame to FFmpeg. FFmpeg publishes a sliding HLS transport-stream playlist,
-a continuous MPEG transport stream over UDP, or an FLV stream over RTMP. Lux reads the stamp from the frame
+a continuous MPEG transport stream over UDP or RTP, or an FLV stream over RTMP. Lux reads the stamp from the frame
 taken by the headless video sink. The harness joins the two logs by frame ID and subtracts the source time
 from the sink observation time.
 The measurement includes encoding, transport, decoding, and queuing. HLS transport includes the time to publish

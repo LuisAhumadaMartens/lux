@@ -63,7 +63,7 @@ Settled decisions. Open questions live in
 | [0055](0055-make-each-seek-generation-self-describing.md) | Make each seek generation self-describing: a configuration on every sample, a timeline for element ports and a recreate budget refilled by progress (reset order superseded in part by [0058](0058-seek-the-element-before-clearing-buffers-that-do-not-hold-the-destination.md)) | Accepted |
 | [0056](0056-measure-the-link-calibrate-the-policy-and-let-one-window-own-forward-depth.md) | Measure the link, calibrate the policy, and let one window own forward depth | Accepted |
 | [0057](0057-play-the-webcodecs-path-through-the-reference-player.md) | Play the WebCodecs path through the reference player, with browser-backed decoders and sinks (switching-set rule superseded by [0061](0061-commit-one-output-mode-per-load-and-filter-every-rendition-against-it.md), decoder in-flight count superseded by [0063](0063-count-a-webcodecs-chunk-as-in-flight-until-its-frame-comes-out.md)) | Accepted |
-| [0058](0058-seek-the-element-before-clearing-buffers-that-do-not-hold-the-destination.md) | Seek the element before clearing its buffers when no old media holds the destination | Accepted |
+| [0058](0058-seek-the-element-before-clearing-buffers-that-do-not-hold-the-destination.md) | Seek the element before clearing its buffers when no old media holds the destination (start of the removals superseded by [0081](0081-empty-the-buffers-of-a-seek-ahead-only-after-the-element-announces-the-seek.md)) | Accepted |
 | [0059](0059-justify-each-dependency-against-an-internal-implementation.md) | Justify each dependency against an internal implementation, or as actively and continuously improved | Accepted |
 | [0060](0060-publish-one-live-timeline-from-the-source-and-decide-live-state-in-the-state-machine.md) | Publish one live timeline from the source and decide live state in the state machine | Accepted |
 | [0061](0061-commit-one-output-mode-per-load-and-filter-every-rendition-against-it.md) | Commit one output mode per load and filter every rendition against it | Accepted |
@@ -86,6 +86,8 @@ Settled decisions. Open questions live in
 | [0078](0078-let-an-application-supply-the-http-transport-through-the-c-abi.md) | Let an application supply the HTTP transport through the C ABI | Accepted |
 | [0079](0079-integrate-apple-system-playback-in-the-swift-sdk.md) | Integrate Apple system playback in the Swift SDK, over the public player API | Accepted |
 | [0080](0080-register-run-time-themes-with-the-player-and-follow-the-theme-settings-live.md) | Register run-time themes with the player and follow the theme settings live | Accepted |
+| [0081](0081-empty-the-buffers-of-a-seek-ahead-only-after-the-element-announces-the-seek.md) | Empty the buffers of a seek ahead only after the element announces the seek | Accepted |
 | [0082](0082-composite-the-desktop-overlay-in-extended-srgb-and-let-each-target-offer-its-gamut.md) | Composite the desktop overlay in extended sRGB and let each target offer its gamut | Accepted on merge |
+| [0083](0083-register-native-video-effects-per-renderer-and-draw-them-as-the-final-pass.md) | Register native video effects per renderer and draw them as the final pass | Accepted |
 
 New ADRs start from [0000-template.md](0000-template.md).

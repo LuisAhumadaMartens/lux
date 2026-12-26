@@ -26,8 +26,12 @@ STREAM = 42
 SEGMENT_SECONDS = 2
 PLAY_SECONDS = 12
 UDP_PLAY_SECONDS = 24
-RTMP_PLAY_SECONDS = 20
+MEDIAMTX_PLAY_SECONDS = 20
+TS_DATAGRAM_BYTES = 7 * 188
+RTP_HEADER_BYTES = 12
 RTMP_LATENCY_URL = "rtmp://127.0.0.1:1935/live/frame-latency"
+SRT_LATENCY_URL = "srt://127.0.0.1:8891?streamid=read:live/frame-latency"
+RTSP_LATENCY_URL = "rtsp://127.0.0.1:8554/live/frame-latency"
 LL_HLS_PUBLISH_URL = "rtmp://127.0.0.1:1937/live/frame-latency"
 LL_HLS_LATENCY_URL = "https://127.0.0.1:8890/live/frame-latency/index.m3u8"
 LL_HLS_PLAY_SECONDS = 20
@@ -304,14 +308,22 @@ def check_chunked_delivery(deliveries):
 
 
 @contextlib.contextmanager
-def udp_origin(directory, _ca_bundle=None):
+def datagram_origin(directory, scheme, muxer, packet_bytes):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    output = ["-f", "mpegts", "-flush_packets", "1",
-              f"udp://127.0.0.1:{port}?pkt_size=1316"]
+    output = ["-f", muxer, "-flush_packets", "1",
+              f"{scheme}://127.0.0.1:{port}?pkt_size={packet_bytes}"]
     with live_encoder(directory, output):
-        yield f"udp://@127.0.0.1:{port}"
+        yield f"{scheme}://@127.0.0.1:{port}"
+
+
+def udp_origin(directory, _ca_bundle=None):
+    return datagram_origin(directory, "udp", "mpegts", TS_DATAGRAM_BYTES)
+
+
+def rtp_origin(directory, _ca_bundle=None):
+    return datagram_origin(directory, "rtp", "rtp_mpegts", TS_DATAGRAM_BYTES + RTP_HEADER_BYTES)
 
 
 def rtmp_has_output(progress):
@@ -347,6 +359,38 @@ def rtmp_publisher(directory, url):
 def rtmp_origin(directory, _ca_bundle=None):
     with rtmp_publisher(directory, RTMP_LATENCY_URL):
         yield RTMP_LATENCY_URL
+
+
+def wait_for_rtsp_stream(url, stop):
+    server = urllib.parse.urlsplit(url)
+    request = f"DESCRIBE {url} RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n".encode()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((server.hostname, server.port), timeout=2) as connection:
+                connection.sendall(request)
+                with connection.makefile("rb") as reply:
+                    if reply.readline().startswith(b"RTSP/1.0 200 "):
+                        return
+        except OSError:
+            pass
+        stop.wait(0.1)
+    raise CheckFailed(f"no stream at {url} within 10 s")
+
+
+@contextlib.contextmanager
+def republished_origin(directory, url):
+    with rtmp_publisher(directory, RTMP_LATENCY_URL) as stop:
+        wait_for_rtsp_stream(RTSP_LATENCY_URL, stop)
+        yield url
+
+
+def srt_origin(directory, _ca_bundle=None):
+    return republished_origin(directory, SRT_LATENCY_URL)
+
+
+def rtsp_origin(directory, _ca_bundle=None):
+    return republished_origin(directory, RTSP_LATENCY_URL)
 
 
 def wait_for_playlist(url, ca_bundle, stop):
@@ -394,7 +438,7 @@ def check_udp_playback(result, records):
     require(media_events(records, "playing"), "UDP playback did not reach playing")
 
 
-def check_rtmp_playback(result, records):
+def check_continuous_playback(result, records):
     expect_exit(result, 0)
     check_rtmp_play(records)
 
@@ -402,7 +446,10 @@ def check_rtmp_playback(result, records):
 PROTOCOLS = {
     "hls": (hls_origin, PLAY_SECONDS + 1, check_live_playback),
     "udp": (udp_origin, UDP_PLAY_SECONDS, check_udp_playback),
-    "rtmp": (rtmp_origin, RTMP_PLAY_SECONDS, check_rtmp_playback),
+    "rtp": (rtp_origin, UDP_PLAY_SECONDS, check_udp_playback),
+    "rtmp": (rtmp_origin, MEDIAMTX_PLAY_SECONDS, check_continuous_playback),
+    "srt": (srt_origin, MEDIAMTX_PLAY_SECONDS, check_continuous_playback),
+    "rtsp": (rtsp_origin, MEDIAMTX_PLAY_SECONDS, check_continuous_playback),
     "ll-hls": (ll_hls_origin, LL_HLS_PLAY_SECONDS, check_low_latency_playback),
     "ll-dash": (ll_dash_origin, LL_DASH_PLAY_SECONDS, check_low_latency_playback),
 }

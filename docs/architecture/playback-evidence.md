@@ -237,7 +237,7 @@ not evaluated fails.
 | C0 | The log has a header with a known schema, no `lost` record, and `port_attached` when port records are required. A log whose producer is `web` writes no `port_attached` and is not held to it | | Every run |
 | C1 | In a generation, the stamps of presented frames increase, and presented and dropped frames together cover every frame from the first to the last exactly once. A refused frame counts once, as dropped | Stamps | #104, #99 |
 | C2 | The frame count from the first generation to `ended` equals the expectation, less the allowed drops | Stamps or `pts_us` | #99 |
-| C3 | After an accurate seek, the first presented frame of the new ticket is the frame whose interval contains `target_us`. After a fast seek it is the frame at `resolved_us`, which is a key frame at most one group of pictures from `target_us`. A seek that a later seek replaced before any frame may present none; the last seek of a run must present one. In a browser log, frames painted before `seeked` do not count, and every frame painted after it must be at or after the target | Stamps, `seek`, `media_event` | #91 |
+| C3 | After an accurate seek, the first presented frame of the new ticket is the frame whose interval contains `target_us`. After a fast seek it is the frame at `resolved_us`, which is a key frame at most one group of pictures from `target_us`. A seek that a later seek replaced before any frame may present none; the last seek of a run must present one. In a browser log, frames painted before `seeked` do not count, and every frame painted after it must be at or after the target, but for the old frames that `allow.old_frames_after_seeked` admits | Stamps, `seek`, `media_event` | #91 |
 | C4 | Among the records of one kind, of `video_presented` and of `audio_rendered`, the ticket never decreases. No frame or span of a ticket below `K` has a time after the first `player_state` record of ticket `K` | | #91 (no stale frame) |
 | C5 | The presentation time of a frame agrees with its stamp: `pts_us` is the frame index times the frame duration plus the stream's offset, within half a frame | Stamps | #110, #115 |
 | C6 | Each frame was taken while the clock was inside its interval, within the lateness that the expectation allows | `clock_us` | #90 |
@@ -297,6 +297,9 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
   after the first `seeked` event between the seek and the next one, because WebKit keeps compositing the old frame
   while it seeks. The first of those frames is checked as above, and after an accurate seek every later one must also
   be at or after the frame at the target. A seek with no `seeked` before the next seek counts as replaced.
+  `allow.old_frames_after_seeked` takes up to that many frames off the front of those frames when they continue,
+  frame by frame, the last frame presented under an earlier ticket: the frames an engine still held for the old
+  position. Every other frame is checked as before, and the message counts the frames that did not count.
 - **C4** reports an old ticket after a newer one among the records of one kind, and a `video_presented` or
   `audio_rendered` record that comes strictly after the first `player_state` record of a newer ticket.
 - **C5** compares `pts_us` with `first_pts_us` plus the frame index times the frame duration, with exact fractions.
@@ -444,6 +447,7 @@ because an expectation that is misread could let a run pass.
 | `allow.silent_frames` | Audio frames of `audio_silence` that may occur (C7) | 0 |
 | `allow.skipped_audio_frames` | Audio frames of `audio_skipped` that may occur outside a seek (C7) | 0 |
 | `allow.replaced_seeks` | Seeks that a later seek may replace before they present a frame (C3) or, for accurate seeks, render audio (C8) | Any number |
+| `allow.old_frames_after_seeked` | Frames of the old position that a browser may paint after `seeked` before the first frame of a seek (C3) | 0 |
 | `allow.lateness_us` | How late a frame may be taken (C6) | One frame duration |
 | `allow.clock_rate_ppm` | Tolerance of the clock rate against monotonic time (C13) | 2000 |
 | `allow.av_offset_us` | The lowest and highest offset of audio against video (C9) | −60000 and 40000, the failure bounds of ADR-0024 |
@@ -471,7 +475,7 @@ seeks or rate changes is reproducible. `lux-cli --scenario <path>` and the brows
   `position_us` the first `timeupdate` at or beyond that `currentTime`.
 - **Actions.** `play`, `pause`, `seek` (`target_us`, `mode` of `accurate` or `fast`, and `from` of `zero` or
   `seekable_start`), `seek_to_live`, `rate` (`rate`), `select_audio` (`index`), `select_quality` (`index`, or
-  `"auto"`) and `quit`.
+  `"auto"`), `theme` (`id`) and `quit`.
 - A `seek` with `from` set to `seekable_start` adds `target_us` to the start of the first `seekable` range when the
   step runs, so a live scenario can seek into a window that moves; with no seekable range the step fails. `from`
   defaults to `zero`. `seek_to_live` calls `seekToLive()` and fails on a presentation that is not live.
@@ -479,6 +483,8 @@ seeks or rate changes is reproducible. `lux-cli --scenario <path>` and the brows
   scenario did not reach its last step fails. A reader of logs ignores what it does not know; a runner must not,
   because a skipped step would let a test pass.
 - The scenario needs no entry in the log: seeks, rate changes and rendition changes are records already.
+- `theme` writes `ui.theme.id`. A windowed `lux-cli` run writes a `theme` record when the window starts and again
+  each time the drawn theme or layout changes, so a theme that the window cannot open adds no record.
 - A step's condition counts from the moment the previous step ran. For the first step it counts from the call
   that loads the source, so `loadedmetadata` can be a first condition. An event that arrives while an earlier
   step is still waiting is not counted for a later one.
@@ -600,6 +606,13 @@ without a recorder the element carries no listener and no callback, and `stop()`
   each `seeking` event. A callback that runs after a seek therefore still files the last frame of the old position
   under the old ticket. A missing or negative `presentationTime` uses the ticket current when the callback ran.
   A missing or negative `expectedDisplayTime` uses the callback time for `t`.
+- **An old frame after `seeked`.** WebKit's GStreamer ports sometimes dispatch `seeked` while the last frame of the
+  old position is still on screen, and then paint the next frame of the old position just before the frame at the
+  target. The recorder files that frame as it was painted: under the new ticket, after `seeked`. It cannot do
+  better. Those ports report the time a callback is serviced as `presentationTime`, and they refuse a `VideoFrame`
+  of the element while it seeks. A test for those ports allows the frame with `allow.old_frames_after_seeked`. On a
+  hosted Linux runner a backward seek from playback had `seeked` early in 19 of 150 runs and the old frame after it
+  in 2.
 - **Bound.** `lines()` returns what was written since the last call. The recorder keeps 4096 lines between calls,
   refuses the rest and reports the number in one `lost` line, so C0 fails for a run that read too late.
 - **No port records.** A browser cannot observe the port, so the recorder writes no `port_attached`,

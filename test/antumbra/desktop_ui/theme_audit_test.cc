@@ -379,11 +379,11 @@ class ThemeAuditTest : public ::testing::Test {
     const Rgba scrim = style_.scrim;
     const double ring_luminance = umbra::theme::RelativeLuminance(
         {.red = ring.red, .green = ring.green, .blue = ring.blue, .alpha = 1});
-    const double bar_luminance =
-        umbra::theme::RelativeLuminance({.red = scrim.red * scrim.alpha,
-                                         .green = scrim.green * scrim.alpha,
-                                         .blue = scrim.blue * scrim.alpha,
-                                         .alpha = 1});
+    const double bar_luminance = umbra::theme::RelativeLuminance(
+        {.red = static_cast<double>(scrim.red) * scrim.alpha,
+         .green = static_cast<double>(scrim.green) * scrim.alpha,
+         .blue = static_cast<double>(scrim.blue) * scrim.alpha,
+         .alpha = 1});
     EXPECT_GE(umbra::theme::ContrastRatio(ring_luminance, bar_luminance),
               kGraphicContrast);
   }

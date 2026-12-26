@@ -109,6 +109,7 @@ class AmbientFill {
   [[nodiscard]] AmbientPlan Advance(const AmbientPresentation& presentation);
   [[nodiscard]] AmbientConditions Conditions() const;
   void Disable();
+  void Restyle();
 
  private:
   [[nodiscard]] bool MissedFrame(const AmbientPresentation& presentation) const;

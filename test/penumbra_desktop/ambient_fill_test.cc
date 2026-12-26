@@ -195,6 +195,20 @@ TEST_F(AmbientFillTest, DoesNotResampleAnUnchangedPicture) {
   }
 }
 
+TEST_F(AmbientFillTest, ARestyleSamplesAPausedPictureAgain) {
+  AmbientFill fill = MakeFill();
+  fill.Restyle();
+  Settle(fill, 1);
+  now_ns_ += kAmbientSampleIntervalNs;
+  EXPECT_FALSE(fill.Advance(Repeat(1)).sample.has_value());
+  fill.Restyle();
+  const AmbientPlan restyled = fill.Advance(Repeat(1));
+  ASSERT_TRUE(restyled.sample.has_value());
+  EXPECT_TRUE(restyled.under.has_value());
+  now_ns_ += kAmbientSampleIntervalNs;
+  EXPECT_FALSE(fill.Advance(Repeat(1)).sample.has_value());
+}
+
 TEST_F(AmbientFillTest, SamplesTheLastPictureOfAPause) {
   AmbientFill fill = MakeFill();
   Settle(fill, 1);

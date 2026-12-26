@@ -9,13 +9,10 @@ ad models, what an integrator can use today, the settings and the rules for cont
 
 ## What works today
 
-The ad pieces are built and tested one by one. The desktop window plays an inline VAST response or a VMAP playlist;
-the other models are not driven by the player yet. Be clear about which model you need before you plan around it.
-
 | Model | State |
 |---|---|
 | IMA DAI on the web | `@lux.cat/player/ima` loads the SDK, requests a stitched stream and maps its events. See [IMA DAI on the web](ima-dai-web.md). The provider adapter and the shared ad timeline are not wired to it yet |
-| IMA client-side ads on the web | `@lux.cat/player/ima-ads` loads the SDK, requests an ad tag, passes IMA the content playhead and maps its events to Umbra's provider vocabulary. See [IMA client-side ads on the web](ima-ads-web.md). The player does not drive it yet |
+| IMA client-side ads on the web | `attachImaAds` connects IMA HTML5 to the player on the Media Source Extensions (MSE) output, including ManagedMediaSource. On WebCodecs, the session reports that IMA is unavailable and plays content. See [IMA client-side ads on the web](ima-ads-web.md) |
 | Client-side ads (VAST and VMAP) | Umbra parses VAST 4.x and VMAP, resolves wrappers, selects a media file, schedules breaks and builds tracking requests. On the desktop, `DesktopWindow::PlayVast` plays an inline VAST response as a break, or runs the breaks of a VMAP playlist; see [Play a VAST response on the desktop](#play-a-vast-response-on-the-desktop). The player does not yet fetch ad tags or wrappers |
 | HLS Interstitials and the DASH equivalent | Umbra schedules breaks from `EXT-X-DATERANGE` tags and DASH Alternative MPD events and parses asset lists. Fetching and playing the assets is still to come |
 | IMA on Android, iOS and tvOS | Planned for milestones M6 and M7 |
@@ -34,15 +31,72 @@ and [VAST tracking](../architecture/ads-tracking.md) describe what exists. The C
 
 [ADR-0048](../adr/0048-map-ad-timelines-explicitly-and-split-current-time-by-ad-model.md) explains the split. For client
 and server-guided ads, `currentTime` stays on the content, so a seek bar keeps its meaning while an ad plays. A stitched
-stream is ordinary content whose time includes the ads. A read-only `contentTime` extension is planned to give an app
-one time base in every model; it is not exposed yet. Umbra keeps three named timelines, the content's own, the one
-that plays and the one the seek bar shows, and converts between them with pure functions
-([ad timeline](../architecture/ad-timeline.md)).
+stream is ordinary content whose time includes the ads. The [ad timeline guide](../architecture/ad-timeline.md)
+explains how Lux maps between the content time, the time that plays and the time the seek bar shows.
 
-Who plays the ad media depends on the platform: the IMA element on the web, Lux through `VideoAdPlayer` on Android,
-the IMA SDK on iOS and tvOS and the built-in provider on the desktop. An ad failure never enters the content's error
-path. A provider error finishes the break, and the manager resumes the content at the saved position with the same
-tracks selected.
+The IMA element plays client-side ads on the web, and the built-in provider plays them on desktop. The Android
+integration plans to play ad media through Lux's pipeline using IMA's `VideoAdPlayer`. The iOS and tvOS integration
+plans to use the IMA SDK for ad playback. For a client-side break, the provider reports ad errors separately from
+content errors, and the player resumes the content at the saved position with the same tracks selected.
+
+## Ads in fullscreen and picture-in-picture
+
+| Platform | Client-side ads inline and in fullscreen | Picture-in-picture (PiP) |
+|---|---|---|
+| Desktop player window | Lux shows a countdown in the ad band, Skip once the creative allows it, and Learn more when there is a click-through. The ad band follows the window into fullscreen | The desktop player window has no PiP mode |
+| Web browsers | IMA shows Skip and click-through controls when the creative offers them. Lux shows the countdown in its ad band. Inline, element fullscreen and pseudo-fullscreen keep those controls available. iPhone custom playback can limit which controls IMA offers | Lux hides its PiP control during a client-side break. A request through Lux waits until the break ends |
+| iOS and iPadOS apps | The app must handle fullscreen requests from the SwiftUI controls. Native IMA remains in development | On supported devices the system presents the video layer. The Apple integration can defer PiP entry during an ad break |
+| tvOS apps | TV ad controls and remote focus are part of the planned native IMA integration | Automatic PiP entry through Lux is limited to iOS and iPadOS |
+| Android and Google TV apps | The app must handle fullscreen requests from the Compose UI. Native IMA remains in development | On Android phones and tablets, the Activity integration can hold a PiP request while the app reports an active break |
+
+See the [web IMA fullscreen and ad controls](ima-ads-web.md), the [Apple system integration](../architecture/apple-system-integration.md)
+and the [Android media session integration](../architecture/android-media-session.md) for details.
+
+Server-side ad insertion (SSAI) delivers the ad and content in one stream. Its video can keep playing in native
+fullscreen or PiP where the output supports that mode. A countdown, Skip or a click-through needs a separate
+provider interface or app overlay, and the system presentation may hide it. The web IMA DAI helper provides break
+events, cue points and a [seek helper](ima-dai-web.md#snapback). The page must still prevent seeks that would bypass
+restricted breaks, including seeks from system controls. Native IMA DAI integrations are planned.
+
+## How the web player chooses fullscreen
+
+With the current `auto` setting, Lux chooses element fullscreen when the browser exposes it. The browser takes
+the entire player fullscreen, including Lux controls, styled captions and the ad container. On an iPhone with no
+element fullscreen, Lux uses pseudo-fullscreen where supported. This fills the browser's available viewport and
+keeps the Lux UI.
+
+Set [`ui.fullscreen.mode`](../reference/settings/ui.md#ui.fullscreen.mode) to prefer `element`, `pseudo` or
+`native_video`. If the chosen mode is unavailable, Lux uses its automatic selection. Native video fullscreen
+uses Safari's system controls and is unavailable for a new fullscreen request during an active ad break.
+
+The [planned iPhone update](https://github.com/LuisAhumadaMartens/Lux/issues/2250) changes the automatic order
+to element fullscreen, then native video fullscreen on iPhone, then pseudo-fullscreen. During an IMA HTML5 break
+on iPhone, the planned switch to pseudo-fullscreen keeps Skip, the countdown and click-through available when
+provided. After the break, Lux can return to native fullscreen if Safari permits entry without another tap.
+Otherwise the player stays in pseudo-fullscreen. That issue also tracks verification on the iOS 27.2 simulator
+and a real iPhone.
+
+## Safari caveats on iPhone and iPad
+
+- **Playback starts inline.** Lux sets `playsinline` on its video element. A tap is the reliable way to start
+  playback with sound. Safari can allow muted autoplay, but policies can still require a tap. Use a tap to unmute.
+  See [WebKit's iOS video policies](https://webkit.org/blog/6784/new-video-policies-for-ios/).
+- **Choose a compatible stream.** When iPhone Safari exposes `ManagedMediaSource` in place of `MediaSource`, Lux
+  selects its MSE output. H.264 video with AAC audio in fragmented MP4 is a suitable starting point. The homepage
+  investigation reproduced playback with this format in an emulated ManagedMediaSource-only environment. The
+  real-iPhone check is tracked in [#2252](https://github.com/LuisAhumadaMartens/Lux/issues/2252). See
+  [WebKit's Managed Media Source notes](https://webkit.org/blog/14735/#managed-media-source).
+- **System fullscreen takes over the video.** On iPhone, element fullscreen may be unavailable to the page. Native
+  video fullscreen shows Safari's controls, so Lux's styled captions and overlays, including ad Skip and
+  click-through, are outside that view. Use the page's fullscreen mode for interactive ads. If you use the system
+  player for a stitched stream, verify that seeks still respect the ad restrictions.
+- **Safe areas and rotation.** Pseudo-fullscreen sizes the player to the visible viewport and locks page scrolling.
+  Set `viewport-fit=cover` on the host page so the player can pad its controls away from the camera cutout and
+  home indicator. Safari may keep its browser bars visible, and the web player cannot force iPhone rotation.
+- **Open from the Home Screen.** In Safari, use **Add to Home Screen** and enable **Open as Web App** to launch
+  without Safari's address and toolbar. This gives the same site more room in pseudo-fullscreen. Element
+  fullscreen and native video controls still depend on what Safari exposes to the page. See
+  [Apple's Home Screen instructions](https://support.apple.com/guide/iphone/iph42ab2f3a7/ios).
 
 ## Play a VAST response on the desktop
 
@@ -156,8 +210,8 @@ ad and reduces them to a band beside it.
 - Lux never handles pointer events inside the ad rectangle. The design has the state machine report `inputOwner` as `ad`,
   `band` or `none`; that part of the contract is still to come (#177).
 - On the web the ad container shrinks to leave room for the band and the provider is told through `adsManager.resize`.
-  On Android and Apple platforms the band is an overlay that is registered as a friendly obstruction while it shows. On
-  TV, focus starts on the skip button.
+  The planned Android and Apple IMA integrations use a band registered as a friendly obstruction. The planned TV
+  layout gives focus to Skip when it is available.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -189,9 +243,7 @@ create the provider. [Troubleshooting](troubleshooting.md) shows how to record a
 
 ## What is still to come
 
-- The player driving the ad manager from a VMAP schedule and remote wrappers, and the `contentTime` and
-  current-break extensions ([#248](https://github.com/LuisAhumadaMartens/Lux/issues/248) and
-  [#374](https://github.com/LuisAhumadaMartens/Lux/issues/374)).
+- The desktop player fetching remote VMAP ad tags and wrappers.
 - The layering and input-ownership contract on every platform
   ([#177](https://github.com/LuisAhumadaMartens/Lux/issues/177)).
 - Interstitial playback, `X-SNAP` and DASH SGAI ([#256](https://github.com/LuisAhumadaMartens/Lux/issues/256) and

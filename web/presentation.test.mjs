@@ -227,6 +227,7 @@ function setup({ prefixed = false, settings = {}, doc = {}, orientation = {}, po
   const controller = new PresentationController({
     host,
     frame,
+    frameLabelledBy: "root",
     video,
     canvas,
     setting: (key) => settings[key],
@@ -291,6 +292,7 @@ test("pseudo-fullscreen locks scrolling, opens the frame as a dialog and restore
   assert.equal(t.frame.attributes.get("data-fullscreen"), "pseudo");
   assert.equal(t.frame.attributes.get("role"), "dialog");
   assert.equal(t.frame.attributes.get("aria-modal"), "true");
+  assert.equal(t.frame.attributes.get("aria-labelledby"), "root");
   assert.equal(t.style.getPropertyValue("overflow-y"), "hidden");
   assert.equal(t.style.getPropertyValue("overscroll-behavior-x"), "none");
   assert.equal(t.controller.fullscreenMode, "pseudo");
@@ -302,6 +304,7 @@ test("pseudo-fullscreen locks scrolling, opens the frame as a dialog and restore
   assert.equal(t.frame.open, false);
   assert.equal(t.frame.attributes.has("data-fullscreen"), false);
   assert.equal(t.frame.attributes.get("role"), "presentation");
+  assert.equal(t.frame.attributes.has("aria-labelledby"), false);
   assert.equal(t.style.getPropertyValue("overflow-y"), "scroll");
   assert.equal(t.style.getPropertyPriority("overflow-y"), "important");
   assert.equal(t.style.getPropertyValue("overscroll-behavior-x"), "contain");

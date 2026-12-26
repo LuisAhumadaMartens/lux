@@ -60,6 +60,7 @@ function unsupported(message) {
 export class PresentationController {
   #host;
   #frame;
+  #frameLabelledBy;
   #video;
   #canvas;
   #document;
@@ -90,12 +91,13 @@ export class PresentationController {
   #listeners = [];
 
   constructor({
-    host, frame, video, canvas = null, setting, adActive, videoVisible, requestElement, report, emit, intent,
+    host, frame, frameLabelledBy = null, video, canvas = null, setting, adActive, videoVisible, requestElement, report, emit, intent,
     hint, phone = () => false,
     document: doc = globalThis.document, window: win = globalThis.window,
   }) {
     this.#host = host;
     this.#frame = frame;
+    this.#frameLabelledBy = frameLabelledBy;
     this.#video = video;
     this.#canvas = canvas;
     this.#document = doc;
@@ -488,6 +490,9 @@ export class PresentationController {
     frame.setAttribute("data-fullscreen", FullscreenMode.PSEUDO);
     frame.setAttribute("role", "dialog");
     frame.setAttribute("aria-modal", "true");
+    if (this.#frameLabelledBy !== null) {
+      frame.setAttribute("aria-labelledby", this.#frameLabelledBy);
+    }
     try {
       frame.showModal();
     } catch (error) {
@@ -518,6 +523,7 @@ export class PresentationController {
     frame.removeAttribute("data-fullscreen");
     frame.setAttribute("role", "presentation");
     frame.removeAttribute("aria-modal");
+    frame.removeAttribute("aria-labelledby");
     const saved = this.#scrollRestore;
     this.#scrollRestore = null;
     if (saved !== null) {

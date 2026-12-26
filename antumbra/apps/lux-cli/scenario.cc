@@ -453,6 +453,10 @@ class StepReader {
       step->action = ScenarioAction::kSelectQuality;
       return ReadQuality(step);
     }
+    if (name == "theme") {
+      step->action = ScenarioAction::kTheme;
+      return ReadTheme(step);
+    }
     return Fail("has an unknown action " + Quote(name));
   }
 
@@ -541,6 +545,19 @@ class StepReader {
     return IntegerValue("index", *field, kMaxIndex, &step->index);
   }
 
+  bool ReadTheme(ScenarioStep* step) {
+    const Json* field = Find(*object_, "id");
+    if (field == nullptr) {
+      return Fail("needs an \"id\" field");
+    }
+    const auto* text = std::get_if<std::string>(&field->value);
+    if (text == nullptr) {
+      return Fail("\"id\" must be a string");
+    }
+    step->theme = *text;
+    return true;
+  }
+
   bool ReadAfter(const Json& after, ScenarioStep* step) {
     const auto* condition = std::get_if<Json::Object>(&after.value);
     if (condition == nullptr) {
@@ -587,12 +604,14 @@ class StepReader {
                            (name == "from" && action == "seek") ||
                            (name == "rate" && action == "rate") ||
                            (name == "index" && (action == "select_audio" ||
-                                                action == "select_quality"));
+                                                action == "select_quality")) ||
+                           (name == "id" && action == "theme");
       if (applies) {
         continue;
       }
       const bool known = name == "target_us" || name == "mode" ||
-                         name == "from" || name == "rate" || name == "index";
+                         name == "from" || name == "rate" || name == "index" ||
+                         name == "id";
       if (known) {
         return Fail("has the field " + Quote(name) +
                     ", which does not apply to " + Quote(action));
@@ -653,6 +672,8 @@ std::string_view ScenarioActionName(ScenarioAction action) {
       return "select_audio";
     case ScenarioAction::kSelectQuality:
       return "select_quality";
+    case ScenarioAction::kTheme:
+      return "theme";
     case ScenarioAction::kQuit:
       return "quit";
   }

@@ -32,7 +32,7 @@ PART_ORIGIN = {"part_hold_back_seconds": 4.0, "hold_hinted_parts": True}
 FAILING_HINT_ORIGIN = {"part_hold_back_seconds": 4.0}
 STEP_ORIGIN = {"part_hold_back_seconds": 4.0, "history_segments": 0,
                "discontinuity_every": len(SEGMENT_NAMES)}
-STEP_SEGMENT_BYTES = (150000, 350000)
+STEP_SEGMENT_BYTES = (190000, 350000)
 STEP_LOOPS = 5
 STEP_LINK = ((0.0, 5000000), (8.0, 1250000), (16.0, 5000000))
 STEP_RENDITIONS = [0, 1, 0, 1]
@@ -412,7 +412,8 @@ SCENARIOS = {scenario.name: scenario for scenario in (
     Scenario("rendition-switch", origin=PART_ORIGIN, renditions=True,
              check=check_rendition_switch),
     Scenario("bandwidth-step", origin=STEP_ORIGIN, renditions=True,
-             link=STEP_LINK, check=check_bandwidth_step),
+             link=STEP_LINK, options=("--set", "abr.ll.estimator=request"),
+             check=check_bandwidth_step),
     Scenario("no-preload-hints", origin=PART_ORIGIN,
              options=("--set", "hls.ll.preload_hints=false"),
              check=check_no_hints),

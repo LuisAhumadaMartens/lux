@@ -32,6 +32,7 @@ enum class ScenarioAction : std::uint8_t {
   kRate,
   kSelectAudio,
   kSelectQuality,
+  kTheme,
   kQuit,
 };
 
@@ -46,6 +47,7 @@ struct ScenarioStep {
   double rate = 1.0;
   std::int64_t index = 0;
   bool automatic = false;
+  std::string theme;
 };
 
 struct Scenario {

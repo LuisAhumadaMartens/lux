@@ -122,7 +122,7 @@ for (const browserType of browserTypes) {
       assert.ok(Math.abs(result.seeked[0] - target) <= 1 / 25);
       assert.equal(result.corrupt, 0);
       const lines = [...before.lines, ...result.lines];
-      await checkDashSeekEvidence(lines);
+      await checkDashSeekEvidence(lines, browserType);
       const records = lines.map((line) => JSON.parse(line));
       const seeks = records.filter((record) => record.kind === "seek");
       assert.equal(seeks.length, 1);

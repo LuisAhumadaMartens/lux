@@ -4,19 +4,23 @@ import functools
 import http.client
 import http.server
 import pathlib
+import socketserver
 import subprocess
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from unittest.mock import Mock, patch
 
 from live_acceptance import CheckFailed
-from live_frame_latency import (HEIGHT, LL_HLS_LATENCY_URL, LL_HLS_PUBLISH_URL, RTMP_LATENCY_URL,
-                                STREAM, WIDTH, LowLatencyDashHandler, check_chunked_delivery,
-                                check_live_playback, check_low_latency_playback,
-                                check_rtmp_playback, check_udp_playback, find_segment,
+from live_frame_latency import (HEIGHT, LL_HLS_LATENCY_URL, LL_HLS_PUBLISH_URL, PROTOCOLS,
+                                RTMP_LATENCY_URL, RTSP_LATENCY_URL, SRT_LATENCY_URL, STREAM, WIDTH,
+                                LowLatencyDashHandler, check_chunked_delivery,
+                                check_continuous_playback, check_live_playback,
+                                check_low_latency_playback, check_udp_playback, find_segment,
                                 frame_latencies, growing_file, ll_dash_output, ll_hls_origin,
-                                rtmp_origin, stamped_frame, wait_for_playlist)
+                                rtmp_origin, rtp_origin, rtsp_origin, srt_origin, stamped_frame,
+                                udp_origin, wait_for_playlist, wait_for_rtsp_stream)
 
 
 def presented(frame, time):
@@ -90,18 +94,18 @@ class PlaybackEvidenceTest(unittest.TestCase):
                 {"kind": "media_event", "event": "playing"},
             ])
 
-    def test_rtmp_requires_sound_and_rejects_stalls_after_startup(self):
+    def test_continuous_playback_requires_sound_and_rejects_stalls_after_startup(self):
         result = subprocess.CompletedProcess(["lux-cli"], 0)
         records = [{"kind": "media_event", "event": "playing"},
                    {"kind": "media_event", "event": "timeupdate", "current_time_us": 5_000_000}]
         records.extend(presented(frame, frame) for frame in range(100))
         with self.assertRaisesRegex(CheckFailed, "no audio"):
-            check_rtmp_playback(result, records)
+            check_continuous_playback(result, records)
         records.append({"kind": "audio_rendered"})
-        check_rtmp_playback(result, records)
+        check_continuous_playback(result, records)
         records.append({"kind": "media_event", "event": "waiting"})
         with self.assertRaisesRegex(CheckFailed, "stalled"):
-            check_rtmp_playback(result, records)
+            check_continuous_playback(result, records)
 
 
 class LowLatencyEvidenceTest(unittest.TestCase):
@@ -362,3 +366,99 @@ class RtmpOriginTest(unittest.TestCase):
                 rtmp_origin(pathlib.Path(temporary)):
             self.fail("playback started without an encoded frame")
         stop.wait.assert_called_once()
+
+
+class RtspStreamWaitTest(unittest.TestCase):
+    def test_retries_until_the_media_server_describes_the_stream(self):
+        replies = [b"RTSP/1.0 404 Not Found\r\n\r\n", b"RTSP/1.0 200 OK\r\n\r\n"]
+        requests = []
+
+        class DescribeHandler(socketserver.StreamRequestHandler):
+            def handle(self):
+                requests.append(self.rfile.readline())
+                while self.rfile.readline() not in (b"\r\n", b""):
+                    pass
+                self.wfile.write(replies.pop(0))
+
+        with socketserver.TCPServer(("127.0.0.1", 0), DescribeHandler) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            url = f"rtsp://127.0.0.1:{server.server_address[1]}/live/frame-latency"
+            stop = Mock()
+            try:
+                wait_for_rtsp_stream(url, stop)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(requests, [f"DESCRIBE {url} RTSP/1.0\r\n".encode()] * 2)
+        stop.wait.assert_called_once()
+
+    def test_bounds_the_wait_for_a_stream(self):
+        stop = Mock()
+        with patch("live_frame_latency.time.monotonic", side_effect=[0, 0, 11]), \
+                patch("live_frame_latency.socket.create_connection", side_effect=OSError), \
+                self.assertRaisesRegex(CheckFailed, "no stream at"):
+            wait_for_rtsp_stream(RTSP_LATENCY_URL, stop)
+        stop.wait.assert_called_once()
+
+
+class DatagramOriginTest(unittest.TestCase):
+    def test_publishes_to_the_port_that_the_player_listens_on(self):
+        for origin, scheme, muxer, packet_bytes in ((udp_origin, "udp", "mpegts", 1316),
+                                                    (rtp_origin, "rtp", "rtp_mpegts", 1328)):
+            outputs = []
+
+            @contextlib.contextmanager
+            def encoder(_directory, output):
+                outputs.append(output)
+                yield Mock(), Mock()
+
+            with self.subTest(scheme=scheme), \
+                    patch("live_frame_latency.live_encoder", encoder), \
+                    origin(pathlib.Path("unused")) as url:
+                port = int(url.removeprefix(f"{scheme}://@127.0.0.1:"))
+                self.assertEqual(outputs[0][:2], ["-f", muxer])
+                self.assertEqual(outputs[0][-1],
+                                 f"{scheme}://127.0.0.1:{port}?pkt_size={packet_bytes}")
+
+
+class RepublishedOriginTest(unittest.TestCase):
+    directory = pathlib.Path(__file__).parent
+
+    def test_publishes_over_rtmp_and_plays_once_the_media_server_has_the_stream(self):
+        for origin, expected in ((srt_origin, SRT_LATENCY_URL), (rtsp_origin, RTSP_LATENCY_URL)):
+            published = []
+            stop = Mock()
+
+            @contextlib.contextmanager
+            def publisher(_directory, url):
+                published.append(url)
+                yield stop
+
+            with self.subTest(url=expected), \
+                    patch("live_frame_latency.rtmp_publisher", publisher), \
+                    patch("live_frame_latency.wait_for_rtsp_stream") as wait, \
+                    origin(pathlib.Path("unused")) as url:
+                self.assertEqual(url, expected)
+                self.assertEqual(published, [RTMP_LATENCY_URL])
+                wait.assert_called_once_with(RTSP_LATENCY_URL, stop)
+
+    def test_the_media_server_serves_every_measured_url(self):
+        configuration = (self.directory / "mediamtx.yml").read_text(encoding="utf-8")
+        path = RTMP_LATENCY_URL.split("/", 3)[3]
+        self.assertEqual(RTSP_LATENCY_URL.split("/", 3)[3], path)
+        self.assertEqual(SRT_LATENCY_URL.partition("streamid=")[2], f"read:{path}")
+        self.assertIn(f"\n  {path}:\n", configuration)
+        for enabled, address, url in (("rtsp", "rtspAddress", RTSP_LATENCY_URL),
+                                      ("srt", "srtAddress", SRT_LATENCY_URL)):
+            listener = urllib.parse.urlsplit(url).netloc
+            self.assertIn(f"\n{enabled}: true\n", configuration)
+            self.assertIn(f"\n{address}: {listener}\n", configuration)
+
+    def test_the_workflow_measures_every_protocol(self):
+        workflow = (self.directory.parents[1] / ".github/workflows/live-acceptance.yml").read_text(
+            encoding="utf-8")
+        measured = [line.rpartition("--protocol ")[2].split()[0]
+                    for line in workflow.splitlines() if "--protocol " in line]
+        self.assertEqual(sorted([*measured, "hls"]), sorted(PROTOCOLS))
+

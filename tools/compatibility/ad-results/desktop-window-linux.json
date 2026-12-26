@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "browser": "desktop-window",
+  "version": null,
+  "platform": "linux",
+  "commit": "9d7a1cc525e3a0eac62d95c8508c7654e717c766",
+  "runId": "51836396663",
+  "runAttempt": "1",
+  "results": [
+    {
+      "profile": "window",
+      "scenario": "canary",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "skip",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "learn-more",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "keyboard",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "shortcut",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "controls",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "breaks",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "pod",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "fullscreen",
+      "status": "passed"
+    },
+    {
+      "profile": "window",
+      "scenario": "resize",
+      "status": "passed"
+    }
+  ]
+}

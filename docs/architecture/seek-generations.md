@@ -6,7 +6,9 @@ a source's queue, in a posted task, in the `SampleStore`, in the port. This page
 across that boundary. The decision is
 [ADR-0055](../adr/0055-make-each-seek-generation-self-describing.md);
 [ADR-0058](../adr/0058-seek-the-element-before-clearing-buffers-that-do-not-hold-the-destination.md) sets the order
-of a reset in the MSE driver.
+of a reset in the MSE driver, and
+[ADR-0081](../adr/0081-empty-the-buffers-of-a-seek-ahead-only-after-the-element-announces-the-seek.md) says when a
+reset that moved the playhead first may start its removals.
 
 The rule behind every section: **nothing a generation needs may be carried only by something an earlier generation
 could have discarded.**
@@ -77,6 +79,9 @@ The MSE driver reports the element's state in snapshots stamped with an epoch, w
 |-----------|---------|
 | A reset drains every queue before it judges the destination | Driver |
 | A reset moves the playhead before it empties the buffers only when the destination is seekable and no track has buffered media within half a second of it | Driver |
+| A reset that moved the playhead first empties no buffer until the element dispatches `seeking` | Driver |
+| A seek ahead that ends with no `seeking` event counts as not taken once an element event or the snapshot timer finds the element no longer seeking: the reset empties the buffers and assigns the position again | Driver |
+| A reset that is replaced or closed while it waits for `seeking` empties nothing | Driver |
 | Otherwise a reset empties every buffer before it moves the playhead | Driver |
 | A reset assigns the position once, and a second time after the removals only when the element did not start seeking | Driver |
 | The driver adopts the new epoch for snapshots after it assigned the position and emptied every buffer | Driver |
@@ -88,9 +93,12 @@ The start-of-timeline move remains for streams whose first timestamp is not zero
 The two orders exist because engines disagree about the held case. An element that seeks to a position old media
 still covers can complete the seek on that media, so the buffers are emptied first. WebKit's GStreamer ports keep
 the pipeline's running time when a removal is followed at once by a seek, so the element seeks first wherever
-nothing can complete the seek early. On those ports a seek to a held destination still reports a position that is
-ahead by the time played since the previous seek. The browser tests check the completion position on Linux WebKit
-only for destinations that were free when the seek was issued.
+nothing can complete the seek early. An assignment of `currentTime` only queues the seek inside the element, and
+a removal issued in the same turn can reach the pipeline before it, which is the same faulty sequence. The reset
+therefore waits for `seeking`, which every engine queues once the seek has begun and before it waits for media. On
+those ports a seek to a held destination still reports a position that is ahead by the time played since the
+previous seek. The browser tests check the completion position on Linux WebKit only for destinations that were free
+when the seek was issued, and for those they also check the time the element itself reports at `seeked`.
 
 ## Recovery: refilled by progress
 
@@ -114,6 +122,7 @@ budget at the new position.
 | Contract version 18 and the state machine side of the timeline (`PlaybackStateMachine`, `FakePlayer`, conformance case) | Implemented with #1030 |
 | MSE port timeline and seek snapshot admission | Implemented with #1031 |
 | Seek ahead of the removals for a free destination (MSE driver) | Implemented with ADR-0058 |
+| Removals of a seek ahead wait for `seeking` (MSE driver) | Implemented with ADR-0081 |
 | Browser tests for seeks into unbuffered media, bursts of seeks, and seeks during a switch | Chromium and WebKit in the WebAssembly job |
 
 ## Tests
@@ -121,12 +130,20 @@ budget at the new position.
 - The Chromium and WebKit MSE tests use a local two-rendition DASH fixture with numbered frames. They check the
   completion position captured in the Lux `seeked` event. Playback can advance before JavaScript receives the event.
   The tests also match the element's seek target to the request and use rule C3 to check the first presented frame
-  after forward, backward, paused, burst, and near-end seeks.
+  after forward, backward, paused, burst, and near-end seeks. For each destination whose position they check, the
+  element's own time at `seeked` must be within two frames of the target, which fails whenever WebKit's GStreamer
+  clock runs ahead. A wait for playback after a seek counts only frames painted after `seeked`. On Linux WebKit
+  the evidence check allows one frame of the old position after `seeked`
+  ([playback evidence](playback-evidence.md), `allow.old_frames_after_seeked`).
 - The seek matrix records whether old media held each destination. Forward and backward seeks must be free, and
   the near-end seek must be held, so both reset orders run in both browsers.
 - `media_source_driver.test.mjs` holds the order for a free destination, a destination held by one track, the
   half-second margin, an append that lands media while it drains, a reset replaced while it drains, a reset replaced
-  after it sought ahead, an element that does not start seeking and a destination outside the seekable range.
+  after it sought ahead, an element that does not start seeking and a destination outside the seekable range. For a
+  seek ahead it also holds that the removals wait for `seeking` through other element events, that a reset replaced
+  or closed during the wait removes nothing, and that a seek which ends unannounced is found by the next element
+  event or timer tick and assigned again after the removals. A seek that the element announced, ended early and
+  played on from is not assigned again.
 - The switch test seeks into unbuffered media after the engine accepts the lower rendition while the last presented
   frame still carries the higher rendition's stamp. The suite also checks playback after the end and the terminal
   error at a damaged keyframe.

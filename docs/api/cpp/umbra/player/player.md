@@ -123,7 +123,9 @@ Construction-time default for the keyframe selection policy used by FastSeek(). 
 `playback.seek.fast_mode_snap`, so an integrator or user value for that setting overrides it.
 
 \var umbra::player::PlayerOptions::text_cue_memory_budget_kb
-Maximum cue storage for each text track, in kibibytes. It must be from 64 to 65536.
+Maximum cue storage for each text track, in kibibytes. It must be from 64 to 65536. The
+`text.cue_memory_budget_kb` setting replaces it once an integrator, user or source sets that key, and a change
+applies to existing tracks at once.
 
 \var umbra::player::PlayerOptions::minimum_audible_rate
 Lowest playback rate at which converted audio is audible. Defaults to 0.25 and must be between 0.25 and 4.0,

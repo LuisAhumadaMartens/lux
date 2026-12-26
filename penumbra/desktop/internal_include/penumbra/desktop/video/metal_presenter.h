@@ -79,6 +79,7 @@ class MetalPresenter final : public WindowPresenter {
   void RequestRefresh(RefreshDemand demand) override;
   [[nodiscard]] bool CanPresent() const override;
   void SetOverlaySource(std::shared_ptr<OverlaySource> source) override;
+  void SetAmbientEffects(const AmbientEffects& effects) override;
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override;
   [[nodiscard]] PresenterStats Stats() const override;
   [[nodiscard]] PresenterCapabilities Capabilities() const override;

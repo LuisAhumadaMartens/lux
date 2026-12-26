@@ -27,6 +27,7 @@ public fun LuxPlayerView(
     onSurface: ((Surface?) -> Unit)? = null,
 ) {
     val state = rememberLuxChromeState(ui)
+    LuxPictureInPictureReport(ui)
     Box(modifier = modifier) {
         if (onSurface != null) {
             key(ui) {

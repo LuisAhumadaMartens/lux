@@ -6,6 +6,7 @@ specifier is an import-map name, not a registry name; see
 serve the SDK modules next to it.
 
 This guide takes you from a checkout to a page that plays a stream in a `<lux-player>` element.
+For presentation modes and iPhone Safari limits, see [ads and fullscreen](ads.md#ads-in-fullscreen-and-picture-in-picture).
 
 ## Build the engine and the SDK folder
 

@@ -613,7 +613,8 @@ class Sequence {
   explicit Sequence(std::uint32_t seed) : engine_(seed) {}
 
   double Next(double low, double high) {
-    return low + ((high - low) * (engine_() / 4294967296.0));
+    const auto sample = static_cast<double>(engine_());
+    return low + ((high - low) * (sample / 4294967296.0));
   }
 
  private:

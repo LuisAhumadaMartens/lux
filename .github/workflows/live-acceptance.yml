@@ -7,7 +7,10 @@ on:
       - .github/workflows/live-acceptance.yml
       - antumbra/apps/lux-cli/**
       - penumbra/desktop/rtmp_byte_stream_provider.cc
-      - penumbra/protocol/rtmp.cc
+      - penumbra/desktop/rtsp_elementary_stream_provider.cc
+      - penumbra/desktop/srt_byte_stream_provider.cc
+      - penumbra/desktop/udp_byte_stream_provider.cc
+      - penumbra/protocol/**
       - tools/live_acceptance/**
       - umbra/manifest/dash_live.cc
       - umbra/manifest/hls_live.cc
@@ -25,7 +28,10 @@ on:
       - .github/workflows/live-acceptance.yml
       - antumbra/apps/lux-cli/**
       - penumbra/desktop/rtmp_byte_stream_provider.cc
-      - penumbra/protocol/rtmp.cc
+      - penumbra/desktop/rtsp_elementary_stream_provider.cc
+      - penumbra/desktop/srt_byte_stream_provider.cc
+      - penumbra/desktop/udp_byte_stream_provider.cc
+      - penumbra/protocol/**
       - tools/live_acceptance/**
       - umbra/manifest/dash_live.cc
       - umbra/manifest/hls_live.cc
@@ -116,6 +122,13 @@ jobs:
           test -n "$lux_cli"
           python3 tools/live_acceptance/live_frame_latency.py "$lux_cli" \
             "$RUNNER_TEMP/live-acceptance/udp-frame-latency" --protocol udp
+      - name: Measure latency at the desktop RTP video sink
+        if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
+        run: |
+          lux_cli=$(find build/debug -type f -name lux-cli -perm -u+x | head -n 1)
+          test -n "$lux_cli"
+          python3 tools/live_acceptance/live_frame_latency.py "$lux_cli" \
+            "$RUNNER_TEMP/live-acceptance/rtp-frame-latency" --protocol rtp
       - name: Measure latency at the desktop RTMP video sink
         if: ${{ !cancelled() && steps.live-origins.outcome == 'success' }}
         run: |
@@ -123,6 +136,20 @@ jobs:
           test -n "$lux_cli"
           python3 tools/live_acceptance/live_frame_latency.py "$lux_cli" \
             "$RUNNER_TEMP/live-acceptance/rtmp-frame-latency" --protocol rtmp
+      - name: Measure latency at the desktop SRT video sink
+        if: ${{ !cancelled() && steps.live-origins.outcome == 'success' }}
+        run: |
+          lux_cli=$(find build/debug -type f -name lux-cli -perm -u+x | head -n 1)
+          test -n "$lux_cli"
+          python3 tools/live_acceptance/live_frame_latency.py "$lux_cli" \
+            "$RUNNER_TEMP/live-acceptance/srt-frame-latency" --protocol srt
+      - name: Measure latency at the desktop RTSP video sink
+        if: ${{ !cancelled() && steps.live-origins.outcome == 'success' }}
+        run: |
+          lux_cli=$(find build/debug -type f -name lux-cli -perm -u+x | head -n 1)
+          test -n "$lux_cli"
+          python3 tools/live_acceptance/live_frame_latency.py "$lux_cli" \
+            "$RUNNER_TEMP/live-acceptance/rtsp-frame-latency" --protocol rtsp
       - name: Measure latency at the desktop LL-HLS video sink
         if: ${{ !cancelled() && steps.live-origins.outcome == 'success' }}
         run: |

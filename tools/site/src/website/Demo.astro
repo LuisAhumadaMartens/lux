@@ -26,6 +26,7 @@ const root = localeRoot(lang);
       </div>
       <div class="readout">
         <span id="engine-status" role="status" data-state="loading">{t("Loading the playback engine…")}</span>
+        <label>{t("Theme")} <select id="theme-select"></select></label>
         <input id="permalink" type="text" readonly aria-label={t("Demo link")} hidden/>
         <button type="button" id="copy-link" title={t("Includes the stream and subtitle addresses and your settings")}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 14 4-4m-6 1-3 3a4 4 0 0 0 6 6l3-3m2-4 3-3a4 4 0 0 0-6-6l-3 3"/></svg>

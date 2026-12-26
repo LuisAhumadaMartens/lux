@@ -269,8 +269,12 @@ After the reload, the player must request another part that the origin answers w
 video frame. The recovery tests allow at most one whole request per live segment. These tests cover single
 scripted faults with a four-second part hold-back. `bandwidth-step` has no history segments, so it joins at the
 start of the timeline; a join further in shows no video until the port clock reaches it
-([#1980](https://github.com/LuisAhumadaMartens/Lux/issues/1980)). The stall limit that
-[D-13](https://github.com/LuisAhumadaMartens/Lux/issues/13) leaves to
+([#1980](https://github.com/LuisAhumadaMartens/Lux/issues/1980)). It sets `abr.ll.estimator=request` because
+successful media responses carry already published bytes. The estimate includes time between body chunks,
+including late sender wake-ups, so the scenario measures the shaped link across each response.
+The lower rendition carries approximately 760 kbit/s against its advertised 800 kbit/s, giving its short
+responses enough data to measure the recovered link when the sender wakes late.
+The stall limit that [D-13](https://github.com/LuisAhumadaMartens/Lux/issues/13) leaves to
 [#223](https://github.com/LuisAhumadaMartens/Lux/issues/223) is zero: a 400 or 503 reply to a blocking reload
 recovers only if playback never reports `waiting`. Pending decision 149 records the limit. A longer allowance
 needs a stall measurement that the tests do not have. The tests in

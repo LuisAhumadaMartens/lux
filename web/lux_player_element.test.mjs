@@ -102,6 +102,22 @@ test("the element exposes the ad timeline of the player", () => {
   assert.match(source, /  setAdTimeMapping\(mapping\) \{/);
 });
 
+test("the element keeps registered video effects to itself and filters again when one arrives", () => {
+  const method = source.match(/  registerVideoEffect\(effect\) \{([\s\S]*?)\n  \}\n/)[1];
+  assert.match(method, /ambientEffectRegistration\(effect\)/);
+  assert.match(method, /this\.#videoEffects\.set\(entry\.name, entry\)/);
+  assert.match(method, /this\.#ambient\?\.refresh\(\)/);
+  assert.match(method, /return status;/);
+  assert.match(source, /\n  #videoEffects = new Map\(\);\n/);
+  assert.match(source, /effects: \(\) => this\.#videoEffects,/);
+  assert.doesNotMatch(source, /\n(const|let) [a-zA-Z]*[eE]ffects = new Map\(\)/);
+  const typings = readFileSync(new URL("./lux_player_element.d.mts", import.meta.url), "utf8");
+  assert.match(typings, /  registerVideoEffect\(effect: LuxVideoEffect\): LuxVideoEffectStatus;/);
+  for (const status of ["registered", "invalid_name", "invalid_parameters", "unsupported_passes", "missing_shader"]) {
+    assert.ok(typings.includes(`"${status}"`), status);
+  }
+});
+
 test("the motion preference maps to the design token motion context", async () => {
   globalThis.HTMLElement ??= class {};
   const { motionContext } = await import("./lux_player_element.mjs");

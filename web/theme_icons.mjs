@@ -53,6 +53,7 @@ export function themeIcon(document, drawing) {
   instances += 1;
   const prefix = `lux-icon-${instances}-`;
   const built = [];
+  let parts = 0;
   for (const { element, parent, attributes, commands } of drawing.nodes) {
     const container = parent === null ? null : built[parent];
     if (!ELEMENTS.has(element) || container === undefined) {
@@ -69,6 +70,8 @@ export function themeIcon(document, drawing) {
     }
     if (geometry) {
       node.setAttribute("d", pathData(commands));
+      node.setAttribute("data-part", attributes?.id ?? `#${parts}`);
+      parts += 1;
     }
     if (typeof attributes?.["data-token"] === "string" && TOKEN_NAME.test(attributes["data-token"])) {
       paintFromToken(node, element, attributes["data-token"]);

@@ -129,6 +129,10 @@ class WorkflowTest(unittest.TestCase):
                 condition = f"{prefix}needs.changes.outputs.{flag} == 'true'"
                 conditions.update(dict.fromkeys(names, condition))
         conditions["wasm"] = f"github.event_name == 'pull_request' || ({conditions['wasm']})"
+        pressure = "needs.changes.outputs.desktop_pressure == 'true'"
+        self.assertEqual(jobs["changes"]["outputs"]["desktop_pressure"],
+                         "${{ steps.classify.outputs.desktop_pressure }}")
+        conditions["windows"] = f"({conditions['windows']}) ||\n{pressure}\n"
         for flag, names in REDUCED_PULL_REQUEST_JOBS.items():
             self.assertEqual(jobs["changes"]["outputs"][flag],
                              f"${{{{ steps.classify.outputs.{flag} }}}}")
@@ -392,6 +396,21 @@ class WorkflowTest(unittest.TestCase):
         upload = next(step for step in steps if step["name"] == "Upload reports")
         self.assertEqual(upload["if"], "always()")
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/reports")
+
+    def test_ffmpeg_multicast_playback_must_run_where_ffmpeg_is_installed(self):
+        steps = self.workflow["jobs"]["build"]["steps"]
+        names = [step.get("name") for step in steps]
+        installed = names.index("Check playback evidence")
+        played = names.index("Play FFmpeg multicast MPEG-TS")
+        self.assertLess(installed, played)
+        self.assertEqual(steps[played]["if"], steps[installed]["if"])
+        self.assertEqual(steps[played]["env"]["LUX_RUN_FFMPEG_MULTICAST"], "1")
+        self.assertIn("sudo ip route add 239.255.42.0/24 dev lo src 127.0.0.1\n", steps[played]["run"])
+        self.assertIn("sudo route -n add -net 239.255.42.0/24 -interface lo0\n", steps[played]["run"])
+        self.assertIn(r"ctest --preset debug -R '^lux_cli_udp_ffmpeg_multicast$' --no-tests=error",
+                      steps[played]["run"])
+        self.assertIn('check_required_ctest_results.py "$RUNNER_TEMP/reports/junit/ffmpeg-multicast.xml"',
+                      steps[played]["run"])
 
     def test_only_the_pinned_clang_build_is_instrumented_for_coverage(self):
         build = self.workflow["jobs"]["build"]
@@ -733,15 +752,27 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--x-no-default-features", commands[install])
         configure = commands.index("cmake --preset windows-debug")
         self.assertLess(install, configure)
+        full = "needs.changes.outputs.full_ci == 'true'"
+        self.assertEqual(steps[install]["if"], full)
         self.assertEqual(
-            [command for command in commands
-             if command.startswith(("cmake --build", "ctest"))],
+            [step["run"] for step in steps
+             if step.get("if") == full and step.get("run", "").startswith(
+                 ("cmake --build", "ctest"))],
             ["cmake --build --preset windows-debug",
              'ctest --preset windows-debug --output-junit '
              '"$RUNNER_TEMP/reports/junit/debug.xml"',
              "cmake --build --preset windows-release",
              'ctest --preset windows-release --output-junit '
              '"$RUNNER_TEMP/reports/junit/release.xml"'])
+        pressure = next(step for step in steps
+                        if step["name"] == "Build and test the desktop pressure reader")
+        self.assertEqual(pressure["if"], "needs.changes.outputs.full_ci == 'false'")
+        self.assertIn("--target desktop_pressure_reader_test", pressure["run"])
+        self.assertIn("ctest --preset windows-debug -R", pressure["run"])
+        linux_pressure = next(step for step in jobs["gcc-pull-request"]["steps"]
+                              if step["name"] == "Check the desktop pressure reader")
+        self.assertEqual(linux_pressure["if"], "needs.changes.outputs.desktop_pressure == 'true'")
+        self.assertIn("ctest --preset debug -R", linux_pressure["run"])
         self.assertFalse(any(step.get("uses", "").startswith("actions/cache/")
                              for step in steps))
 

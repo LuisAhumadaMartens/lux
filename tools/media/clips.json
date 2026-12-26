@@ -1,0 +1,16 @@
+{
+  "clips": [
+    {
+      "id": "alpine-lake",
+      "title": "Alpine lake at dusk",
+      "credit": "Drawn in code by the Lux project",
+      "licence": "Copyright the Lux project, all rights reserved"
+    },
+    {
+      "id": "golden-gate",
+      "title": "Golden Gate",
+      "credit": "Filmed by the Lux maintainer",
+      "licence": "Copyright the Lux project, all rights reserved"
+    }
+  ]
+}
