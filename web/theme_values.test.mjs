@@ -22,7 +22,7 @@ test("turns tokens into custom properties and drops what it cannot write safely"
     "spacing.small": { type: "dimension", value: 8 },
     "motion.duration.short": { type: "duration", value: 120 },
     "opacity.disabled": { type: "number", value: 0.4 },
-    "typography.font_family.ui": { type: "fontFamily", value: ["system", "Example Sans", "inherit"] },
+    "typography.font_family.ui": { type: "fontFamily", value: ["absent", "inherit", "system"] },
     "motion.easing.standard": { type: "cubicBezier", value: [0.2, 0, 0, 1] },
     "elevation.raised": { type: "shadow", value: [] },
     "elevation.panel": {
@@ -35,13 +35,22 @@ test("turns tokens into custom properties and drops what it cannot write safely"
     ["--lux-spacing-small", "8px"],
     ["--lux-motion-duration-short", "120ms"],
     ["--lux-opacity-disabled", "0.4"],
-    ["--lux-typography-font_family-ui", "system-ui, \"Example Sans\""],
+    ["--lux-typography-font_family-ui", "system-ui"],
     ["--lux-motion-easing-standard", "cubic-bezier(0.2, 0, 0, 1)"],
     ["--lux-elevation-raised", "none"],
     ["--lux-elevation-panel", "inset 0px 2px 4px 0px rgb(0% 50% 100%)"],
     ["--lux-color-accent", "rgb(0% 50% 100%)"],
   ]);
   assert.deepEqual(tokenProperties(undefined), []);
+});
+
+test("names a bundled font, then the page font, and never a font the theme could not bundle", () => {
+  const families = new Map([["hebrew", "lux-theme-font-1-0"]]);
+  const write = (value, fonts) => tokenProperties({ "font.ui": { type: "fontFamily", value } }, fonts)[0][1];
+  const fonts = { families, inherited: "Georgia, serif" };
+  assert.equal(write(["hebrew", "inherit", "system"], fonts), "\"lux-theme-font-1-0\", Georgia, serif, system-ui");
+  assert.equal(write(["skipped", "hebrew", "system"], fonts), "\"lux-theme-font-1-0\", system-ui");
+  assert.equal(write(["Arial"], fonts), "inherit");
 });
 
 test("paints a surface with its colour, or the fallback of glass", () => {

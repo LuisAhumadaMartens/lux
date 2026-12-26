@@ -7,6 +7,7 @@ import { LuxUi, LuxUiEffect, LuxUiSizeSection, LuxUiThemeSection, LuxUiViewSecti
 import { resolveSourceUrl } from "./media_output.mjs";
 import { isPhone, PresentationController } from "./presentation.mjs";
 import { SwipeGesture } from "./swipe_gesture.mjs";
+import { ThemeFonts } from "./theme_fonts.mjs";
 import { ThemeAnimator } from "./theme_animator.mjs";
 import { themeIcon } from "./theme_icons.mjs";
 import { ThemeLayout } from "./theme_layout.mjs";
@@ -68,6 +69,7 @@ const SECTION_INDICES = Object.freeze([
   ["theme_tokens", LuxUiThemeSection.THEME_TOKENS],
   ["theme_icons", LuxUiThemeSection.THEME_ICONS],
   ["theme_surfaces", LuxUiThemeSection.THEME_SURFACES],
+  ["theme_fonts", LuxUiThemeSection.THEME_FONTS],
   ["theme_animations", LuxUiThemeSection.THEME_ANIMATIONS],
   ["animation", LuxUiViewSection.ANIMATION],
   ["layout", LuxUiViewSection.LAYOUT],
@@ -663,12 +665,19 @@ button[data-control="live"][data-live-edge="true"] .icon {
   display: inline-block;
   text-align: center;
 }
-.time-probe {
+.time-probe,
+.inherited-probe {
   position: absolute;
   visibility: hidden;
   pointer-events: none;
   white-space: pre;
   font-variant-numeric: tabular-nums;
+}
+.inherited-probe {
+  transition: font-family 1ms step-start allow-discrete;
+}
+.root[data-lux-fonts] :is(.region-host, .controls, .menu, .stats, .error, .ad-band, .rotate-hint, .spinner, .time-probe) {
+  font-family: var(--lux-typography-font_family-ui);
 }
 .seekbar {
   position: relative;
@@ -1006,6 +1015,10 @@ export class LuxPlayerElement extends HTMLElement {
   #timeObserver = null;
   #themeLayout = null;
   #themeSheet = null;
+  #themeFonts = new ThemeFonts();
+  #inheritedFontProbe = null;
+  #inheritedFont = "";
+  #stopInheritedFontWatch = null;
   #themeStage = null;
   #themeAnimator = null;
   #drawnIcons = new WeakMap();
@@ -1030,7 +1043,7 @@ export class LuxPlayerElement extends HTMLElement {
 
   adoptedCallback() {
     this.#adoptStyles();
-    this.#applyThemeTokens();
+    this.#loadThemeFonts();
   }
 
   connectedCallback() {
@@ -1049,6 +1062,8 @@ export class LuxPlayerElement extends HTMLElement {
     this.#applyAnimations();
     this.#glass?.resume();
     this.#applyLanguage();
+    this.#themeFonts.resume();
+    this.#applyThemeTokens();
     this.#syncPlayheadLoop();
     this.#render();
     this.#remeasureTimeCells();
@@ -1060,6 +1075,8 @@ export class LuxPlayerElement extends HTMLElement {
     this.#connected = false;
     this.#timeObserver?.disconnect();
     this.#timeObserver = null;
+    this.#syncInheritedFontWatch();
+    this.#themeFonts.suspend();
     this.#unwatchEnvironment();
     this.#themeAnimator?.stop();
     this.#cancelSeek();
@@ -1528,14 +1545,55 @@ export class LuxPlayerElement extends HTMLElement {
     ];
   }
 
+  #loadThemeFonts() {
+    this.#themeFonts.load(this.ownerDocument, this.#sections.theme_fonts?.fonts);
+    if (!this.#connected) {
+      this.#themeFonts.suspend();
+    }
+    this.#applyThemeTokens();
+  }
+
   #applyThemeTokens() {
     const style = this.#themeSheet.cssRules[0].style;
     style.cssText = "";
-    if (this.hasAttribute("page-tokens")) {
+    const families = this.#themeFonts.families;
+    const themed = !this.hasAttribute("page-tokens");
+    this.#root.toggleAttribute("data-lux-fonts", themed && families.size > 0);
+    this.#syncInheritedFontWatch();
+    if (!themed) {
       return;
     }
-    for (const [name, value] of tokenProperties(this.#sections.theme_tokens?.tokens)) {
+    this.#inheritedFont = families.size > 0 && this.isConnected
+      ? this.ownerDocument.defaultView?.getComputedStyle(this).fontFamily ?? "" : "";
+    const fontOptions = { families, inherited: this.#inheritedFont };
+    for (const [name, value] of tokenProperties(this.#sections.theme_tokens?.tokens, fontOptions)) {
       style.setProperty(name, value);
+    }
+  }
+
+  #syncInheritedFontWatch() {
+    const view = this.ownerDocument.defaultView;
+    const needed = this.#connected && this.#root.hasAttribute("data-lux-fonts")
+      && view !== null && !view.CSS.supports("transition-behavior", "allow-discrete");
+    if (!needed) {
+      this.#stopInheritedFontWatch?.();
+      this.#stopInheritedFontWatch = null;
+    } else if (this.#stopInheritedFontWatch === null) {
+      const update = () => {
+        if (view.getComputedStyle(this).fontFamily !== this.#inheritedFont) {
+          this.#applyThemeTokens();
+        }
+      };
+      const mutations = new view.MutationObserver(update);
+      for (let node = this; node !== null; node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host ?? null) {
+        mutations.observe(node, { attributes: true });
+      }
+      const resize = new view.ResizeObserver(update);
+      resize.observe(this.#inheritedFontProbe);
+      this.#stopInheritedFontWatch = () => {
+        mutations.disconnect();
+        resize.disconnect();
+      };
     }
   }
 
@@ -1993,7 +2051,7 @@ export class LuxPlayerElement extends HTMLElement {
     }
     this.#controlNodes.clear();
     this.#applyThemeLayout();
-    this.#applyThemeTokens();
+    this.#loadThemeFonts();
     this.#applySurfaces();
     this.#redrawIcons();
     this.#menuKey = "";
@@ -2105,7 +2163,13 @@ export class LuxPlayerElement extends HTMLElement {
     this.#frame = frame;
     this.#timeProbe = element("span", { class: "time-probe", "aria-hidden": "true" },
       [..."0123456789"].map((digit) => element("span", {}, [digit])));
-    root.append(this.#timeProbe);
+    this.#inheritedFontProbe = element("span", { class: "inherited-probe", "aria-hidden": "true" }, ["mmmmmmmmlli0123456789"]);
+    this.#inheritedFontProbe.addEventListener("transitionrun", (event) => {
+      if (event.propertyName === "font-family" && this.#root.hasAttribute("data-lux-fonts")) {
+        this.#applyThemeTokens();
+      }
+    });
+    root.append(this.#timeProbe, this.#inheritedFontProbe);
     this.#parts = {
       video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, adContainer, stats, statsButton, pipButton,
       rotateHint, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, politeLive,
@@ -2245,7 +2309,9 @@ export class LuxPlayerElement extends HTMLElement {
     if (dirty.has("size")) {
       this.#applySize();
     }
-    if (dirty.has("theme_tokens")) {
+    if (dirty.has("theme_fonts")) {
+      this.#loadThemeFonts();
+    } else if (dirty.has("theme_tokens")) {
       this.#applyThemeTokens();
     }
     if (dirty.has("theme_icons")) {
