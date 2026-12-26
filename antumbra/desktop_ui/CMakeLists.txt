@@ -38,6 +38,7 @@ add_library(antumbra_desktop_ui STATIC
   text_wrap.cc
   theme_animator.cc
   vector_pose.cc
+  video_effects.cc
   window_sizing.cc
   "${_font_source}")
 add_library(lux::desktop_ui ALIAS antumbra_desktop_ui)
@@ -71,6 +72,12 @@ target_link_libraries(antumbra_desktop_ui
     SheenBidi::SheenBidi
     harfbuzz::harfbuzz
     absl::strings)
+if(LUX_THEME_RUNTIME_LOADER)
+  target_sources(antumbra_desktop_ui PRIVATE runtime_window_theme_store.cc)
+  target_link_libraries(antumbra_desktop_ui PRIVATE umbra::theme)
+else()
+  target_sources(antumbra_desktop_ui PRIVATE window_theme_store.cc)
+endif()
 if(LUX_BUILD_ADS)
   target_sources(antumbra_desktop_ui PRIVATE desktop_ad_session.cc)
   target_compile_definitions(antumbra_desktop_ui PRIVATE LUX_DESKTOP_ADS)

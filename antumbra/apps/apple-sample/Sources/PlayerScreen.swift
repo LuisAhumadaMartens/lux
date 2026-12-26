@@ -13,7 +13,6 @@ struct PlayerScreen: View {
     @State private var session: PlaybackSession?
     @State private var failure = ""
     @State private var showsStatistics = false
-    @State private var fullscreen = false
 
     @Environment(\.dismiss) private var dismiss
 
@@ -21,14 +20,15 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let session {
-                LuxVideoView(player: session.player)
-                    .ignoresSafeArea()
-                LuxPlayerControls(model: session.model, icons: icons, density: session.density, remote: session.remote)
+                LuxPlayerView(
+                    player: session.player, model: session.model, icons: icons, density: session.density,
+                    remote: session.remote)
+                .ignoresSafeArea()
                 if showsStatistics, let statistics = session.statistics {
                     StatisticsOverlay(statistics: statistics)
                 }
                 if options.report {
-                    reportLabel(session.report.json)
+                    reportLabel(session)
                 }
             } else if !failure.isEmpty {
                 Text(failure)
@@ -45,16 +45,16 @@ struct PlayerScreen: View {
         }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(fullscreen ? .hidden : .visible, for: .navigationBar)
-        .statusBarHidden(fullscreen)
         #endif
         .onAppear(perform: open)
         .onDisappear(perform: close)
     }
 
-    private func reportLabel(_ json: String) -> some View {
-        VStack {
-            Text(json)
+    private func reportLabel(_ session: PlaybackSession) -> some View {
+        var report = session.report
+        report.scrubPreview = session.model.viewModel.seekBar.scrub != nil
+        return VStack {
+            Text(report.json)
                 .font(.caption2)
                 .foregroundStyle(.white)
                 .lineLimit(3)
@@ -86,9 +86,6 @@ struct PlayerScreen: View {
 
     private func handle(_ effect: LuxUIEffect) {
         switch effect {
-        case .requestPresentation(let presentation):
-            fullscreen = presentation == .fullscreen
-            session?.model.notifyPresentation(fullscreen ? .fullscreen : .inline)
         case .backToApp:
             dismiss()
         default:

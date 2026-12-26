@@ -336,12 +336,12 @@ void DashTextLoader::DeliverMp4(const Request& request,
       static_cast<void>(LoadDashStppSample(
           *config_.track, sample,
           demuxer.ContainerTimestamp(sample.track_id, sample.pts),
-          request.timing));
+          request.timing, config_.parse));
     } else if (stream->codec_string == "wvtt") {
       wvtt.push_back(sample);
     }
   }
-  LoadDashWvttSamples(*config_.track, wvtt, request.timing);
+  LoadDashWvttSamples(*config_.track, wvtt, request.timing, config_.parse);
 }
 
 bool DashTextLoader::Paused() const {

@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import {
-  browserTypes, checkDashSeekEvidence, chromium, createFixtureServer, firefox, fixtures, repositoryRoot, skip,
-  skipWebBrowser, webkit,
+  browserTypes, checkDashSeekEvidence, chromium, createFixtureServer, firefox, fixtures, isGStreamerWebKit,
+  repositoryRoot, skip, skipWebBrowser, webkit,
 }
   from "./mse-browser-fixture.mjs";
 
@@ -45,7 +45,7 @@ for (const browserType of [firefox, webkit]) {
 const heldMarginSeconds = 0.5;
 
 async function seekThroughDash(browserType) {
-  const keepsRunningTimeAcrossRemoval = browserType.name() === "webkit" && process.platform === "linux";
+  const keepsRunningTimeAcrossRemoval = isGStreamerWebKit(browserType);
   const { server, origin } = await createFixtureServer();
   let browser;
   try {
@@ -91,10 +91,13 @@ async function seekThroughDash(browserType) {
         const poll = () => {
           if (predicate()) resolve();
           else if (player.error || video.error || performance.now() > deadline) {
+            collect();
             reject(new Error(`${label}: ${JSON.stringify({
               playerTime: player.currentTime, elementTime: video.currentTime,
               playerError: player.error?.message, elementError: video.error?.message,
               seeking: player.seeking, readyState: video.readyState,
+              playerPaused: player.paused, elementPaused: video.paused, elementSeeking: video.seeking,
+              buffered: bufferedRanges(), lastEvents: mediaEvents.slice(-16),
             })}`));
           } else setTimeout(poll, 10);
         };
@@ -103,15 +106,21 @@ async function seekThroughDash(browserType) {
       const lines = [];
       let readLines = 0;
       let lastTicket = 1;
+      let seekedTicket = 1;
       const presentations = new Map();
+      const mediaEvents = [];
       let latestPresentation;
+      let latestAfterSeeked;
       const collect = () => {
         lines.push(...recorder.lines());
         while (readLines < lines.length) {
           const record = JSON.parse(lines[readLines++]);
           if (record.kind === "seek") lastTicket = record.ticket;
+          if (record.kind === "media_event") mediaEvents.push(`${record.event}@${record.current_time_us}`);
+          if (record.kind === "media_event" && record.event === "seeked") seekedTicket = lastTicket;
           if (record.kind === "video_presented") {
             latestPresentation = record;
+            if (record.ticket === seekedTicket) latestAfterSeeked = record;
             if (!presentations.has(record.ticket)) presentations.set(record.ticket, record);
           }
         }
@@ -132,8 +141,8 @@ async function seekThroughDash(browserType) {
       };
       const waitForPlaybackAfter = (seek) => until(() => {
         collect();
-        return latestPresentation?.ticket === seek.first.ticket &&
-          latestPresentation.pts_us >= (seek.target + 0.12) * 1e6;
+        return latestAfterSeeked?.ticket === seek.first.ticket &&
+          latestAfterSeeked.pts_us >= (seek.target + 0.12) * 1e6;
       }, `presented frames after seek to ${seek.target}`);
       const seek = async (...targets) => {
         collect();
@@ -249,13 +258,20 @@ async function seekThroughDash(browserType) {
     }
     assert.deepEqual(result.completedSeekEvents, Array.from({ length: 5 }, () => ["seeking", "seeked"]).flat());
     assert.ok(result.restartedAt < 0.5, `restart at ${result.restartedAt}`);
-    const nativeSeeks = result.evidence.map((line) => JSON.parse(line)).filter((record) => record.kind === "seek");
+    const records = result.evidence.map((line) => JSON.parse(line));
+    const nativeSeeks = records.filter((record) => record.kind === "seek");
     const targets = [result.forward, result.backward, result.paused, result.burst, result.end];
     assert.equal(nativeSeeks.length, targets.length, JSON.stringify(nativeSeeks));
     for (const [index, record] of nativeSeeks.entries()) {
       assert.ok(Math.abs(record.target_us / 1e6 - targets[index].target) <= result.frame, JSON.stringify(record));
+      if (keepsRunningTimeAcrossRemoval && held(targets[index])) continue;
+      const completion = records.slice(records.indexOf(record) + 1).find((later) =>
+        later.kind === "seek" || (later.kind === "media_event" && later.event === "seeked"));
+      const diagnostic = JSON.stringify({ seek: record, completion });
+      assert.equal(completion?.event, "seeked", diagnostic);
+      assert.ok(Math.abs(completion.current_time_us - record.target_us) <= 2 * result.frame * 1e6, diagnostic);
     }
-    await checkDashSeekEvidence(result.evidence);
+    await checkDashSeekEvidence(result.evidence, browserType);
   } finally {
     if (browser !== undefined) {
       await browser.close();

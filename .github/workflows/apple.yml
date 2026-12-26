@@ -25,6 +25,7 @@ on:
       - penumbra/interface/**
       - test/api_conformance/ad_timelines/**
       - test/api_conformance/traces/**
+      - test/conformance/manifest.yaml
       - test/conformance_driver/**
       - test/fixtures/apple_sample/**
       - test/penumbra_conformance/**
@@ -214,6 +215,10 @@ jobs:
         run: |
           python3 tools/apple/sample_app.py check
           python3 -m unittest discover -s tools/apple -p 'test_sample_app.py'
+      - name: Check the Apple conformance set
+        run: |
+          python3 tools/apple/conformance.py check
+          python3 -m unittest discover -s tools/apple -p 'test_conformance.py'
 
   simulator:
     needs: [gate, apple-xcframework, simulator-matrix]
@@ -291,7 +296,7 @@ jobs:
           trap 'xcrun simctl delete "$udid" || true' EXIT
           xcodebuild test -project antumbra/apps/apple-sample/LuxSample.xcodeproj -scheme LuxSample \
             -destination "platform=${{ matrix.platform }},id=$udid" -parallel-testing-enabled NO \
-            ARCHS=arm64 \
+            ARCHS=arm64 -skip-testing:LuxSampleUITests/ConformanceTests \
             -resultBundlePath "$GITHUB_WORKSPACE/build/apple/results/Sample.xcresult" \
             -derivedDataPath "$GITHUB_WORKSPACE/build/apple/DerivedData-Sample" \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
@@ -308,6 +313,32 @@ jobs:
           path: build/apple/results/LuxSample.app.zip
           retention-days: 14
           if-no-files-found: error
+      - name: Run the Apple conformance set
+        if: >-
+          !cancelled() && steps.select.outcome == 'success' && matrix.sanitizer == 'none' &&
+          matrix.runtime == 'latest' && matrix.device != 'Apple TV'
+        env:
+          RUNTIME_ID: ${{ steps.select.outputs.runtime_id }}
+          DEVICE_TYPE: ${{ steps.select.outputs.device_type }}
+        run: |
+          set -euo pipefail
+          python3 tools/apple/sample_app.py prepare
+          udid=$(xcrun simctl create "Lux conformance" "$DEVICE_TYPE" "$RUNTIME_ID")
+          trap 'xcrun simctl delete "$udid" || true' EXIT
+          mkdir -p build/apple/results
+          xcodebuild test -project antumbra/apps/apple-sample/LuxSample.xcodeproj -scheme LuxSample \
+            -destination "platform=${{ matrix.platform }},id=$udid" -parallel-testing-enabled NO \
+            ARCHS=arm64 -only-testing:LuxSampleUITests/ConformanceTests \
+            -resultBundlePath "$GITHUB_WORKSPACE/build/apple/results/Conformance.xcresult" \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/apple/DerivedData-Sample" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 180 || echo "::warning::xcodebuild reported failures."
+          python3 tools/apple/conformance.py report \
+            --xcresult build/apple/results/Conformance.xcresult \
+            --output build/apple/results/conformance.json \
+            --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --toolchain "$(xcodebuild -version | head -n 1)" \
+            --artefact "apple-results-$DEVICE-$RUNTIME-$SANITIZER"
       - name: Convert XCTest results to JUnit
         if: always()
         run: |
@@ -331,6 +362,7 @@ jobs:
             build/apple/results/*.xcresult
             build/apple/results/junit.xml
             build/apple/results/sample-junit.xml
+            build/apple/results/conformance.json
           if-no-files-found: error
           retention-days: 14
 

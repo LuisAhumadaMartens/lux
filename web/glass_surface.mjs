@@ -254,7 +254,8 @@ export class GlassSurfaces {
       }
       layer.append(child);
     }
-    node.prepend(layer);
+    const host = node.querySelector(":scope > .region-backdrop") ?? node;
+    host.prepend(layer);
     node.setAttribute("data-glass", "");
     region.layer = layer;
   }

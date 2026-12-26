@@ -1441,9 +1441,23 @@ TEST_F(SourceRouterTest, TheDefaultDashUtcTimingUrlSettingSuppliesTheClock) {
                   .ok());
   auto load = OpenManifest(LiveMpd(), "https://example.test/live.mpd", "https",
                            {}, store.TakeSnapshot());
-  ASSERT_FALSE(transport_->Requests().empty());
+  ASSERT_FALSE(load.sink->error.has_value());
+  ASSERT_EQ(transport_->Requests().size(), 1U);
   EXPECT_EQ(transport_->Requests().front()->request.url,
             "https://time.example.test/now");
+  const std::string time = "1970-01-01T00:00:09Z";
+  transport_->Respond(0, 200, {});
+  transport_->Chunk(0, std::vector<uint8_t>(time.begin(), time.end()));
+  transport_->Complete(0, 200, time.size());
+  environment_.RunUntilIdle();
+
+  ASSERT_FALSE(load.sink->error.has_value());
+  const auto& requests = transport_->Requests();
+  const auto first_media = std::ranges::find_if(
+      requests,
+      [](const auto& entry) { return entry->request.url.ends_with(".m4s"); });
+  ASSERT_NE(first_media, requests.end());
+  EXPECT_EQ((*first_media)->request.url, "https://example.test/2.m4s");
   CloseManifest(load);
 }
 

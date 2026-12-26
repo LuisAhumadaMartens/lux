@@ -7,42 +7,17 @@
 #include "absl/strings/str_cat.h"
 #include "json_access.h"
 #include "manifest_internal.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/base/json.h"
 #include "umbra/theme/contract.h"
+#include "umbra/theme/effect_names.h"
 
 namespace umbra::theme {
 namespace {
 
 constexpr size_t kMaxStacks = 16;
-constexpr size_t kMaxEffectParameters = 16;
 constexpr std::string_view kEffect = "effect";
 constexpr std::string_view kFillFilter = "ui.video.fill.filter";
-
-bool IsEffectName(std::string_view text) {
-  if (text.size() > 128) {
-    return false;
-  }
-  size_t segments = 0;
-  size_t start = 0;
-  while (start <= text.size()) {
-    const size_t end = std::min(text.find('.', start), text.size());
-    const std::string_view segment = text.substr(start, end - start);
-    if (segment.empty() || segment.front() < 'a' || segment.front() > 'z') {
-      return false;
-    }
-    const bool allow_underscore = segments != 0;
-    if (!std::ranges::all_of(segment, [allow_underscore](char value) {
-          return (value >= 'a' && value <= 'z') ||
-                 (value >= '0' && value <= '9') ||
-                 (allow_underscore && value == '_');
-        })) {
-      return false;
-    }
-    ++segments;
-    start = end + 1;
-  }
-  return segments >= 3 && segments <= 8;
-}
 
 class StackChecker {
  public:
@@ -104,10 +79,11 @@ class StackChecker {
     }
     if (const base::JsonValue* parameters = Member(*object, "parameters")) {
       const base::JsonValue::Object* values = AsObject(parameters);
-      bool valid = values != nullptr && values->size() <= kMaxEffectParameters;
+      bool valid = values != nullptr &&
+                   values->size() <= penumbra::kMaxVideoFilterEffectParameters;
       if (valid) {
         for (const base::JsonMember& entry : *values) {
-          valid = valid && IsThemeName(entry.key) &&
+          valid = valid && IsEffectParameterName(entry.key) &&
                   AsNumber(&entry.value).has_value();
         }
       }

@@ -524,6 +524,85 @@ class FirstFrameAfterSeekTest(unittest.TestCase):
         self.assertIn("has no stamp", outcome.message)
         self.assertEqual(outcome.lines, (3, 7))
 
+    def test_an_old_frame_after_seeked_fails_by_default(self):
+        lines = self.browser_seek(
+            event(2020, "seeked", 5_000_000),
+            presented(2030, 2, 41, counted=11),
+            presented(2040, 2, 150, counted=12))
+        outcome = self.check(lines, video={"frames": 300})
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("the first frame is 41", outcome.message)
+
+    def test_an_allowed_old_frame_after_seeked_does_not_count(self):
+        lines = self.browser_seek(
+            event(2020, "seeked", 5_000_000),
+            presented(2030, 2, 41, counted=11),
+            presented(2040, 2, 150, counted=12),
+            presented(2050, 2, 151, counted=13))
+        outcome = self.check(lines, video={"frames": 300},
+                             allow={"old_frames_after_seeked": 1})
+        self.assertEqual(outcome.status, evidence.PASSED)
+        self.assertIn("1 frames of the old position", outcome.message)
+
+    def test_an_allowed_old_frame_after_a_backward_seek_does_not_count(self):
+        lines = self.browser_seek(
+            event(2020, "seeked", 1_000_000),
+            presented(2030, 2, 41, counted=11),
+            presented(2040, 2, 31, counted=13),
+            target=1_000_000)
+        outcome = self.check(lines, video={"frames": 300},
+                             allow={"old_frames_after_seeked": 1})
+        self.assertEqual(outcome.status, evidence.PASSED)
+
+    def test_the_allowance_is_only_for_the_frame_after_the_last_old_one(self):
+        lines = self.browser_seek(
+            event(2020, "seeked", 5_000_000),
+            presented(2030, 2, 43, counted=11),
+            presented(2040, 2, 150, counted=12))
+        outcome = self.check(lines, video={"frames": 300},
+                             allow={"old_frames_after_seeked": 1})
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("the first frame is 43", outcome.message)
+
+    def test_more_old_frames_than_the_allowance_fail(self):
+        lines = self.browser_seek(
+            event(2020, "seeked", 5_000_000),
+            presented(2030, 2, 41, counted=11),
+            presented(2040, 2, 42, counted=12),
+            presented(2050, 2, 150, counted=13))
+        outcome = self.check(lines, video={"frames": 300},
+                             allow={"old_frames_after_seeked": 1})
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("the first frame is 42", outcome.message)
+
+    def test_an_allowed_old_frame_does_not_excuse_a_late_frame(self):
+        lines = self.browser_seek(
+            event(2020, "seeked", 5_000_000),
+            presented(2030, 2, 41, counted=11),
+            presented(2040, 2, 152, counted=12))
+        outcome = self.check(lines, video={"frames": 300},
+                             allow={"old_frames_after_seeked": 1})
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("the first frame is 152", outcome.message)
+
+    def test_a_seek_that_paints_only_an_allowed_old_frame_presented_none(self):
+        lines = self.browser_seek(
+            event(2020, "seeked", 5_000_000),
+            presented(2030, 2, 41, counted=11))
+        outcome = self.check(lines, video={"frames": 300},
+                             allow={"old_frames_after_seeked": 1})
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("presented no frame", outcome.message)
+
+    def test_the_allowance_does_not_apply_without_seeking_events(self):
+        lines = [presented(1500, 1, 40, counted=10), seek(2000, 2, 5_000_000),
+                 presented(2030, 2, 41, counted=11),
+                 presented(2040, 2, 150, counted=12)]
+        outcome = self.check(lines, video={"frames": 300},
+                             allow={"old_frames_after_seeked": 1})
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("the first frame is 41", outcome.message)
+
     def test_a_last_seek_that_paints_only_before_seeked_fails(self):
         lines = self.browser_seek(
             presented(2010, 2, 41, counted=11), event(2020, "seeked", 5_000_000))

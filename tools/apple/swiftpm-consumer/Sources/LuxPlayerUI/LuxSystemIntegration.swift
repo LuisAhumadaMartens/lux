@@ -27,7 +27,7 @@ extension LuxUIModel {
         return presentation == .inline
     }
 
-    private static let pictureInPicturePresentation = "picture_in_picture"
+    static let pictureInPicturePresentation = "picture_in_picture"
 }
 
 public struct LuxRoutePickerView: UIViewRepresentable {

@@ -40,7 +40,7 @@ load on every port that does not decode it yet.
 
 ## Decision
 
-`penumbra::CodecId` gains `kPcm` and `kAlac`, and `penumbra::kApiVersion` becomes 39.
+`penumbra::CodecId` gains `kPcm` and `kAlac`, and `penumbra::kApiVersion` becomes 40.
 
 - **PCM is canonical at the boundary.** A `kPcm` sample holds whole frames of interleaved little-endian samples in
   the format named by `AudioInfo::sample_format`, which is `kU8`, `kS16`, `kS32` or `kF32` and nothing else.

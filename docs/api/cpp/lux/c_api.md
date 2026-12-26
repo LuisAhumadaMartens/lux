@@ -2200,7 +2200,8 @@ A selection happens in `lux_ui_create` and whenever `ui.theme.id`, `ui.theme.opt
 while the player has a UI. The report is an object with `operation` (`registration` or `selection`), `applied` (whether
 this operation attached the theme to the UI), `id` and `diagnostics`, an array of objects with `severity`, `rule`,
 `file`, `member` and `message`. A registration adds `registered` and `version`. A selection that fails keeps the
-previous theme.
+previous theme. A bundle that is refused for its version or its publisher still gives its `id` and `version`, and a
+bundle that is refused before its manifest is read gives neither.
 
 `json_size` holds the capacity on entry and receives the number of bytes of the report, which is zero before the first
 registration or selection. The text is not null-terminated. Returns `LUX_STATUS_BUFFER_TOO_SMALL` when the capacity is

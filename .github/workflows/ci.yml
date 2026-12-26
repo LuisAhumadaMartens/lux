@@ -52,6 +52,7 @@ jobs:
       shaders: ${{ steps.classify.outputs.shaders }}
       parser_perf: ${{ steps.classify.outputs.parser_perf }}
       gcc: ${{ steps.classify.outputs.gcc }}
+      desktop_pressure: ${{ steps.classify.outputs.desktop_pressure }}
       llvm_major: ${{ steps.llvm.outputs.major }}
     steps:
       - name: Check out
@@ -534,6 +535,19 @@ jobs:
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/player-element-theme-a11y.browser.test.mjs
+      - name: Test theme animations in Chromium and WebKit
+        if: env.WASM_CONFORMANCE == 'true'
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+        run: |
+          status=0
+          for browser in chromium webkit; do
+            echo "::group::Theme animations in $browser"
+            LUX_BROWSER="$browser" node --test scripts/theme-animation.browser.test.mjs || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
       - name: Test the demo with the built engine in headless Chromium
         if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
@@ -1302,6 +1316,9 @@ jobs:
         run: cmake --preset debug
       - name: Build debug
         run: cmake --build --preset debug -- -k 0
+      - name: Check the desktop pressure reader
+        if: needs.changes.outputs.desktop_pressure == 'true'
+        run: ctest --preset debug -R '^desktop_pressure_reader_test\.' --no-tests=error
       - name: Check generated shaders
         run: ctest --preset debug -R '^shader_outputs_match_sources$' --no-tests=error --output-on-failure
       - name: Upload regenerated shaders
@@ -1516,6 +1533,20 @@ jobs:
               conformance.evidence.stamped-ladder-separate-hls-fmp4.manual_quality_switch_near_end \
               conformance.evidence.stamped-audio-languages-dash.select_audio
           fi
+      - name: Play FFmpeg multicast MPEG-TS
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.id != 'linux-clang'
+        env:
+          LUX_RUN_FFMPEG_MULTICAST: "1"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo ip route add 239.255.42.0/24 dev lo src 127.0.0.1
+          else
+            sudo route -n add -net 239.255.42.0/24 -interface lo0
+          fi
+          ctest --preset debug -R '^lux_cli_udp_ffmpeg_multicast$' --no-tests=error \
+            --output-junit "$RUNNER_TEMP/reports/junit/ffmpeg-multicast.xml"
+          python3 tools/ci/check_required_ctest_results.py "$RUNNER_TEMP/reports/junit/ffmpeg-multicast.xml" \
+            lux_cli_udp_ffmpeg_multicast
       - name: Play DASH addressing and live period vectors
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.id == 'linux-gcc'
         env:
@@ -1882,7 +1913,9 @@ jobs:
   windows:
     name: Windows x64 clang-cl 22 MSVC STL
     needs: changes
-    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
+    if: |
+      (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true') ||
+      needs.changes.outputs.desktop_pressure == 'true'
     runs-on: windows-2025-vs2026
     timeout-minutes: 180
     env:
@@ -1952,24 +1985,37 @@ jobs:
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.bat -disableMetrics
       - name: Install every manifest feature for the Windows triplet
+        if: needs.changes.outputs.full_ci == 'true'
         run: |
           ../vcpkg/vcpkg install --triplet="$TRIPLET" \
             --overlay-triplets=cmake/triplets \
             --x-feature=desktop --x-feature=tests --x-no-default-features \
             --x-install-root=build/vcpkg-all --no-print-usage
       - name: Verify the dav1d Meson compiler
+        if: needs.changes.outputs.full_ci == 'true'
         run: grep -E "^c = .*clang-cl[.]exe" "../vcpkg/buildtrees/dav1d/meson-$TRIPLET-rel.log"
       - name: Configure debug
         run: cmake --preset windows-debug
+      - name: Build and test the desktop pressure reader
+        if: needs.changes.outputs.full_ci == 'false'
+        run: |
+          cmake --build --preset windows-debug --target desktop_pressure_reader_test
+          ctest --preset windows-debug -R '^desktop_pressure_reader_test\.' \
+            --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
       - name: Build debug
+        if: needs.changes.outputs.full_ci == 'true'
         run: cmake --build --preset windows-debug
       - name: Test debug
+        if: needs.changes.outputs.full_ci == 'true'
         run: ctest --preset windows-debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
       - name: Configure release
+        if: needs.changes.outputs.full_ci == 'true'
         run: cmake --preset windows-release
       - name: Build release
+        if: needs.changes.outputs.full_ci == 'true'
         run: cmake --build --preset windows-release
       - name: Test release
+        if: needs.changes.outputs.full_ci == 'true'
         run: ctest --preset windows-release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
       - name: Summarize
         if: always()

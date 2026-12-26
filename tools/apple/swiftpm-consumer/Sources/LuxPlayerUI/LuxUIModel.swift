@@ -10,6 +10,7 @@ public final class LuxUIModel {
     public private(set) var failure: LuxError?
     public internal(set) var controlBarHeight: CGFloat = 0
     public var effectHandler: ((LuxUIEffect) -> Void)?
+    @ObservationIgnored weak var presentationHost: (any LuxPresentationHost)?
     @ObservationIgnored public let messages: LuxUIMessages
     @ObservationIgnored private let ui: LuxUI
     @ObservationIgnored private var observer: UUID?
@@ -94,7 +95,35 @@ public final class LuxUIModel {
 
     private func drainEffects() {
         while let effect = try? ui.pollEffect() {
-            effectHandler?(effect)
+            deliver(effect)
         }
     }
+
+    func deliver(_ effect: LuxUIEffect) {
+        if let presentationHost {
+            switch effect {
+            case .requestPresentation(let presentation) where presentation != .pictureInPicture:
+                let inPictureInPicture = viewModel.modes.presentation == LuxUIModel.pictureInPicturePresentation
+                if inPictureInPicture, presentation == .inline, !presentationHost.isFullscreen {
+                    break
+                }
+                presentationHost.present(presentation)
+                if !inPictureInPicture {
+                    return
+                }
+            case .backToApp where presentationHost.isFullscreen:
+                presentationHost.present(.inline)
+                return
+            default:
+                break
+            }
+        }
+        effectHandler?(effect)
+    }
+}
+
+@MainActor
+protocol LuxPresentationHost: AnyObject {
+    var isFullscreen: Bool { get }
+    func present(_ presentation: LuxUIPresentation)
 }

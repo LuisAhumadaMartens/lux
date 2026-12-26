@@ -588,6 +588,25 @@ test("a custom control is shown with its label and activates through ACTIVATE_CU
   });
 });
 
+test("the element registers a video effect and says why it refuses one", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    assert.deepEqual(await fixture(page, ({ element }) => {
+      const fragment = "#version 300 es\nprecision highp float;\nout vec4 colour;\nvoid main() { colour = vec4(1.0); }";
+      const effect = { name: "cat.lux.effect.glow", fragment, parameters: [{ name: "strength", value: 0.5 }] };
+      return [
+        element.registerVideoEffect(effect),
+        element.registerVideoEffect({ ...effect, blur: true }),
+        element.registerVideoEffect({ ...effect, name: "glow" }),
+        element.registerVideoEffect({ ...effect, parameters: [{ name: "strength" }, { name: "strength" }] }),
+        element.registerVideoEffect({ ...effect, passes: 2 }),
+        element.registerVideoEffect({ ...effect, fragment: "" }),
+        element.registerVideoEffect(null),
+      ];
+    }), ["registered", "registered", "invalid_name", "invalid_parameters", "unsupported_passes", "missing_shader",
+      "invalid_name"]);
+  });
+});
+
 test("a control registered on the element reaches every UI and draws its slotted content", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     assert.equal(await fixture(page, ({ element }) => element.registerControl({ name: "share", labelKey: "control.share", slot: "trailing" })), 64);
@@ -1390,6 +1409,41 @@ test("the statistics overlay lists engine statistics and integrator extras", asy
   });
 });
 
+test("loading and buffering are spoken the same with reduced motion", async () => {
+  await withPlayer({ reducedMotion: "no-preference" }, { settings: defaults, state: playing }, async (page) => {
+    await fixture(page, ({ ui }) => {
+      ui.reportContexts = (contexts) => ui.calls.push(["contexts", contexts.motion]);
+    });
+    const listen = async (first) => {
+      await fixture(page, ({ element }) => {
+        for (const region of element.shadowRoot.querySelectorAll("[aria-live]")) region.textContent = "";
+      });
+      const heard = [];
+      const steps = [["loading", true], ["playing", false], ["buffering", true], ["playing", false]];
+      for (const [index, [phase, spinner]] of steps.entries()) {
+        const queue = index === 1 ? [{ sequence: first, key: "announce.play", args: {}, politeness: "polite" }] : [];
+        await update(page, { modes: { phase, spinner }, announcements: { queue } });
+        const indicator = page.locator("lux-player [part=spinner]");
+        heard.push({
+          tree: await page.locator("lux-player").ariaSnapshot(),
+          indicated: await indicator.isVisible(),
+          busy: await indicator.getAttribute("aria-busy"),
+          polite: await text(page, "[aria-live=polite]"),
+          assertive: await text(page, "[aria-live=assertive]"),
+        });
+      }
+      return heard;
+    };
+    const full = await listen(1);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "contexts" && call[1] === "reduced"));
+    const reduced = await listen(2);
+    assert.deepEqual(full.map((step) => [step.indicated, step.busy]), [[true, "true"], [false, "false"], [true, "true"], [false, "false"]]);
+    assert.equal(full[1].polite, "Playing");
+    assert.deepEqual(reduced, full);
+  });
+});
+
 test("the spinner and the error panel come from the modes section", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     const spinner = page.locator("lux-player [part=spinner]");
@@ -1834,6 +1888,9 @@ test("pseudo-fullscreen covers the viewport in the top layer, keeps the controls
     assert.equal(await fixture(page, ({ element }) => element.shadowRoot.querySelector(".frame").open), true);
     assert.equal(await fixture(page, ({ element }) => element.shadowRoot.querySelector(".frame").matches(":modal")), true);
     assert.equal(await fixture(page, ({ element }) => element.shadowRoot.querySelector(".frame").getAttribute("role")), "dialog");
+    const label = await fixture(page, ({ element }) => element.shadowRoot.querySelector('[part="root"]').getAttribute("aria-label"));
+    assert.ok(label);
+    assert.equal(await page.getByRole("dialog", { name: label, exact: true }).count(), 1);
     assert.equal(await page.evaluate(() => document.documentElement.style.overflow), "hidden");
     assert.deepEqual(await frameBox(page), { x: 0, y: 0, ...(await viewportSize(page)) });
     const resize = (await page.evaluate(() => globalThis.resizes))[0];
@@ -1849,6 +1906,7 @@ test("pseudo-fullscreen covers the viewport in the top layer, keeps the controls
     assert.equal((await page.evaluate(() => globalThis.resizes))[1].width, 640);
     assert.deepEqual(await reported(page), ["FULLSCREEN", "INLINE"]);
     assert.equal(await fixture(page, ({ element }) => element.shadowRoot.querySelector(".frame").getAttribute("role")), "presentation");
+    assert.equal(await page.getByRole("dialog").count(), 0);
   });
 });
 

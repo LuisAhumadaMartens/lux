@@ -132,6 +132,22 @@ test("the playground loads its engine and checks a theme under its policy", { sk
   assert.deepEqual({ violations, errors }, { violations: [], errors: [] });
 });
 
+test("the published demo starts and lists themes in each language", { skip }, async () => {
+  const { context, page, violations, errors } = await watched();
+  try {
+    for (const [path, label] of [["demo/", "Theme"], ["es/demo/", "Diseño"], ["ca/demo/", "Tema"]]) {
+      await page.goto(`${origin}/${path}`);
+      const themes = page.getByRole("combobox", { name: label, exact: true });
+      await themes.waitFor({ timeout: 5_000 });
+      await page.locator("html[data-demo=ready]").waitFor({ timeout: 15_000 });
+      assert.ok(await themes.locator("option").count() > 1, path);
+    }
+    assert.deepEqual({ violations, errors }, { violations: [], errors: [] });
+  } finally {
+    await context.close();
+  }
+});
+
 test("website pages load the compressed font", { skip }, async () => {
   const { context, page, violations } = await watched();
   const fonts = [];

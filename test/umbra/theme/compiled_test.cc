@@ -16,6 +16,7 @@
 #include "absl/strings/str_cat.h"
 #include "gtest/gtest.h"
 #include "manifest_test_support.h"
+#include "penumbra/interface/port_types.h"
 #include "theme_test_support.h"
 #include "umbra/theme/colour.h"
 #include "umbra/theme/compiler.h"
@@ -234,6 +235,35 @@ TEST_F(CompiledThemeTest, EveryOptionAndPaletteMatchesTheResolver) {
     ASSERT_FALSE(filters.empty());
     EXPECT_EQ(wide->AmbientFilters(), filters) << entries.front();
   }
+}
+
+TEST_F(CompiledThemeTest, AnAmbientEffectSurvivesCompilation) {
+  Edit(manifest_, "set", "/filters/ambient",
+       Parse(R"([{"op":"effect","name":"cat.lux.effect.glow",)"
+             R"("parameters":{"spread":2,"amount":0.5},)"
+             R"("fallback":[{"op":"blur","radius_percent":6},)"
+             R"({"op":"saturate","amount":1.4}]}])"));
+  const std::string data = Compiled();
+  const std::unique_ptr<ThemeFeed> feed = Open(data, {});
+  ASSERT_NE(feed, nullptr) << Describe(diagnostics_);
+  const auto ambient = feed->AmbientFilters().find("ambient");
+  ASSERT_NE(ambient, feed->AmbientFilters().end());
+  EXPECT_FLOAT_EQ(ambient->second.blur_percent, 6.0F);
+  EXPECT_EQ(ambient->second.operation_count, 1);
+  EXPECT_EQ(ambient->second.effect,
+            (penumbra::VideoFilterEffect{
+                .name = "cat.lux.effect.glow",
+                .parameters = {{.name = "amount", .value = 0.5F},
+                               {.name = "spread", .value = 2.0F}}}));
+
+  const std::unique_ptr<ThemeResolver> resolver = Resolver();
+  ASSERT_NE(resolver, nullptr);
+  const std::shared_ptr<const ResolvedTheme> resolved =
+      resolver->Resolve(Selection{}, diagnostics_);
+  ASSERT_NE(resolved, nullptr) << Describe(diagnostics_);
+  EXPECT_EQ(ToVideoFilterStack(resolved->filters.at("ambient"), Palette::kSrgb)
+                .filter,
+            ambient->second);
 }
 
 TEST_F(CompiledThemeTest, EveryContextMatchesTheResolver) {

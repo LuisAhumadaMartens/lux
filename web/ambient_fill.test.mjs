@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
-  AMBIENT_FRAME_EVENT, AMBIENT_NOISE_TILE, AMBIENT_SETTLE_MS, AmbientFill, AmbientRenderer, AmbientSchedule,
-  ambientBlurPlan, ambientBlurRadius, ambientCrop, ambientExposed, ambientFilterStack, ambientNoiseTile,
+  AMBIENT_FRAME_EVENT, AMBIENT_MAX_EFFECT_NAME_LENGTH, AMBIENT_MAX_EFFECT_PARAMETERS, AMBIENT_NOISE_TILE,
+  AMBIENT_SETTLE_MS, AmbientFill, AmbientRenderer, AmbientSchedule, ambientBlurPlan, ambientBlurRadius, ambientCrop,
+  ambientEffectRegistration, ambientEffectValues, ambientExposed, ambientFilterStack, ambientNoiseTile,
   ambientWorkingSize,
 } from "./ambient_fill.mjs";
 
@@ -69,14 +70,14 @@ test("a stack is one leading percentage blur and up to eight operations, and no 
     colourless: { operations: [{ op: "tint", amount: 1 }] },
     long: { operations: Array.from({ length: 9 }, () => ({ op: "opacity", amount: 1 })) },
   };
-  const none = { blur: 0, operations: [] };
+  const none = { blur: 0, operations: [], effect: null };
   assert.deepEqual(ambientFilterStack("", filters), none);
   assert.deepEqual(ambientFilterStack(undefined, undefined), none);
   assert.deepEqual(ambientFilterStack("empty", filters), none);
-  assert.deepEqual(ambientFilterStack("soft", filters), { blur: 8, operations: [] });
-  assert.deepEqual(ambientFilterStack("wide", filters), { blur: 25, operations: [] });
+  assert.deepEqual(ambientFilterStack("soft", filters), { blur: 8, operations: [], effect: null });
+  assert.deepEqual(ambientFilterStack("wide", filters), { blur: 25, operations: [], effect: null });
   assert.deepEqual(ambientFilterStack("dim", filters),
-    { blur: 8, operations: [{ kind: 0, amount: 0.5, tint: [0, 0, 0, 0] }] });
+    { blur: 8, operations: [{ kind: 0, amount: 0.5, tint: [0, 0, 0, 0] }], effect: null });
   assert.deepEqual(ambientFilterStack("ordered", filters).operations, [
     { kind: 5, amount: 0.5, tint: [0, 0, 0, 0] },
     { kind: 3, amount: 0.25, tint: [0, 128 / 255, 1, 1] },
@@ -86,6 +87,94 @@ test("a stack is one leading percentage blur and up to eight operations, and no 
     assert.equal(ambientFilterStack(name, filters), null, name);
   }
   assert.equal(ambientFilterStack("soft", undefined), null);
+});
+
+test("a stack names its registered effect beside the fallback operations", () => {
+  const operations = [{ op: "blur", radius_percent: 6 }, { op: "saturate", amount: 1.4 }];
+  const stack = (effect) => ambientFilterStack("glow", { glow: { effect, operations } });
+  const fallback = { blur: 6, operations: [{ kind: 2, amount: 1.4, tint: [0, 0, 0, 0] }] };
+  assert.deepEqual(stack({ name: "cat.lux.effect.glow", parameters: { strength: 0.4, spread: 2 } }),
+    { ...fallback, effect: { name: "cat.lux.effect.glow", parameters: { strength: 0.4, spread: 2 } } });
+  assert.deepEqual(stack({ name: "cat.lux.effect.glow" }),
+    { ...fallback, effect: { name: "cat.lux.effect.glow", parameters: {} } });
+  for (const malformed of [
+    undefined, null, "cat.lux.effect.glow", { parameters: {} }, { name: 7 },
+    { name: "cat.lux.effect.glow", parameters: null }, { name: "cat.lux.effect.glow", parameters: [1] },
+    { name: "cat.lux.effect.glow", parameters: { strength: "0.4" } },
+    { name: "cat.lux.effect.glow", parameters: { strength: Number.NaN } },
+  ]) {
+    assert.deepEqual(stack(malformed), { ...fallback, effect: null });
+  }
+  assert.equal(ambientFilterStack("glass", {
+    glass: { effect: { name: "cat.lux.effect.glow", parameters: {} }, operations: [{ op: "blur", radius_px: 24 }] },
+  }), null);
+});
+
+const glowFragment = "#version 300 es\nprecision highp float;\nout vec4 colour;\nvoid main() { colour = vec4(1.0); }";
+
+function glow(overrides = {}) {
+  return { name: "cat.lux.effect.glow", fragment: glowFragment, ...overrides };
+}
+
+test("a registration is checked field by field and gives a frozen entry", () => {
+  const status = (effect) => ambientEffectRegistration(effect).status;
+  const { status: registered, entry } = ambientEffectRegistration(glow({
+    parameters: [{ name: "strength", value: 0.5 }, { name: "spread" }], blur: true, passes: 1,
+  }));
+  assert.equal(registered, "registered");
+  assert.deepEqual(entry, {
+    name: "cat.lux.effect.glow", fragment: glowFragment, blur: true,
+    parameters: [{ name: "strength", value: 0.5 }, { name: "spread", value: 0 }],
+  });
+  assert.ok(Object.isFrozen(entry) && Object.isFrozen(entry.parameters) && Object.isFrozen(entry.parameters[0]));
+  assert.deepEqual(ambientEffectRegistration(glow()).entry,
+    { name: "cat.lux.effect.glow", fragment: glowFragment, blur: false, parameters: [] });
+  for (const effect of [undefined, null, "cat.lux.effect.glow", 7]) {
+    assert.deepEqual(ambientEffectRegistration(effect), { status: "invalid_name", entry: null });
+  }
+  for (const name of [
+    undefined, 7, "", "glow", "cat.lux", "Cat.lux.glow", "cat.lux.9glow", "cat.lux.glow\n", "cat..glow",
+    "a.b.c.d.e.f.g.h.i", `cat.lux.${"g".repeat(AMBIENT_MAX_EFFECT_NAME_LENGTH)}`,
+  ]) {
+    assert.equal(status(glow({ name })), "invalid_name", String(name));
+  }
+  assert.equal(status(glow({ name: "a.b.c.d.e.f.g.h" })), "registered");
+  const many = (count) => Array.from({ length: count }, (_, index) => ({ name: `p${index}` }));
+  assert.equal(status(glow({ parameters: many(AMBIENT_MAX_EFFECT_PARAMETERS) })), "registered");
+  for (const parameters of [
+    many(AMBIENT_MAX_EFFECT_PARAMETERS + 1), {}, "strength", [null], ["strength"], [{ value: 1 }],
+    [{ name: "Strength" }], [{ name: "9lives" }], [{ name: "s".repeat(33) }],
+    [{ name: "strength" }, { name: "strength" }], [{ name: "strength", value: "1" }],
+    [{ name: "strength", value: Number.POSITIVE_INFINITY }], [{ name: "strength", value: null }],
+  ]) {
+    assert.equal(status(glow({ parameters })), "invalid_parameters", JSON.stringify(parameters));
+  }
+  for (const blur of [1, "true", null]) {
+    assert.equal(status(glow({ blur })), "invalid_parameters", String(blur));
+  }
+  for (const passes of [2, 0, 1.5, "1", null]) {
+    assert.equal(status(glow({ passes })), "unsupported_passes", String(passes));
+  }
+  for (const fragment of [undefined, "", 7, null]) {
+    assert.equal(status(glow({ fragment })), "missing_shader", String(fragment));
+  }
+  assert.equal(status(glow({ name: "glow", parameters: {}, passes: 2, fragment: "" })), "invalid_name");
+  assert.equal(status(glow({ parameters: {}, passes: 2, fragment: "" })), "invalid_parameters");
+  assert.equal(status(glow({ passes: 2, fragment: "" })), "unsupported_passes");
+});
+
+test("theme parameters fill the declared slots by name, and an undeclared one refuses the effect", () => {
+  const { entry } = ambientEffectRegistration(glow({
+    parameters: [{ name: "strength", value: 0.5 }, { name: "spread" }, { name: "warmth", value: -1 }],
+  }));
+  const rest = new Array(AMBIENT_MAX_EFFECT_PARAMETERS - 3).fill(0);
+  assert.deepEqual(ambientEffectValues(entry, {}), [0.5, 0, -1, ...rest]);
+  assert.deepEqual(ambientEffectValues(entry, undefined), [0.5, 0, -1, ...rest]);
+  assert.deepEqual(ambientEffectValues(entry, { warmth: 2, strength: 0.25 }), [0.25, 0, 2, ...rest]);
+  assert.equal(ambientEffectValues(entry, { strength: 0.25, hue: 1 }), null);
+  assert.equal(ambientEffectValues(entry, { toString: 1 }), null);
+  assert.equal(ambientEffectValues(entry, { strength: Number.NaN }), null);
+  assert.equal(ambientEffectValues(entry, {}).length, AMBIENT_MAX_EFFECT_PARAMETERS);
 });
 
 test("a tint from a wider palette is converted to sRGB and clipped", () => {
@@ -221,7 +310,7 @@ class FakeQuery extends EventTarget {
   }
 }
 
-function makeHarness({ settings = {}, filters, supported = true, memory = 8 } = {}) {
+function makeHarness({ settings = {}, filters, supported = true, memory = 8, effects } = {}) {
   const video = new FakeElement();
   Object.assign(video, { videoWidth: 640, videoHeight: 480, readyState: 4, seeking: false, currentTime: 0, mediaKeys: null });
   const picture = new FakeElement();
@@ -252,6 +341,7 @@ function makeHarness({ settings = {}, filters, supported = true, memory = 8 } = 
     surface, video, picture,
     setting: (key) => values[key],
     filters: () => filters,
+    ...(effects === undefined ? {} : { effects: () => effects }),
     playing: () => state.playing,
     droppedFrames: () => state.dropped,
     fit: () => state.fit,
@@ -546,6 +636,79 @@ test("a new stack filters a paused video again and cross-fades to it", () => {
   assert.equal(harness.renderer.samples.length, 2);
 });
 
+test("a registered effect is resolved with its values, and anything it cannot take leaves the fallback", () => {
+  const operations = [{ op: "blur", radius_percent: 10 }, { op: "brightness", amount: 0.5 }];
+  const filters = {
+    glow: { effect: { name: "cat.lux.effect.glow", parameters: { strength: 0.25 } }, operations },
+    stray: { effect: { name: "cat.lux.effect.glow", parameters: { hue: 1 } }, operations },
+    other: { effect: { name: "cat.lux.effect.other", parameters: {} }, operations },
+  };
+  const { entry } = ambientEffectRegistration(glow({ parameters: [{ name: "strength", value: 1 }, { name: "spread", value: 3 }] }));
+  const sampled = (name, effects) => {
+    const harness = makeHarness({ settings: { "ui.video.fill.filter": name }, filters, effects });
+    harness.ambient.setRequested(true);
+    assert.equal(shown(harness), true);
+    assert.equal(harness.renderer.samples.length, 1);
+    return harness.renderer.samples[0];
+  };
+  const drawn = sampled("glow", new Map([[entry.name, entry]]));
+  assert.equal(drawn.effect.entry, entry);
+  assert.deepEqual(drawn.effect.values.slice(0, 3), [0.25, 3, 0]);
+  assert.ok(Math.abs(drawn.radius.x - 14.4) < 1e-9);
+  assert.deepEqual(drawn.operations, [{ kind: 0, amount: 0.5, tint: [0, 0, 0, 0] }]);
+  for (const [name, effects] of [
+    ["glow", undefined], ["glow", new Map()], ["glow", {}], ["stray", new Map([[entry.name, entry]])],
+    ["other", new Map([[entry.name, entry]])],
+  ]) {
+    const fallback = sampled(name, effects);
+    assert.equal(fallback.effect, null, name);
+    assert.deepEqual(fallback.operations, drawn.operations);
+    assert.ok(Math.abs(fallback.radius.x - 14.4) < 1e-9);
+  }
+});
+
+test("registering or replacing an effect filters a paused video again and cross-fades to it", () => {
+  const filters = {
+    glow: {
+      effect: { name: "cat.lux.effect.glow", parameters: {} },
+      operations: [{ op: "brightness", amount: 0.5 }],
+    },
+  };
+  const effects = new Map();
+  const harness = makeHarness({ settings: { "ui.video.fill.filter": "glow" }, filters, effects });
+  const wait = () => {
+    for (let elapsed = 0; elapsed < AMBIENT_SETTLE_MS; elapsed += 50) harness.step(50);
+  };
+  harness.ambient.setRequested(true);
+  wait();
+  assert.equal(harness.renderer.samples.length, 1);
+  assert.equal(harness.renderer.samples[0].effect, null);
+  assert.equal(harness.frames.size, 0);
+  const first = ambientEffectRegistration(glow()).entry;
+  effects.set(first.name, first);
+  harness.ambient.refresh();
+  assert.equal(harness.renderer.samples.length, 2);
+  assert.equal(harness.renderer.samples[1].source, harness.video);
+  assert.equal(harness.renderer.samples[1].effect.entry, first);
+  assert.equal(harness.renderer.composites.at(-1).overOpacity, 0);
+  wait();
+  assert.equal(harness.renderer.composites.at(-1).overOpacity, 1);
+  harness.ambient.refresh();
+  assert.equal(harness.renderer.samples.length, 2);
+  const second = ambientEffectRegistration(glow()).entry;
+  effects.set(second.name, second);
+  harness.ambient.refresh();
+  assert.equal(harness.renderer.samples.length, 3);
+  assert.equal(harness.renderer.samples[2].effect.entry, second);
+  wait();
+  effects.clear();
+  harness.ambient.refresh();
+  assert.equal(harness.renderer.samples.length, 4);
+  assert.equal(harness.renderer.samples[3].effect, null);
+  wait();
+  assert.equal(harness.frames.size, 0);
+});
+
 test("a new stack filters a paused canvas picture again from the last upload", () => {
   const harness = makeHarness({ filters: { dim: { operations: [{ op: "brightness", amount: 0.5 }] } } });
   harness.video.hidden = true;
@@ -757,4 +920,173 @@ test("a new working size releases the intermediate textures of the old one", () 
     assert.equal(sample(height), true);
   }
   assert.equal(live.size, held);
+});
+
+function makeEffectGl({ compiles = () => true, uniforms = () => [] } = {}) {
+  const constants = {
+    NO_ERROR: 0, FRAGMENT_SHADER: 1, VERTEX_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4, ACTIVE_UNIFORMS: 5,
+    SAMPLER_2D: 6, FLOAT_VEC2: 7, FLOAT_VEC4: 8, FLOAT: 9, BLEND: 10, SRC_ALPHA: 11, ZERO: 12, ONE: 13,
+    FRAMEBUFFER: 14, TEXTURE_2D: 15,
+  };
+  const state = { programs: new Set(), calls: [], targets: [], bound: null, program: null, blend: false };
+  const record = (name) => (...values) => state.calls.push([name, ...values]);
+  const answers = {
+    ...constants,
+    isContextLost: () => false,
+    getError: () => 0,
+    createShader: (type) => ({ type, source: "" }),
+    shaderSource: (shader, source) => {
+      shader.source = source;
+    },
+    getShaderParameter: (shader) => shader.type === constants.VERTEX_SHADER || compiles(shader.source),
+    createProgram: () => {
+      const program = { fragment: "" };
+      state.programs.add(program);
+      return program;
+    },
+    attachShader: (program, shader) => {
+      if (shader.type === constants.FRAGMENT_SHADER) program.fragment = shader.source;
+    },
+    getProgramParameter: (program, name) => (name === constants.ACTIVE_UNIFORMS ? uniforms(program.fragment).length : true),
+    getActiveUniform: (program, index) => uniforms(program.fragment)[index],
+    getUniformLocation: (program, name) => ({ program, name }),
+    deleteProgram: (program) => state.programs.delete(program),
+    createFramebuffer: () => ({}),
+    createTexture: () => ({}),
+    texImage2D: (target, level, format, width, height) => {
+      if (typeof height === "number" && height > 0) state.targets.push({ width, height });
+    },
+    bindFramebuffer: (target, framebuffer) => {
+      state.bound = framebuffer;
+    },
+    useProgram: (program) => {
+      state.program = program;
+    },
+    enable: (capability) => {
+      if (capability === constants.BLEND) state.blend = true;
+    },
+    disable: (capability) => {
+      if (capability === constants.BLEND) state.blend = false;
+    },
+    drawArrays: () => state.calls.push(["draw", state.program, state.blend]),
+    blendFuncSeparate: record("blendFuncSeparate"),
+    uniform4fv: record("uniform4fv"),
+    uniform2f: record("uniform2f"),
+    uniform1f: record("uniform1f"),
+    getExtension: () => null,
+  };
+  const gl = new Proxy(answers, { get: (target, name) => (name in target ? target[name] : () => {}) });
+  const listeners = new Map();
+  const canvas = {
+    getContext: () => gl,
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+  return { gl, canvas, state, constants, listeners };
+}
+
+function effectSample(renderer, overrides = {}) {
+  return renderer.sample(0, {}, {
+    working: { width: 256, height: 144 }, crop: { x: 0, y: 0, width: 1, height: 1 }, radius: { x: 9, y: 9 },
+    operations: [{ kind: 0, amount: 0.5, tint: [0, 0, 0, 0] }], ...overrides,
+  });
+}
+
+function sigmas(state) {
+  return state.calls.filter(([name, location]) => name === "uniform1f" && location.name === "sigma")
+    .map(([, , value]) => value);
+}
+
+test("a registered effect is the single final pass, drawn through its own program at the working size", () => {
+  const { canvas, state, constants } = makeEffectGl({
+    uniforms: () => [
+      { name: "image", type: 6, size: 1 }, { name: "extent", type: 7, size: 1 },
+      { name: "parameters[0]", type: 8, size: 4 },
+    ],
+  });
+  const renderer = new AmbientRenderer(canvas);
+  const builtIn = state.programs.size;
+  const { entry } = ambientEffectRegistration(glow({ parameters: [{ name: "strength" }] }));
+  const values = ambientEffectValues(entry, { strength: 0.75 });
+  state.calls.length = 0;
+  assert.equal(effectSample(renderer, { effect: { entry, values } }), true);
+  assert.equal(state.programs.size, builtIn + 1);
+  const effectProgram = [...state.programs].at(-1);
+  assert.equal(effectProgram.fragment, glowFragment);
+  const draws = state.calls.filter(([name]) => name === "draw");
+  assert.deepEqual(draws.filter(([, program]) => program === effectProgram), [["draw", effectProgram, true]]);
+  assert.equal(draws.at(-1)[1], effectProgram);
+  assert.ok(draws.slice(0, -1).every(([, , blend]) => blend === false));
+  assert.equal(state.blend, false);
+  assert.deepEqual(state.calls.find(([name]) => name === "blendFuncSeparate").slice(1),
+    [constants.SRC_ALPHA, constants.ZERO, constants.ONE, constants.ZERO]);
+  const [, location, uploaded] = state.calls.find(([name]) => name === "uniform4fv");
+  assert.equal(location.name, "parameters");
+  assert.deepEqual(uploaded, values);
+  assert.deepEqual(state.calls.find(([name, at]) => name === "uniform2f" && at.name === "extent").slice(2), [256, 144]);
+  assert.ok(sigmas(state).every((sigma) => sigma === 0));
+  assert.ok(state.targets.every(({ width, height }) => width <= 256 && height <= 144));
+  state.calls.length = 0;
+  assert.equal(effectSample(renderer, { effect: { entry, values } }), true);
+  assert.equal(state.programs.size, builtIn + 1);
+  const blurred = ambientEffectRegistration(glow({ blur: true })).entry;
+  state.calls.length = 0;
+  assert.equal(effectSample(renderer, { effect: { entry: blurred, values: ambientEffectValues(blurred, {}) } }), true);
+  assert.equal(state.programs.size, builtIn + 1);
+  assert.equal(state.programs.has(effectProgram), false);
+  assert.ok(sigmas(state).some((sigma) => sigma > 0));
+  assert.ok(state.targets.every(({ width, height }) => width <= 256 && height <= 144));
+  renderer.dispose();
+  assert.equal(state.programs.size, 0);
+});
+
+test("an effect whose shader does not build, or declares the uniforms differently, leaves the fallback", () => {
+  const cases = [
+    { compiles: (source) => source !== glowFragment },
+    { uniforms: (fragment) => (fragment === glowFragment ? [{ name: "parameters", type: 9, size: 1 }] : []) },
+    { uniforms: (fragment) => (fragment === glowFragment ? [{ name: "parameters[0]", type: 8, size: 5 }] : []) },
+    { uniforms: (fragment) => (fragment === glowFragment ? [{ name: "extent", type: 8, size: 1 }] : []) },
+    { uniforms: (fragment) => (fragment === glowFragment ? [{ name: "image", type: 7, size: 1 }] : []) },
+  ];
+  for (const [index, options] of cases.entries()) {
+    const { canvas, state } = makeEffectGl(options);
+    const renderer = new AmbientRenderer(canvas);
+    const builtIn = [...state.programs];
+    const { entry } = ambientEffectRegistration(glow());
+    const effect = { entry, values: ambientEffectValues(entry, {}) };
+    state.calls.length = 0;
+    assert.equal(effectSample(renderer, { effect }), true, String(index));
+    const draws = state.calls.filter(([name]) => name === "draw");
+    assert.ok(draws.every(([, program, blend]) => builtIn.includes(program) && blend === false), String(index));
+    assert.equal(draws.at(-1)[1], builtIn[1], String(index));
+    assert.ok(sigmas(state).some((sigma) => sigma > 0), String(index));
+    const built = state.programs.size;
+    assert.equal(effectSample(renderer, { effect }), true, String(index));
+    assert.equal(state.programs.size, built, String(index));
+  }
+});
+
+test("a shader with fewer parameter vectors receives only the slots it declares", () => {
+  const { canvas, state } = makeEffectGl({
+    uniforms: (fragment) => (fragment === glowFragment ? [{ name: "parameters", type: 8, size: 1 }] : []),
+  });
+  const renderer = new AmbientRenderer(canvas);
+  const { entry } = ambientEffectRegistration(glow({ parameters: [{ name: "strength", value: 2 }] }));
+  assert.equal(effectSample(renderer, { effect: { entry, values: ambientEffectValues(entry, {}) } }), true);
+  assert.deepEqual(state.calls.find(([name]) => name === "uniform4fv")[2], [2, 0, 0, 0]);
+});
+
+test("a restored context builds the effect program again", () => {
+  const { canvas, state, listeners } = makeEffectGl();
+  const renderer = new AmbientRenderer(canvas);
+  const { entry } = ambientEffectRegistration(glow());
+  const effect = { entry, values: ambientEffectValues(entry, {}) };
+  assert.equal(effectSample(renderer, { effect }), true);
+  const before = state.programs.size;
+  listeners.get("webglcontextlost")({ preventDefault() {} });
+  assert.equal(renderer.available, false);
+  state.programs.clear();
+  listeners.get("webglcontextrestored")();
+  assert.equal(effectSample(renderer, { effect }), true);
+  assert.equal(state.programs.size, before);
 });

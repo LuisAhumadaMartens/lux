@@ -5,6 +5,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "penumbra/desktop/video/video_geometry.h"
@@ -105,14 +110,71 @@ AmbientFilterPass AmbientColourPass(const VideoFilterStack& stack,
   return pass;
 }
 
-std::vector<AmbientFilterPass> PlanAmbientFilter(const VideoFilterStack& stack,
-                                                 const VideoColour& backdrop,
-                                                 PixelSize working,
-                                                 PixelSize box) {
-  if (!FiltersAmbient(stack) || working.width <= 0 || working.height <= 0) {
+std::shared_ptr<const AmbientEffect> FindAmbientEffect(
+    const AmbientEffects& effects, std::string_view name) {
+  if (name.empty()) {
+    return nullptr;
+  }
+  const auto found = std::ranges::find_if(
+      effects, [name](const std::shared_ptr<const AmbientEffect>& effect) {
+        return effect != nullptr && effect->name == name;
+      });
+  return found == effects.end() ? nullptr : *found;
+}
+
+std::optional<std::array<float, kMaxVideoFilterEffectParameters>>
+AmbientEffectValues(const AmbientEffect& effect,
+                    const VideoFilterEffect& requested) {
+  if (effect.parameters.size() > kMaxVideoFilterEffectParameters ||
+      requested.name != effect.name) {
+    return std::nullopt;
+  }
+  std::array<float, kMaxVideoFilterEffectParameters> values = {};
+  for (size_t index = 0; index < effect.parameters.size(); ++index) {
+    values.at(index) = effect.parameters.at(index).value;
+  }
+  for (const VideoFilterEffectParameter& parameter : requested.parameters) {
+    const auto declared = std::ranges::find(effect.parameters, parameter.name,
+                                            &AmbientEffectParameter::name);
+    if (declared == effect.parameters.end()) {
+      return std::nullopt;
+    }
+    values.at(static_cast<size_t>(
+        std::distance(effect.parameters.begin(), declared))) = parameter.value;
+  }
+  return values;
+}
+
+std::vector<AmbientFilterPass> PlanAmbientFilter(
+    const VideoFilterStack& stack, const VideoColour& backdrop,
+    PixelSize working, PixelSize box,
+    const std::shared_ptr<const AmbientEffect>& effect) {
+  if (working.width <= 0 || working.height <= 0) {
     return {};
   }
   std::vector<AmbientFilterPass> passes;
+  if (effect != nullptr) {
+    if (const auto values = AmbientEffectValues(*effect, stack.effect)) {
+      if (effect->blur) {
+        AppendBlur(passes, stack.blur_percent, working, box);
+      }
+      AmbientFilterPass pass;
+      pass.size = working;
+      pass.effect = AmbientEffectPass{
+          .effect = effect,
+          .uniforms = {.extent = {static_cast<float>(working.width),
+                                  static_cast<float>(working.height),
+                                  1.0F / static_cast<float>(working.width),
+                                  1.0F / static_cast<float>(working.height)},
+                       .backdrop = Normalised(backdrop),
+                       .parameters = *values}};
+      passes.push_back(std::move(pass));
+      return passes;
+    }
+  }
+  if (!FiltersAmbient(stack)) {
+    return {};
+  }
   AppendBlur(passes, stack.blur_percent, working, box);
   passes.push_back(AmbientColourPass(stack, backdrop, working));
   return passes;

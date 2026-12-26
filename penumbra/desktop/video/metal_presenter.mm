@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -732,6 +733,7 @@ class MetalPresenter::Impl {
   void RequestRefresh(RefreshDemand demand);
   [[nodiscard]] bool CanPresent() const { return link_ == nil || sequencer_->IsOpen(); }
   void SetOverlaySource(std::shared_ptr<OverlaySource> source);
+  void SetAmbientEffects(const AmbientEffects& effects);
   void SetWindowLifetime(std::shared_ptr<void> lifetime) { window_lifetime_ = std::move(lifetime); }
   bool HandleEvent(const SDL_Event& event);
   [[nodiscard]] RefreshRate CurrentRefreshRate() const { return refresh_rate_; }
@@ -810,6 +812,11 @@ class MetalPresenter::Impl {
   absl::StatusOr<std::shared_ptr<TextureRef>> MakeAmbientTexture(PixelSize size);
   absl::StatusOr<id<MTLTexture>> ScratchTexture(size_t index, PixelSize size);
   absl::Status EnsureFilterPipeline();
+  struct EffectPipeline {
+    std::shared_ptr<LibraryRef> library;
+    std::shared_ptr<PipelineRef> pipeline;
+  };
+  [[nodiscard]] PipelineRef* EffectPipelineFor(const std::shared_ptr<const AmbientEffect>& effect);
   absl::Status EncodeAmbientFilter(id<MTLCommandBuffer> commands, id<MTLTexture> source,
                                    id<MTLTexture> destination,
                                    std::span<const AmbientFilterPass> passes);
@@ -842,6 +849,8 @@ class MetalPresenter::Impl {
   std::array<std::shared_ptr<TextureRef>, kAmbientMaxFilterPasses> ambient_scratch_;
   std::shared_ptr<LibraryRef> filter_library_;
   std::shared_ptr<PipelineRef> filter_pipeline_;
+  AmbientEffects ambient_effects_;
+  std::map<std::shared_ptr<const AmbientEffect>, EffectPipeline> effect_pipelines_;
   std::shared_ptr<MetalResourceCounters> counters_ = std::make_shared<MetalResourceCounters>();
   std::shared_ptr<FlightGate> gate_ = std::make_shared<FlightGate>();
   id<MTLDevice> device_ = nil;
@@ -925,6 +934,7 @@ MetalPresenter::Impl::~Impl() {
     ReleaseAmbient();
     filter_pipeline_.reset();
     filter_library_.reset();
+    effect_pipelines_.clear();
     layer_ = nil;
     if (metal_view_ != nullptr) {
       SDL_Metal_DestroyView(metal_view_);
@@ -1746,6 +1756,41 @@ absl::Status MetalPresenter::Impl::EnsureFilterPipeline() {
   return absl::OkStatus();
 }
 
+void MetalPresenter::Impl::SetAmbientEffects(const AmbientEffects& effects) {
+  WaitIdle();
+  std::erase_if(effect_pipelines_, [&effects](const auto& entry) {
+    return std::ranges::find(effects, entry.first) == effects.end();
+  });
+  ambient_effects_ = effects;
+  ambient_.Restyle();
+}
+
+PipelineRef* MetalPresenter::Impl::EffectPipelineFor(
+    const std::shared_ptr<const AmbientEffect>& effect) {
+  if (effect == nullptr) {
+    return nullptr;
+  }
+  const auto found = effect_pipelines_.find(effect);
+  if (found != effect_pipelines_.end()) {
+    return found->second.pipeline.get();
+  }
+  EffectPipeline built;
+  if (!effect->msl.empty()) {
+    @autoreleasepool {
+      absl::StatusOr<std::shared_ptr<LibraryRef>> library =
+          CompileLibrary(ShaderBinaries{.spirv = {}, .msl = effect->msl});
+      if (library.ok()) {
+        absl::StatusOr<std::shared_ptr<PipelineRef>> pipeline = CreatePipeline(**library);
+        if (pipeline.ok()) {
+          built.library = *std::move(library);
+          built.pipeline = *std::move(pipeline);
+        }
+      }
+    }
+  }
+  return effect_pipelines_.emplace(effect, std::move(built)).first->second.pipeline.get();
+}
+
 absl::Status MetalPresenter::Impl::EncodeAmbientFilter(id<MTLCommandBuffer> commands,
                                                        id<MTLTexture> source,
                                                        id<MTLTexture> destination,
@@ -1759,6 +1804,11 @@ absl::Status MetalPresenter::Impl::EncodeAmbientFilter(id<MTLCommandBuffer> comm
   id<MTLTexture> input = source;
   for (size_t index = 0; index < passes.size(); ++index) {
     const AmbientFilterPass& step = passes[index];
+    const PipelineRef* const drawn =
+        step.effect.has_value() ? EffectPipelineFor(step.effect->effect) : filter_pipeline_.get();
+    if (drawn == nullptr) {
+      return absl::UnavailableError("The registered effect has no pipeline");
+    }
     id<MTLTexture> output = destination;
     if (index + 1 < passes.size()) {
       absl::StatusOr<id<MTLTexture>> scratch = ScratchTexture(index + 1, step.size);
@@ -1775,10 +1825,16 @@ absl::Status MetalPresenter::Impl::EncodeAmbientFilter(id<MTLCommandBuffer> comm
     if (encoder == nil) {
       return absl::UnavailableError("The Metal queue returned no ambient filter encoder");
     }
-    [encoder setRenderPipelineState:filter_pipeline_->Get()];
+    [encoder setRenderPipelineState:drawn->Get()];
     [encoder setFragmentTexture:input atIndex:0];
     [encoder setFragmentSamplerState:chroma_sampler_->Get() atIndex:0];
-    [encoder setFragmentBytes:&step.uniforms length:sizeof(step.uniforms) atIndex:0];
+    if (step.effect.has_value()) {
+      [encoder setFragmentBytes:&step.effect->uniforms
+                         length:sizeof(step.effect->uniforms)
+                        atIndex:0];
+    } else {
+      [encoder setFragmentBytes:&step.uniforms length:sizeof(step.uniforms) atIndex:0];
+    }
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder endEncoding];
     input = output;
@@ -1876,9 +1932,14 @@ absl::Status MetalPresenter::Impl::EncodeAmbientSample(id<MTLCommandBuffer> comm
     }
     slot = *std::move(texture);
   }
-  const std::vector<AmbientFilterPass> filter =
-      PlanAmbientFilter(request.fill.filter, request.fill.colour, working,
-                        PixelSize{.width = ambient.box.width, .height = ambient.box.height});
+  std::shared_ptr<const AmbientEffect> effect =
+      FindAmbientEffect(ambient_effects_, request.fill.filter.effect.name);
+  if (EffectPipelineFor(effect) == nullptr) {
+    effect.reset();
+  }
+  const std::vector<AmbientFilterPass> filter = PlanAmbientFilter(
+      request.fill.filter, request.fill.colour, working,
+      PixelSize{.width = ambient.box.width, .height = ambient.box.height}, effect);
   id<MTLTexture> sampled = slot->Get();
   if (!filter.empty()) {
     absl::StatusOr<id<MTLTexture>> scratch = ScratchTexture(0, working);
@@ -2387,6 +2448,10 @@ void MetalPresenter::SetWindowLifetime(std::shared_ptr<void> lifetime) {
 
 void MetalPresenter::SetOverlaySource(std::shared_ptr<OverlaySource> source) {
   impl_->SetOverlaySource(std::move(source));
+}
+
+void MetalPresenter::SetAmbientEffects(const AmbientEffects& effects) {
+  impl_->SetAmbientEffects(effects);
 }
 
 RefreshRate MetalPresenter::CurrentRefreshRate() const { return impl_->CurrentRefreshRate(); }
