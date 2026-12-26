@@ -209,6 +209,47 @@ final class LuxThemeSectionTests: XCTestCase {
     }
 
     @MainActor
+    func testTheReservedTimeFitsTheLongestReadout() {
+        let messages = LuxUIMessages(locale: Locale(identifier: "en"))
+        func reserved(_ mode: String, known: Bool = true, position: Int64 = 0) -> String {
+            let seek = LuxUISeekBar(
+                version: 1, playhead: LuxUIPlayhead(positionMicroseconds: 0, rate: 0, anchorMicroseconds: 0),
+                durationMicroseconds: 1_200_000_000, durationKnown: known, live: false, atLiveEdge: false,
+                windowMicroseconds: [0, 1_200_000_000], bufferedMicroseconds: [], adMarkers: [], scrub: nil)
+            return LuxUIClock.widestText(
+                seekBar: seek, mode: mode, side: .primary, combined: true, messages: messages,
+                positionMicroseconds: position)
+        }
+
+        XCTAssertEqual(reserved("elapsed_total"), "00:00 / 00:00")
+        XCTAssertEqual(reserved("elapsed_remaining"), "00:00 / -00:00")
+        XCTAssertEqual(reserved("remaining"), "-00:00")
+        XCTAssertEqual(reserved("elapsed_total", known: false, position: 600_000_000), "00:00 / 0:00")
+    }
+
+    @MainActor
+    func testHostOverridesBeatTheResolvedTheme() throws {
+        var resolved = LuxUIResolvedTheme()
+        func token(_ json: String) throws -> LuxUIThemeToken {
+            try JSONDecoder().decode(LuxUIThemeToken.self, from: Data(json.utf8))
+        }
+        resolved.tokens["opacity.disabled"] = try token(#"{"type":"number","value":0.25}"#)
+        resolved.tokens["typography.font_family.ui"] = try token(#"{"type":"fontFamily","value":["inherit"]}"#)
+        func theme(_ overrides: DesignTokens.Overrides) -> LuxUITheme {
+            LuxUITheme(
+                context: DesignTokens.Context(), overrides: overrides, resolved: resolved, inheritedFont: "Georgia")
+        }
+        var overrides = DesignTokens.Overrides()
+        overrides.lux_token_opacity_sdisabled = 1
+        overrides.lux_token_typography_sfont_ufamily_sui = ["system"]
+
+        XCTAssertEqual(theme(DesignTokens.Overrides()).disabledOpacity, 0.25)
+        XCTAssertEqual(theme(DesignTokens.Overrides()).fontFamily, "Georgia")
+        XCTAssertEqual(theme(overrides).disabledOpacity, 1)
+        XCTAssertNil(theme(overrides).fontFamily)
+    }
+
+    @MainActor
     func testTheTimeDisplayKeepsItsWidthWhileCounting() throws {
         let (player, model) = try themedModel(layout: .mobile)
         let theme = LuxUITheme(
@@ -353,6 +394,41 @@ final class LuxThemeDrawingTests: XCTestCase {
         XCTAssertLessThan(try pixel(picture, 5, 50).red, 40)
         XCTAssertGreaterThan(try pixel(picture, 95, 50).red, 215)
         XCTAssertEqual(try pixel(picture, 50, 10).red, try pixel(picture, 50, 90).red)
+    }
+
+    @MainActor
+    func testRepeatingGradientsCoverTheShapeWithAShortAxis() throws {
+        for method in ["repeat", "reflect"] {
+            let gradient = """
+                {"element":"linearGradient","parent":null,"attributes":{"id":"bands","x2":"0.1","spreadMethod":"\(method)"}},
+                {"element":"stop","parent":0,"attributes":{"offset":"0","stop-opacity":"0","stop-color":"currentColor"}},
+                {"element":"stop","parent":0,"attributes":{"offset":"1","stop-color":"currentColor"}}
+                """
+
+            let picture = try paint("\(gradient),\(shape(square(0, 10), "\"fill\":\"url(#bands)\""))")
+
+            for (near, far) in [(2, 62), (7, 67), (2, 82), (7, 87)] {
+                let expected = try pixel(picture, near, 50).red
+                XCTAssertEqual(try pixel(picture, far, 50).red, expected, accuracy: 24, "\(method) \(far)")
+            }
+            XCTAssertGreaterThan(try pixel(picture, 87, 50).red - (try pixel(picture, 82, 50).red), 60, method)
+        }
+    }
+
+    @MainActor
+    func testAClipChildIsCutByItsOwnClip() throws {
+        let clips = """
+            {"element":"clipPath","parent":null,"attributes":{"id":"half"}},
+            {"element":"path","parent":0,"attributes":{},"commands":[\(square(0, 5))]},
+            {"element":"clipPath","parent":null,"attributes":{"id":"cut"}},
+            {"element":"path","parent":2,"attributes":{"clip-path":"url(#half)"},"commands":[\(square(0, 10))]}
+            """
+
+        let picture = try paint("\(clips),\(shape(square(0, 10), "\"clip-path\":\"url(#cut)\""))")
+
+        XCTAssertTrue(try pixel(picture, 25, 25).isNear(.white))
+        XCTAssertTrue(try pixel(picture, 75, 75).isNear(.black))
+        XCTAssertTrue(try pixel(picture, 75, 25).isNear(.black))
     }
 
     @MainActor

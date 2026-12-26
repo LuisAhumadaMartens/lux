@@ -219,6 +219,7 @@ final class LuxThemeFocusTests: XCTestCase {
         let player = try LuxPlayer()
         let model = LuxUIModel(ui: try LuxUI(player: player))
         XCTAssertEqual(model.viewModel.layout.name, "two_row" + (television ? "_tv" : ""))
+        XCTAssertEqual(LuxPlayerView(player: player, model: model).density, .platformDefault)
         withExtendedLifetime(player) {}
     }
 }

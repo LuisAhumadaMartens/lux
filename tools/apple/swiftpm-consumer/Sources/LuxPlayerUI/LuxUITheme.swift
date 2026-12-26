@@ -181,7 +181,7 @@ extension LuxUITheme {
     }
 
     var disabledOpacity: Double {
-        resolved?.number(.opacityDisabled) ?? 1
+        overrides.lux_token_opacity_sdisabled ?? resolved?.number(.opacityDisabled) ?? 1
     }
 
     var spacingTight: CGFloat {
@@ -218,7 +218,9 @@ extension LuxUITheme {
     }
 
     var fontFamily: String? {
-        let entries = resolved?.families(.typographyFont_familyUi) ?? ["inherit", "system"]
+        let entries =
+            overrides.lux_token_typography_sfont_ufamily_sui ?? resolved?.families(.typographyFont_familyUi)
+            ?? ["inherit", "system"]
         for entry in entries {
             if entry == "inherit", let inheritedFont, UIFont(name: inheritedFont, size: 12) != nil
                 || !UIFont.fontNames(forFamilyName: inheritedFont).isEmpty {

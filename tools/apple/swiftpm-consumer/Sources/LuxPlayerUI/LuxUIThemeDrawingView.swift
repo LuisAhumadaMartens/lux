@@ -84,6 +84,7 @@ struct LuxUIThemePainter {
 
     private static let maximumDepth = 32
     private static let spreadPeriods = 8
+    private static let maximumClipVisits = 256
 
     private var children: [[Int]] {
         var children = [[Int]](repeating: [], count: drawing.nodes.count)
@@ -191,27 +192,47 @@ struct LuxUIThemePainter {
         clip: Int, to context: inout GraphicsContext, bounds: CGRect, tree: [[Int]], names: [String: Int],
         depth: Int
     ) {
+        var budget = Self.maximumClipVisits
+        if let region = region(clip: clip, bounds: bounds, tree: tree, names: names, depth: depth, budget: &budget) {
+            context.clip(to: Path(region))
+        }
+    }
+
+    private func region(
+        clip: Int, bounds: CGRect, tree: [[Int]], names: [String: Int], depth: Int, budget: inout Int
+    ) -> CGPath? {
         let node = drawing.nodes[clip]
-        guard depth <= Self.maximumDepth, node.element == "clipPath" else { return }
+        guard depth <= Self.maximumDepth, node.element == "clipPath" else { return nil }
+        var region = CGMutablePath() as CGPath
+        guard budget > 0 else { return region }
+        budget -= 1
         var transform = CGAffineTransform.identity
         if node.attributes["clipPathUnits"] == "objectBoundingBox" {
-            guard !bounds.isNull, bounds.width > 0, bounds.height > 0 else {
-                context.clip(to: Path())
-                return
-            }
+            guard !bounds.isNull, bounds.width > 0, bounds.height > 0 else { return region }
             transform = CGAffineTransform(a: bounds.width, b: 0, c: 0, d: bounds.height, tx: bounds.minX, ty: bounds.minY)
         }
         let inherited = LuxUIThemePaint().inheriting(node.attributes)
-        var region = CGMutablePath() as CGPath
         for child in tree[clip] where Self.isShape(drawing.nodes[child].element) {
-            let paint = inherited.inheriting(drawing.nodes[child].attributes)
-            let outline = Self.path(drawing.nodes[child].commands).applying(transform).cgPath
-            region = region.union(outline, using: paint.clipRule == "evenodd" ? .evenOdd : .winding)
+            let shape = drawing.nodes[child]
+            let paint = inherited.inheriting(shape.attributes)
+            let path = Self.path(shape.commands).cgPath
+            var outline = path.normalized(using: paint.clipRule == "evenodd" ? .evenOdd : .winding)
+            if let nested = reference(shape.attributes["clip-path"], names: names),
+                let limit = self.region(
+                    clip: nested, bounds: path.boundingBoxOfPath, tree: tree, names: names, depth: depth + 1,
+                    budget: &budget)
+            {
+                outline = outline.intersection(limit, using: .winding)
+            }
+            region = region.union(Path(outline).applying(transform).cgPath, using: .winding)
         }
-        context.clip(to: Path(region))
-        if let outer = reference(node.attributes["clip-path"], names: names) {
-            apply(clip: outer, to: &context, bounds: bounds, tree: tree, names: names, depth: depth + 1)
+        if let outer = reference(node.attributes["clip-path"], names: names),
+            let limit = self.region(
+                clip: outer, bounds: bounds, tree: tree, names: names, depth: depth + 1, budget: &budget)
+        {
+            region = region.intersection(limit, using: .winding)
         }
+        return region
     }
 
     private func reference(_ value: String?, names: [String: Int]) -> Int? {
@@ -276,17 +297,22 @@ struct LuxUIThemePainter {
         }
     }
 
-    private static func spread(_ stops: [Gradient.Stop], method: String?) -> (stops: [Gradient.Stop], periods: Int) {
-        guard method == "repeat" || method == "reflect", let first = stops.first, let last = stops.last else {
-            return (stops, 1)
-        }
+    private static func padded(_ stops: [Gradient.Stop]) -> [Gradient.Stop] {
         var full = stops
-        if first.location > 0 {
+        if let first = stops.first, first.location > 0 {
             full.insert(Gradient.Stop(color: first.color, location: 0), at: 0)
         }
-        if last.location < 1 {
+        if let last = stops.last, last.location < 1 {
             full.append(Gradient.Stop(color: last.color, location: 1))
         }
+        return full
+    }
+
+    private static func spread(_ stops: [Gradient.Stop], method: String?) -> (stops: [Gradient.Stop], periods: Int) {
+        guard method == "repeat" || method == "reflect" else {
+            return (stops, 1)
+        }
+        let full = padded(stops)
         var repeated: [Gradient.Stop] = []
         for period in 0..<spreadPeriods {
             let mirrored = method == "reflect" && period % 2 == 1
@@ -332,8 +358,6 @@ struct LuxUIThemePainter {
             return value
         }
         let method = attributes["spreadMethod"]
-        let (stops, periods) = Self.spread(base, method: method)
-        let reach = CGFloat(periods)
         if node.element == "linearGradient" {
             let start = CGPoint(
                 x: length("x1", 0, origin: view.minX, extent: view.width),
@@ -345,16 +369,17 @@ struct LuxUIThemePainter {
                 target.fill(Path(cover), with: .color(solid.color))
                 return
             }
-            let step = CGVector(dx: end.x - start.x, dy: end.y - start.y)
-            let shift = CGFloat(periods / 2)
-            let origin = CGPoint(x: start.x - step.dx * shift, y: start.y - step.dy * shift)
-            let finish = CGPoint(x: origin.x + step.dx * reach, y: origin.y + step.dy * reach)
+            let options: GraphicsContext.GradientOptions =
+                method == "repeat" ? .repeat : method == "reflect" ? .mirror : []
             target.fill(
                 Path(cover),
                 with: .linearGradient(
-                    Gradient(stops: stops), startPoint: origin, endPoint: finish))
+                    Gradient(stops: options.isEmpty ? base : Self.padded(base)), startPoint: start, endPoint: end,
+                    options: options))
             return
         }
+        let (stops, periods) = Self.spread(base, method: method)
+        let reach = CGFloat(periods)
         let diagonal = (Double(view.width * view.width + view.height * view.height) / 2).squareRoot()
         let centre = CGPoint(
             x: length("cx", 0.5, origin: view.minX, extent: view.width),

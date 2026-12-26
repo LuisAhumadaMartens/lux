@@ -40,6 +40,7 @@ struct RemoteHost: App {
         do {
             try await player.load(address)
         } catch {
+            guard !Task.isCancelled else { return }
             fatalError("Cannot load the clip: \(error)")
         }
     }
@@ -54,12 +55,12 @@ struct RemoteHost: App {
                     model: model, icons: icons, density: density,
                     remote: LuxRemoteController(model: model, player: player))
                     .task { [exit = $exited] in
-                        await loadClip()
                         model.effectHandler = { effect in
                             if effect == .backToApp {
                                 exit.wrappedValue = true
                             }
                         }
+                        await loadClip()
                     }
             }
         }

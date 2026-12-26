@@ -19,7 +19,7 @@ enum LuxUIClock {
 
     static func text(
         seekBar: LuxUISeekBar, mode: String, side: LuxUITimeSide, combined: Bool, positionMicroseconds: Int64,
-        messages: LuxUIMessages
+        messages: LuxUIMessages, remainingFromMicroseconds: Int64? = nil
     ) -> String {
         let primary = side == .primary
         if seekBar.live {
@@ -34,7 +34,8 @@ enum LuxUIClock {
         let withHours = duration >= microsecondsPerHour
         let elapsed = format(positionMicroseconds, withHours: withHours)
         let total = format(duration, withHours: withHours)
-        let remaining = "-" + format(max(duration - positionMicroseconds, 0), withHours: withHours)
+        let remaining =
+            "-" + format(max(duration - (remainingFromMicroseconds ?? positionMicroseconds), 0), withHours: withHours)
         switch mode {
         case "elapsed_remaining":
             return primary ? "\(elapsed) / \(remaining)" : ""
@@ -52,15 +53,18 @@ enum LuxUIClock {
     }
 
     static func widestText(
-        seekBar: LuxUISeekBar, mode: String, side: LuxUITimeSide, combined: Bool, messages: LuxUIMessages
+        seekBar: LuxUISeekBar, mode: String, side: LuxUITimeSide, combined: Bool, messages: LuxUIMessages,
+        positionMicroseconds: Int64 = 0
     ) -> String {
         var reserved = seekBar
+        var elapsed = max(seekBar.durationKnown ? seekBar.durationMicroseconds : 0, positionMicroseconds)
         if seekBar.live {
             reserved = seekBar.treatedAsBehindLive()
+            elapsed = 0
         }
         let text = self.text(
-            seekBar: reserved, mode: mode, side: side, combined: combined, positionMicroseconds: 0,
-            messages: messages)
+            seekBar: reserved, mode: mode, side: side, combined: combined, positionMicroseconds: elapsed,
+            messages: messages, remainingFromMicroseconds: 0)
         return String(text.map { $0.isASCII && $0.isNumber ? "0" : $0 })
     }
 }
@@ -123,7 +127,8 @@ struct LuxUITimeView: View {
         let seekBar = model.viewModel.seekBar
         let mode = model.viewModel.progress.timeMode
         let widest = LuxUIClock.widestText(
-            seekBar: seekBar, mode: mode, side: side, combined: combined, messages: model.messages)
+            seekBar: seekBar, mode: mode, side: side, combined: combined, messages: model.messages,
+            positionMicroseconds: position)
         let shown = LuxUIClock.text(
             seekBar: seekBar, mode: mode, side: side, combined: combined, positionMicroseconds: position,
             messages: model.messages)

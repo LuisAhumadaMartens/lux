@@ -12,7 +12,7 @@ public struct LuxPlayerView<AdLayer: View>: UIViewControllerRepresentable {
     private let player: LuxPlayer
     private let model: LuxUIModel
     private let icons: LuxUIIcons?
-    private let density: DesignTokens.Density
+    let density: DesignTokens.Density
     private let overrides: DesignTokens.Overrides
     private let remote: LuxRemoteController?
     private let fullscreenOrientation: LuxFullscreenOrientation
@@ -22,7 +22,7 @@ public struct LuxPlayerView<AdLayer: View>: UIViewControllerRepresentable {
         player: LuxPlayer,
         model: LuxUIModel,
         icons: LuxUIIcons? = nil,
-        density: DesignTokens.Density = .phone,
+        density: DesignTokens.Density = .platformDefault,
         overrides: DesignTokens.Overrides = DesignTokens.Overrides(),
         remote: LuxRemoteController? = nil,
         fullscreenOrientation: LuxFullscreenOrientation = .landscape,
@@ -66,7 +66,7 @@ extension LuxPlayerView where AdLayer == EmptyView {
         player: LuxPlayer,
         model: LuxUIModel,
         icons: LuxUIIcons? = nil,
-        density: DesignTokens.Density = .phone,
+        density: DesignTokens.Density = .platformDefault,
         overrides: DesignTokens.Overrides = DesignTokens.Overrides(),
         remote: LuxRemoteController? = nil,
         fullscreenOrientation: LuxFullscreenOrientation = .landscape
