@@ -571,6 +571,9 @@ lux_status lux_ui_dispatch(lux_ui_handle ui, const lux_ui_intent* intent);
 lux_status lux_ui_dispatch_key(lux_ui_handle ui, const char* key,
                                size_t key_size, uint8_t* handled);
 lux_status lux_ui_notify_presentation(lux_ui_handle ui, uint32_t presentation);
+lux_status lux_ui_report_presentation_available(lux_ui_handle ui,
+                                                uint32_t presentation,
+                                                uint32_t available);
 lux_status lux_ui_report_gamut(lux_ui_handle ui, uint32_t gamut);
 lux_status lux_ui_report_contexts(lux_ui_handle ui,
                                   const lux_ui_contexts* contexts);

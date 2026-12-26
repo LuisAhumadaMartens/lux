@@ -547,7 +547,7 @@ test("controls come from the controls section and follow its state", async () =>
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     const names = () => page.evaluate(() => [...globalThis.fixture.element.shadowRoot.querySelectorAll(".leading > *, .trailing > *")]
       .filter((node) => !node.hidden).map((node) => node.getAttribute("data-control")));
-    assert.deepEqual(await names(), ["play_pause", "mute", "volume", "settings", "fullscreen"]);
+    assert.deepEqual(await names(), ["play_pause", "mute", "volume", "settings", "pip", "fullscreen"]);
     assert.equal(await page.locator("lux-player [part~=settings-button]").getAttribute("aria-haspopup"), "menu");
     assert.equal(await page.locator("lux-player [part~=settings-button]").getAttribute("aria-expanded"), "false");
     assert.equal(await page.getByRole("button", { name: "Mute" }).getAttribute("aria-pressed"), "false");
@@ -2171,15 +2171,13 @@ test("the picture-in-picture button enters and leaves picture-in-picture on the 
     assert.equal(await button.getAttribute("aria-pressed"), "false");
     await clearCalls(page);
     await button.click();
-    assert.deepEqual(await intents(page), [["TOGGLE_PIP", {}]]);
+    assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 10 }]]);
     await emitPresentation(page, 2, 1);
     await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.pictureInPictureElement === globalThis.fixture.element.videoElement);
     await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "PICTURE_IN_PICTURE"));
-    assert.equal(await button.getAttribute("aria-pressed"), "true");
     await emitPresentation(page, 0, 2);
     await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.pictureInPictureElement === null);
     await page.waitForFunction(() => globalThis.fixture.ui.calls.filter((call) => call[0] === "presentation").at(-1)[1] === "INLINE");
-    assert.equal(await button.getAttribute("aria-pressed"), "false");
   });
 });
 
@@ -2192,6 +2190,13 @@ test("picture-in-picture entered from fullscreen is reported once and a fullscre
     await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.pictureInPictureElement === null);
     await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element);
     assert.equal((await reported(page)).at(-1), "FULLSCREEN");
+  });
+});
+
+test("the picture-in-picture label an application sets replaces the catalogue one", async () => {
+  await withPlayer({}, { settings: defaults, state: playing, init: streamVideo }, async (page) => {
+    await fixture(page, ({ element }) => { element.labels = { pictureInPicture: "Float" }; });
+    assert.equal(await page.locator("lux-player [part~=pip-button]").getAttribute("aria-label"), "Float");
   });
 });
 

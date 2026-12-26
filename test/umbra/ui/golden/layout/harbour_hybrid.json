@@ -73,6 +73,7 @@
               "grow": false,
               "controls": [
                 "mute",
+                "pip",
                 "fullscreen"
               ]
             }

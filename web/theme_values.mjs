@@ -28,10 +28,16 @@ function cssShadow(layer) {
   return `${inset}${layer.offsetX}px ${layer.offsetY}px ${layer.blur}px ${layer.spread}px ${cssColor(layer.color)}`;
 }
 
-function cssFontFamily(families) {
-  const names = families
-    .filter((family) => family !== "inherit")
-    .map((family) => (family === "system" ? "system-ui" : family === "system-ui" ? family : JSON.stringify(family)));
+function cssFontFamily(entries, { families = new Map(), inherited = "" } = {}) {
+  const names = entries.map((entry) => {
+    if (entry === "system") {
+      return "system-ui";
+    }
+    if (entry === "inherit") {
+      return inherited;
+    }
+    return families.has(entry) ? JSON.stringify(families.get(entry)) : "";
+  }).filter((name) => name !== "");
   return names.length === 0 ? "inherit" : names.join(", ");
 }
 
@@ -50,10 +56,10 @@ export function propertyName(token) {
   return `--lux-${token.replaceAll(".", "-")}`;
 }
 
-export function tokenProperties(tokens) {
+export function tokenProperties(tokens, fonts) {
   return Object.entries(tokens ?? {})
     .filter(([name, token]) => TOKEN_NAME.test(name) && Object.hasOwn(VALUE_WRITERS, token.type))
-    .map(([name, token]) => [propertyName(name), VALUE_WRITERS[token.type](token.value)]);
+    .map(([name, token]) => [propertyName(name), VALUE_WRITERS[token.type](token.value, fonts)]);
 }
 
 export function surfaceColor(surface) {

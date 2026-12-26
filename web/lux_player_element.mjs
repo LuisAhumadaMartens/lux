@@ -7,6 +7,7 @@ import { LuxUi, LuxUiEffect, LuxUiSizeSection, LuxUiThemeSection, LuxUiViewSecti
 import { resolveSourceUrl } from "./media_output.mjs";
 import { isPhone, PresentationController } from "./presentation.mjs";
 import { SwipeGesture } from "./swipe_gesture.mjs";
+import { ThemeFonts } from "./theme_fonts.mjs";
 import { ThemeAnimator } from "./theme_animator.mjs";
 import { themeIcon } from "./theme_icons.mjs";
 import { ThemeLayout } from "./theme_layout.mjs";
@@ -68,6 +69,7 @@ const SECTION_INDICES = Object.freeze([
   ["theme_tokens", LuxUiThemeSection.THEME_TOKENS],
   ["theme_icons", LuxUiThemeSection.THEME_ICONS],
   ["theme_surfaces", LuxUiThemeSection.THEME_SURFACES],
+  ["theme_fonts", LuxUiThemeSection.THEME_FONTS],
   ["theme_animations", LuxUiThemeSection.THEME_ANIMATIONS],
   ["animation", LuxUiViewSection.ANIMATION],
   ["layout", LuxUiViewSection.LAYOUT],
@@ -106,7 +108,8 @@ const ICON_FILES = Object.freeze({
   "icon.stats": "stats.svg",
 });
 
-const MENU_LABEL_OVERRIDES = Object.freeze({
+const LABEL_OVERRIDES = Object.freeze({
+  "control.pip": "pictureInPicture",
   "menu.captions": "captions",
   "menu.captions.off": "captionsOff",
   "menu.speed": "speed",
@@ -114,7 +117,6 @@ const MENU_LABEL_OVERRIDES = Object.freeze({
 
 const CHROME_ICONS = Object.freeze({
   stats: "icon.stats",
-  pictureInPicture: "icon.pip",
 });
 
 const PRESENTATION_NAMES = Object.freeze({
@@ -663,12 +665,19 @@ button[data-control="live"][data-live-edge="true"] .icon {
   display: inline-block;
   text-align: center;
 }
-.time-probe {
+.time-probe,
+.inherited-probe {
   position: absolute;
   visibility: hidden;
   pointer-events: none;
   white-space: pre;
   font-variant-numeric: tabular-nums;
+}
+.inherited-probe {
+  transition: font-family 1ms step-start allow-discrete;
+}
+.root[data-lux-fonts] :is(.region-host, .controls, .menu, .stats, .error, .ad-band, .rotate-hint, .spinner, .time-probe) {
+  font-family: var(--lux-typography-font_family-ui);
 }
 .seekbar {
   position: relative;
@@ -982,6 +991,7 @@ export class LuxPlayerElement extends HTMLElement {
   #statsExtras = {};
   #labels = { ...DEFAULT_LABELS };
   #configuredLabels = new Set();
+  #reportedPictureInPicture = false;
   #statsOn = false;
   #announced = 0;
   #playheadFrame = null;
@@ -1006,6 +1016,10 @@ export class LuxPlayerElement extends HTMLElement {
   #timeObserver = null;
   #themeLayout = null;
   #themeSheet = null;
+  #themeFonts = new ThemeFonts();
+  #inheritedFontProbe = null;
+  #inheritedFont = "";
+  #stopInheritedFontWatch = null;
   #themeStage = null;
   #themeAnimator = null;
   #drawnIcons = new WeakMap();
@@ -1030,7 +1044,7 @@ export class LuxPlayerElement extends HTMLElement {
 
   adoptedCallback() {
     this.#adoptStyles();
-    this.#applyThemeTokens();
+    this.#loadThemeFonts();
   }
 
   connectedCallback() {
@@ -1049,6 +1063,8 @@ export class LuxPlayerElement extends HTMLElement {
     this.#applyAnimations();
     this.#glass?.resume();
     this.#applyLanguage();
+    this.#themeFonts.resume();
+    this.#applyThemeTokens();
     this.#syncPlayheadLoop();
     this.#render();
     this.#remeasureTimeCells();
@@ -1060,6 +1076,8 @@ export class LuxPlayerElement extends HTMLElement {
     this.#connected = false;
     this.#timeObserver?.disconnect();
     this.#timeObserver = null;
+    this.#syncInheritedFontWatch();
+    this.#themeFonts.suspend();
     this.#unwatchEnvironment();
     this.#themeAnimator?.stop();
     this.#cancelSeek();
@@ -1411,6 +1429,7 @@ export class LuxPlayerElement extends HTMLElement {
     this.#labels = { ...DEFAULT_LABELS, ...(value ?? {}) };
     this.#render();
     if (this.#root !== null) {
+      this.#renderControls();
       this.#renderMenu();
     }
   }
@@ -1528,14 +1547,55 @@ export class LuxPlayerElement extends HTMLElement {
     ];
   }
 
+  #loadThemeFonts() {
+    this.#themeFonts.load(this.ownerDocument, this.#sections.theme_fonts?.fonts);
+    if (!this.#connected) {
+      this.#themeFonts.suspend();
+    }
+    this.#applyThemeTokens();
+  }
+
   #applyThemeTokens() {
     const style = this.#themeSheet.cssRules[0].style;
     style.cssText = "";
-    if (this.hasAttribute("page-tokens")) {
+    const families = this.#themeFonts.families;
+    const themed = !this.hasAttribute("page-tokens");
+    this.#root.toggleAttribute("data-lux-fonts", themed && families.size > 0);
+    this.#syncInheritedFontWatch();
+    if (!themed) {
       return;
     }
-    for (const [name, value] of tokenProperties(this.#sections.theme_tokens?.tokens)) {
+    this.#inheritedFont = families.size > 0 && this.isConnected
+      ? this.ownerDocument.defaultView?.getComputedStyle(this).fontFamily ?? "" : "";
+    const fontOptions = { families, inherited: this.#inheritedFont };
+    for (const [name, value] of tokenProperties(this.#sections.theme_tokens?.tokens, fontOptions)) {
       style.setProperty(name, value);
+    }
+  }
+
+  #syncInheritedFontWatch() {
+    const view = this.ownerDocument.defaultView;
+    const needed = this.#connected && this.#root.hasAttribute("data-lux-fonts")
+      && view !== null && !view.CSS.supports("transition-behavior", "allow-discrete");
+    if (!needed) {
+      this.#stopInheritedFontWatch?.();
+      this.#stopInheritedFontWatch = null;
+    } else if (this.#stopInheritedFontWatch === null) {
+      const update = () => {
+        if (view.getComputedStyle(this).fontFamily !== this.#inheritedFont) {
+          this.#applyThemeTokens();
+        }
+      };
+      const mutations = new view.MutationObserver(update);
+      for (let node = this; node !== null; node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host ?? null) {
+        mutations.observe(node, { attributes: true });
+      }
+      const resize = new view.ResizeObserver(update);
+      resize.observe(this.#inheritedFontProbe);
+      this.#stopInheritedFontWatch = () => {
+        mutations.disconnect();
+        resize.disconnect();
+      };
     }
   }
 
@@ -1739,6 +1799,19 @@ export class LuxPlayerElement extends HTMLElement {
     }
   }
 
+  #label(key, args = {}) {
+    const override = LABEL_OVERRIDES[key];
+    if (override !== undefined &&
+        (this.#configuredLabels.has(override) || this.#labels[override] !== DEFAULT_LABELS[override])) {
+      return this.#labels[override];
+    }
+    return this.#text(key, args);
+  }
+
+  #nodeLabel(node) {
+    return this.#label(node.label_key, node.label_args ?? {});
+  }
+
   #applyLanguage() {
     if (this.#root !== null) {
       this.#root.setAttribute("dir", uiDirection(this.#locale()));
@@ -1811,6 +1884,7 @@ export class LuxPlayerElement extends HTMLElement {
       return;
     }
     this.#ui = ui;
+    this.#reportedPictureInPicture = false;
     this.#layout = layout;
     this.#uiRtl = rtl;
     this.#sections = {};
@@ -1993,7 +2067,7 @@ export class LuxPlayerElement extends HTMLElement {
     }
     this.#controlNodes.clear();
     this.#applyThemeLayout();
-    this.#applyThemeTokens();
+    this.#loadThemeFonts();
     this.#applySurfaces();
     this.#redrawIcons();
     this.#menuKey = "";
@@ -2067,10 +2141,7 @@ export class LuxPlayerElement extends HTMLElement {
     const statsButton = element("button", {
       part: "button stats-button", type: "button", "data-chrome": "stats", "aria-pressed": "false",
     }, [iconNode()]);
-    const pipButton = element("button", {
-      part: "button pip-button", type: "button", "data-chrome": "pip", "aria-pressed": "false", hidden: "",
-    }, [iconNode()]);
-    const custom = element("div", { class: "custom" }, [statsButton, pipButton]);
+    const custom = element("div", { class: "custom" }, [statsButton]);
 
     const buffered = element("div", { class: "buffers" });
     const played = element("div", { part: "seekbar-played", class: "played" });
@@ -2105,9 +2176,15 @@ export class LuxPlayerElement extends HTMLElement {
     this.#frame = frame;
     this.#timeProbe = element("span", { class: "time-probe", "aria-hidden": "true" },
       [..."0123456789"].map((digit) => element("span", {}, [digit])));
-    root.append(this.#timeProbe);
+    this.#inheritedFontProbe = element("span", { class: "inherited-probe", "aria-hidden": "true" }, ["mmmmmmmmlli0123456789"]);
+    this.#inheritedFontProbe.addEventListener("transitionrun", (event) => {
+      if (event.propertyName === "font-family" && this.#root.hasAttribute("data-lux-fonts")) {
+        this.#applyThemeTokens();
+      }
+    });
+    root.append(this.#timeProbe, this.#inheritedFontProbe);
     this.#parts = {
-      video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, adContainer, stats, statsButton, pipButton,
+      video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, adContainer, stats, statsButton,
       rotateHint, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, politeLive,
       assertiveLive, bar, progress, leading, trailing, time, timeSecondary, custom, spacer, topRegions, centreRegions,
     };
@@ -2171,7 +2248,6 @@ export class LuxPlayerElement extends HTMLElement {
       setting: (key) => this.#setting(key),
       highContrast: () => this.#contexts().contrast === "high",
     });
-    pipButton.addEventListener("click", () => this.#send("TOGGLE_PIP"));
     statsButton.addEventListener("click", () => {
       this.#statsOn = !this.#statsOn;
       this.#renderStats();
@@ -2245,7 +2321,9 @@ export class LuxPlayerElement extends HTMLElement {
     if (dirty.has("size")) {
       this.#applySize();
     }
-    if (dirty.has("theme_tokens")) {
+    if (dirty.has("theme_fonts")) {
+      this.#loadThemeFonts();
+    } else if (dirty.has("theme_tokens")) {
       this.#applyThemeTokens();
     }
     if (dirty.has("theme_icons")) {
@@ -2400,7 +2478,7 @@ export class LuxPlayerElement extends HTMLElement {
     this.#layoutObserver?.disconnect();
     this.#layoutObserver = new globalThis.ResizeObserver(() => this.#scheduleFit());
     for (const node of [this, this.#parts.controls, this.#root, this.#parts.time, this.#parts.timeSecondary,
-      this.#parts.statsButton, this.#parts.pipButton]) {
+      this.#parts.statsButton]) {
       this.#layoutObserver.observe(node);
     }
   }
@@ -2494,7 +2572,7 @@ export class LuxPlayerElement extends HTMLElement {
 
   #updateControl(entry, item) {
     const node = entry.node;
-    const label = this.#text(item.label_key);
+    const label = this.#label(item.label_key);
     node.hidden = !item.visible || (item.name === "fullscreen" && this.#presentationController.fullscreenMode === null);
     node.setAttribute("data-control-id", String(item.control_id));
     const labelled = entry.input ?? node;
@@ -2777,18 +2855,10 @@ export class LuxPlayerElement extends HTMLElement {
       return;
     }
     container.inert = false;
-    const labelOf = (node) => {
-      const override = MENU_LABEL_OVERRIDES[node.label_key];
-      if (override !== undefined &&
-          (this.#configuredLabels.has(override) || this.#labels[override] !== DEFAULT_LABELS[override])) {
-        return this.#labels[override];
-      }
-      return this.#text(node.label_key, node.label_args ?? {});
-    };
     const entries = level.node.children.map((child) => ({
-      kind: child.kind, label: labelOf(child), selected: child.selected,
+      kind: child.kind, label: this.#nodeLabel(child), selected: child.selected,
     }));
-    const title = level.trail.length > 0 ? labelOf(level.trail[level.trail.length - 1]) : this.#text("control.settings");
+    const title = level.trail.length > 0 ? this.#nodeLabel(level.trail.at(-1)) : this.#text("control.settings");
     const key = JSON.stringify([this.#sections.menu.path, title, entries]);
     container.hidden = false;
     list.setAttribute("aria-label", title);
@@ -2923,6 +2993,18 @@ export class LuxPlayerElement extends HTMLElement {
       return Promise.reject(new DOMException("Fullscreen is not available", "NotSupportedError"));
     }
     return Promise.resolve(request.call(this, options));
+  }
+
+  #reportPictureInPicture(available) {
+    if (this.#ui === null || this.#reportedPictureInPicture === available) {
+      return;
+    }
+    this.#reportedPictureInPicture = available;
+    try {
+      this.#ui.reportPresentationAvailable?.("PICTURE_IN_PICTURE", available);
+    } catch (error) {
+      this.#reportUiError(error);
+    }
   }
 
   #reportPresentation(presentation) {
@@ -3272,10 +3354,7 @@ export class LuxPlayerElement extends HTMLElement {
     this.#root.setAttribute("aria-label", this.#labels.player);
     const presentation = this.#presentationController;
     presentation.refresh();
-    parts.pipButton.hidden = player === null || !presentation.pictureInPictureAvailable;
-    parts.pipButton.setAttribute("aria-label", this.#labels.pictureInPicture);
-    parts.pipButton.setAttribute("aria-pressed", String(presentation.pictureInPicture));
-    this.#setIcon(parts.pipButton.firstChild, CHROME_ICONS.pictureInPicture);
+    this.#reportPictureInPicture(player !== null && presentation.pictureInPictureAvailable);
     parts.statsButton.setAttribute("aria-label", this.#labels.stats);
     parts.statsButton.setAttribute("aria-pressed", String(this.#statsOn));
     this.#setIcon(parts.statsButton.firstChild, CHROME_ICONS.stats);

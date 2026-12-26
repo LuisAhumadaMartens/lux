@@ -576,7 +576,7 @@ at the location where they appear.
 
 | Location | Description | Constraints |
 | --- | --- | --- |
-| `#` |  | `enum` `["play_pause", "mute", "volume", "settings", "fullscreen", "live"]` |
+| `#` |  | `enum` `["play_pause", "mute", "volume", "settings", "pip", "fullscreen", "live"]` |
 
 ### Definition `region`
 
@@ -921,7 +921,7 @@ Each group lists the identifiers, values and limits declared in `contract.json`.
 
 | Entry | Value |
 | --- | --- |
-| `/controls/placeable` | `"play_pause"`, `"mute"`, `"volume"`, `"settings"`, `"fullscreen"`, `"live"` |
+| `/controls/placeable` | `"play_pause"`, `"mute"`, `"volume"`, `"settings"`, `"pip"`, `"fullscreen"`, `"live"` |
 | `/controls/unplaceable` | `"seek_bar"`, `"skip_ad"`, `"ad_learn_more"` |
 
 ### Contract entry `routeControls`

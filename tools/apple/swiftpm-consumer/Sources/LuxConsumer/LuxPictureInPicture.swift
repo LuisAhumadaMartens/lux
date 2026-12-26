@@ -60,6 +60,7 @@ package protocol LuxPictureInPictureWindowOwner: AnyObject {
     func setPlaying(_ playing: Bool)
     func skip(by seconds: Double)
     func windowDidChange(active: Bool)
+    func windowPossibilityDidChange()
     func restoreInterface(_ completion: @escaping (Bool) -> Void)
 }
 
@@ -81,6 +82,8 @@ public final class LuxPictureInPicture {
     public private(set) var isActive = false
     public var activeDidChange: (@MainActor (Bool) -> Void)?
     public var restoreUserInterface: (@MainActor (@escaping (Bool) -> Void) -> Void)?
+    package var availabilityDidChange: (@MainActor (Bool) -> Void)?
+    package var isAvailable: Bool { isActive || window?.isPossible == true }
 
     public var isPossible: Bool {
         refresh()
@@ -96,6 +99,7 @@ public final class LuxPictureInPicture {
     private var owner: Owner?
     private var observation: Task<Void, Never>?
     private var invalidated = false
+    private var reportedAvailable = false
     private var shown: (paused: Bool, range: LuxPictureInPictureTimeRange)?
 
     public convenience init(player: LuxPlayer, layer: CALayer) {
@@ -153,6 +157,7 @@ public final class LuxPictureInPicture {
         invalidated = true
         observation?.cancel()
         observation = nil
+        publishAvailability()
     }
 
     private var mayStart: Bool {
@@ -162,6 +167,7 @@ public final class LuxPictureInPicture {
 
     package func refresh() {
         guard !invalidated else { return }
+        defer { publishAvailability() }
         let current = options()
         let picture = current.enabled
             ? layer.sublayers?.first { $0 is AVSampleBufferDisplayLayer || $0 is AVPlayerLayer }
@@ -189,6 +195,12 @@ public final class LuxPictureInPicture {
         }
     }
 
+    private func publishAvailability() {
+        guard isAvailable != reportedAvailable else { return }
+        reportedAvailable = isAvailable
+        availabilityDidChange?(isAvailable)
+    }
+
     private func discardWindow() {
         window?.discard()
         window = nil
@@ -202,6 +214,7 @@ public final class LuxPictureInPicture {
         guard active != isActive else { return }
         isActive = active
         activeDidChange?(active)
+        publishAvailability()
     }
 
     @MainActor
@@ -240,6 +253,10 @@ public final class LuxPictureInPicture {
             model?.report(active)
         }
 
+        func windowPossibilityDidChange() {
+            model?.publishAvailability()
+        }
+
         func restoreInterface(_ completion: @escaping (Bool) -> Void) {
             if let restore = model?.restoreUserInterface {
                 restore(completion)
@@ -254,6 +271,7 @@ public final class LuxPictureInPicture {
 package final class LuxSystemPictureInPictureWindow: NSObject, LuxPictureInPictureWindow {
     private weak var owner: (any LuxPictureInPictureWindowOwner)?
     private var controller: AVPictureInPictureController?
+    private var possibilityObservation: NSKeyValueObservation?
 
     package init?(content: CALayer, owner: any LuxPictureInPictureWindowOwner) {
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return nil }
@@ -269,6 +287,11 @@ package final class LuxSystemPictureInPictureWindow: NSObject, LuxPictureInPictu
         }
         guard let controller else { return nil }
         controller.delegate = self
+        possibilityObservation = controller.observe(\.isPictureInPicturePossible) { [weak self] _, _ in
+            Task { @MainActor in
+                self?.owner?.windowPossibilityDidChange()
+            }
+        }
     }
 
     package var isPossible: Bool { controller?.isPictureInPicturePossible == true }
@@ -303,6 +326,7 @@ package final class LuxSystemPictureInPictureWindow: NSObject, LuxPictureInPictu
     }
 
     package func discard() {
+        possibilityObservation = nil
         controller?.delegate = nil
         controller?.stopPictureInPicture()
         controller = nil
