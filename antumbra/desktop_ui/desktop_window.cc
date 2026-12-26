@@ -956,7 +956,8 @@ class DesktopWindow::Impl final
     }
     if (ui_ != nullptr) {
       std::vector<std::string> seek_devices;
-      if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+      if (event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+          event.type == SDL_EVENT_FINGER_UP) {
         seek_devices = umbra::player::internal::SettingsAccess::Snapshot(
                            player_.settings())
                            .Get(umbra::settings::kUiDoubleTapSeekDevices);

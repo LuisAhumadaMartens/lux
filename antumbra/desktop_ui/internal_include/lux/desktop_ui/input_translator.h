@@ -59,6 +59,7 @@ class InputTranslator {
                         std::span<const std::string> seek_devices,
                         std::vector<umbra::ui::Input>& out);
 
+  void CancelPress(std::vector<umbra::ui::Input>& out);
   static void OnWheel(const SDL_MouseWheelEvent& wheel, const Layout& layout,
                       std::vector<umbra::ui::Input>& out);
   bool OnMenuButton(Point point, const Layout& layout, bool pressed,
@@ -67,6 +68,7 @@ class InputTranslator {
   Interaction interaction_;
   std::optional<std::size_t> menu_press_;
   std::optional<SurfaceClick> surface_click_;
+  std::optional<SDL_MouseButtonEvent> held_touch_release_;
   bool menu_dismiss_ = false;
   Drag drag_ = Drag::kNone;
   bool pointer_in_band_ = false;

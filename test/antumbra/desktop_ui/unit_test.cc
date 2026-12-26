@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -89,6 +90,30 @@ const TextShaper& Shaper() {
 
 float Advance(const std::string& text) {
   return Shaper().Shape(text, TextDirection::kLeftToRight).advance;
+}
+
+template <typename T>
+bool Contains(const std::vector<umbra::ui::Input>& inputs) {
+  return std::ranges::any_of(inputs, [](const umbra::ui::Input& input) {
+    const auto* intent = std::get_if<umbra::ui::Intent>(&input);
+    return intent != nullptr && std::holds_alternative<T>(*intent);
+  });
+}
+
+std::vector<umbra::ui::Input> Release(InputTranslator& translator,
+                                      SDL_Event& event, const Layout& layout,
+                                      bool chrome_visible,
+                                      std::span<const std::string> devices) {
+  event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  auto inputs =
+      translator.Translate(event, layout, chrome_visible, false, devices);
+  if (event.button.which == SDL_TOUCH_MOUSEID) {
+    EXPECT_TRUE(inputs.empty());
+    event.type = SDL_EVENT_FINGER_UP;
+    inputs =
+        translator.Translate(event, layout, chrome_visible, false, devices);
+  }
+  return inputs;
 }
 
 TEST(TextShapingTest, ShapesLatinTextIntoOneGlyphPerLetter) {
@@ -826,8 +851,7 @@ TEST(InputTranslatorTest, SeeksOnlyForAnEnabledDoubleClickOnTheVideo) {
       event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
       static_cast<void>(
           translator.Translate(event, layout, true, false, devices));
-      event.type = SDL_EVENT_MOUSE_BUTTON_UP;
-      return translator.Translate(event, layout, true, false, devices);
+      return Release(translator, event, layout, true, devices);
     };
     const auto initial = click(first, 1);
     const auto result = click(second, 2);
@@ -865,15 +889,8 @@ TEST(InputTranslatorTest, SeeksForEveryPairInARunOfTaps) {
     event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     static_cast<void>(
         translator.Translate(event, layout, true, false, devices));
-    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
-    const auto released =
-        translator.Translate(event, layout, true, false, devices);
-    sought.push_back(
-        std::ranges::any_of(released, [](const umbra::ui::Input& input) {
-          const auto* intent = std::get_if<umbra::ui::Intent>(&input);
-          return intent != nullptr &&
-                 std::holds_alternative<umbra::ui::SeekSteps>(*intent);
-        }));
+    const auto released = Release(translator, event, layout, true, devices);
+    sought.push_back(Contains<umbra::ui::SeekSteps>(released));
   }
   EXPECT_EQ(sought, (std::vector<bool>{false, true, false, true}));
 }
@@ -912,18 +929,78 @@ TEST(InputTranslatorTest, SurfacePressKeepsHiddenControlsShown) {
     event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     auto inputs =
         translator.Translate(event, layout, chrome_visible, false, devices);
-    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
-    auto released =
-        translator.Translate(event, layout, chrome_visible, false, devices);
+    auto released = Release(translator, event, layout, chrome_visible, devices);
     inputs.insert(inputs.end(), released.begin(), released.end());
-    return std::ranges::any_of(inputs, [](const umbra::ui::Input& input) {
-      const auto* intent = std::get_if<umbra::ui::Intent>(&input);
-      return intent != nullptr &&
-             std::holds_alternative<umbra::ui::ToggleControls>(*intent);
-    });
+    return Contains<umbra::ui::ToggleControls>(inputs);
   };
   EXPECT_FALSE(tap(false));
   EXPECT_TRUE(tap(true));
+}
+
+TEST(InputTranslatorTest, CancelledTouchDoesNotCompleteADoubleTap) {
+  Layout layout;
+  layout.viewport = Size{640.0F, 360.0F};
+  const std::vector<std::string> devices{"touch"};
+  InputTranslator translator;
+  SDL_Event event{};
+  event.button.button = SDL_BUTTON_LEFT;
+  event.button.which = SDL_TOUCH_MOUSEID;
+  event.button.x = 480.0F;
+  event.button.y = 30.0F;
+  const auto touch = [&](std::uint8_t count, SDL_EventType end) {
+    event.button.clicks = count;
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    static_cast<void>(
+        translator.Translate(event, layout, true, false, devices));
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    EXPECT_TRUE(
+        translator.Translate(event, layout, true, false, devices).empty());
+    event.type = end;
+    return translator.Translate(event, layout, true, false, devices);
+  };
+  EXPECT_TRUE(
+      Contains<umbra::ui::ToggleControls>(touch(1, SDL_EVENT_FINGER_UP)));
+  EXPECT_TRUE(touch(2, SDL_EVENT_FINGER_CANCELED).empty());
+  EXPECT_FALSE(Contains<umbra::ui::SeekSteps>(touch(3, SDL_EVENT_FINGER_UP)));
+  EXPECT_TRUE(Contains<umbra::ui::SeekSteps>(touch(4, SDL_EVENT_FINGER_UP)));
+}
+
+TEST(InputTranslatorTest, CancelledTouchDoesNotActivateAControlOrSeek) {
+  Layout layout;
+  layout.viewport = Size{640.0F, 360.0F};
+  ControlLayout play;
+  play.id = umbra::ui::ControlId::kPlayPause;
+  play.hit = Rect{0.0F, 300.0F, 40.0F, 40.0F};
+  ControlLayout seek_bar;
+  seek_bar.id = umbra::ui::ControlId::kSeekBar;
+  seek_bar.hit = Rect{100.0F, 300.0F, 200.0F, 40.0F};
+  seek_bar.track = Rect{100.0F, 318.0F, 200.0F, 4.0F};
+  seek_bar.slider = true;
+  layout.controls = {play, seek_bar};
+  const auto cancel = [&](float x) {
+    InputTranslator translator;
+    SDL_Event event{};
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.which = SDL_TOUCH_MOUSEID;
+    event.button.x = x;
+    event.button.y = 320.0F;
+    event.button.clicks = 1;
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    static_cast<void>(translator.Translate(event, layout, true));
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    EXPECT_TRUE(translator.Translate(event, layout, true).empty());
+    event.type = SDL_EVENT_FINGER_CANCELED;
+    auto inputs = translator.Translate(event, layout, true);
+    EXPECT_FALSE(translator.Dragging());
+    EXPECT_EQ(translator.GetInteraction().pressed, std::nullopt);
+    event.type = SDL_EVENT_FINGER_UP;
+    EXPECT_TRUE(translator.Translate(event, layout, true).empty());
+    return inputs;
+  };
+  EXPECT_TRUE(cancel(20.0F).empty());
+  const auto scrubbed = cancel(200.0F);
+  EXPECT_TRUE(Contains<umbra::ui::ScrubCancel>(scrubbed));
+  EXPECT_FALSE(Contains<umbra::ui::ScrubEnd>(scrubbed));
 }
 
 TEST(StringsTest, PseudoLocalesAccentAndExpandButKeepPlaceholders) {

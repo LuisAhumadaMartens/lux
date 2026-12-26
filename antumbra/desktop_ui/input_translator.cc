@@ -149,6 +149,7 @@ void InputTranslator::OnMotion(Point point, bool touch, const Layout& layout,
 void InputTranslator::OnButtonDown(Point point, const Layout& layout,
                                    bool chrome_visible,
                                    std::vector<Input>& out) {
+  held_touch_release_.reset();
   if (!layout.provider_reserved.Empty() &&
       layout.provider_reserved.Contains(point)) {
     interaction_.pressed = std::nullopt;
@@ -245,6 +246,18 @@ void InputTranslator::OnButtonUp(const SDL_MouseButtonEvent& button,
   press_started_on_video_ = false;
 }
 
+void InputTranslator::CancelPress(std::vector<Input>& out) {
+  if (drag_ == Drag::kSeek) {
+    out.emplace_back(umbra::ui::Intent{umbra::ui::ScrubCancel{}});
+  }
+  drag_ = Drag::kNone;
+  interaction_.pressed = std::nullopt;
+  press_started_on_video_ = false;
+  surface_click_.reset();
+  menu_press_ = std::nullopt;
+  menu_dismiss_ = false;
+}
+
 void InputTranslator::OnWheel(const SDL_MouseWheelEvent& wheel,
                               const Layout& layout, std::vector<Input>& out) {
   const Point point{wheel.mouse_x, wheel.mouse_y};
@@ -327,11 +340,27 @@ std::vector<Input> InputTranslator::Translate(
     }
     case SDL_EVENT_MOUSE_BUTTON_UP: {
       const auto& button = EventAs<SDL_MouseButtonEvent>(event);
-      if (button.button == SDL_BUTTON_LEFT) {
+      if (button.button != SDL_BUTTON_LEFT) {
+        break;
+      }
+      if (button.which == SDL_TOUCH_MOUSEID) {
+        held_touch_release_ = button;
+      } else {
         OnButtonUp(button, layout, chrome_visible, seek_devices, out);
       }
       break;
     }
+    case SDL_EVENT_FINGER_UP:
+      if (const auto release =
+              std::exchange(held_touch_release_, std::nullopt)) {
+        OnButtonUp(*release, layout, chrome_visible, seek_devices, out);
+      }
+      break;
+    case SDL_EVENT_FINGER_CANCELED:
+      if (std::exchange(held_touch_release_, std::nullopt).has_value()) {
+        CancelPress(out);
+      }
+      break;
     case SDL_EVENT_MOUSE_WHEEL:
       OnWheel(EventAs<SDL_MouseWheelEvent>(event), layout, out);
       break;

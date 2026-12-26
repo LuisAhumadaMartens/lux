@@ -375,8 +375,10 @@ With `lux-cli`, pass a comma-separated list such as `--set ui.double_tap_seek.de
   a screen shorter than 600 CSS pixels on its shortest edge is classified as a phone and a larger one as a
   tablet. The TV layout selects `tv`. A touchscreen laptop with a fine primary pointer is a desktop, and
   its touch events also match `touch`.
-- The SDL desktop renderer recognises touch through SDL's touch-generated mouse events. An integrator can
-  opt in to mouse double-clicks with `desktop`.
+- The SDL desktop renderer recognises touch through SDL's touch-generated mouse events. SDL releases that
+  mouse button both when a finger lifts and when the system cancels the touch, so the renderer acts on the
+  release only once `SDL_EVENT_FINGER_UP` follows. A cancelled touch activates nothing, seeks nothing and
+  cancels a scrub. An integrator can opt in to mouse double-clicks with `desktop`.
 - iPhone and iPad use the native phone and tablet idioms. The existing `ui.double_tap_seek.enabled` setting
   can disable their gesture. The Siri Remote has no tap location on the video surface.
 
