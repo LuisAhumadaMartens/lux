@@ -28,6 +28,17 @@ struct FakeError {
   umbra::base::ErrorDetail failure;
 };
 
+struct FakeSettings {
+  std::vector<std::string>* calls;
+  const bool* accept;
+
+  [[nodiscard]] std::optional<int> Set(std::string_view key,
+                                       const std::string& value) const {
+    calls->push_back(std::string(key) + " " + value);
+    return *accept ? std::nullopt : std::optional<int>(1);
+  }
+};
+
 struct FakePlayer {
   std::vector<std::string> calls;
   bool is_ended = false;
@@ -37,6 +48,10 @@ struct FakePlayer {
   std::vector<umbra::player::VideoTrack> video;
   std::function<void()> on_dispatch;
   std::vector<umbra::player::TimeRange> seekable_ranges;
+
+  [[nodiscard]] FakeSettings settings() {
+    return FakeSettings{.calls = &calls, .accept = &accept};
+  }
 
   [[nodiscard]] bool ended() const { return is_ended; }
   [[nodiscard]] std::optional<FakeError> error() const {
@@ -294,6 +309,23 @@ TEST(ScenarioRunnerTest, SelectsAudioAndQualityByPositionInTheLists) {
   EXPECT_EQ(harness.player.calls,
             (std::vector<std::string>{"audio a1", "video v2", "auto"}));
   EXPECT_TRUE(harness.runner.Finished());
+}
+
+TEST(ScenarioRunnerTest, AThemeStepWritesTheThemeSetting) {
+  Harness harness(R"({"do":"theme","id":"cat.lux.theme.edge"})");
+  harness.runner.Advance(harness.player);
+  EXPECT_FALSE(harness.runner.Failed());
+  EXPECT_EQ(harness.player.calls,
+            (std::vector<std::string>{"ui.theme.id cat.lux.theme.edge"}));
+}
+
+TEST(ScenarioRunnerTest, ARefusedThemeFailsTheScenarioAtThatStep) {
+  Harness harness(R"({"do":"theme","id":"x"})");
+  harness.player.accept = false;
+  harness.runner.Advance(harness.player);
+  EXPECT_TRUE(harness.runner.Failed());
+  EXPECT_EQ(harness.errors.str(),
+            "scenario step 1 (theme): the player refused the theme\n");
 }
 
 TEST(ScenarioRunnerTest, ATrackThatDoesNotExistFailsTheScenario) {

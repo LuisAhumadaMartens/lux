@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-17 settings in the `playback` namespace. See the [settings reference index](README.md).
+18 settings in the `playback` namespace. See the [settings reference index](README.md).
 
 <a id="playback.background.enabled"></a>
 
@@ -57,6 +57,24 @@ Display refresh-rate matching, ADR-0030. The default is `seamless`. On tvOS, any
 | `off` | Matching is disabled. |
 | `seamless` | Only switches that do not blank the screen are made. |
 | `always` | Mode switches that blank the screen are also allowed. |
+
+<a id="playback.enqueue_ahead_ms"></a>
+
+## `playback.enqueue_ahead_ms`
+
+Media time queued ahead of the render clock on ports that hand compressed samples to a platform renderer.
+
+| Field | Value |
+|-------|-------|
+| Type | `integer` |
+| Default | `500` |
+| Range | `100` to `5000` |
+| Unit | `ms` |
+| Platforms | macOS, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
 
 <a id="playback.lifecycle.pause_on_stop"></a>
 

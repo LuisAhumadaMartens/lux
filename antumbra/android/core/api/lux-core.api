@@ -1452,6 +1452,7 @@ public final class cat/lux/core/LuxPlayer : java/lang/AutoCloseable {
 	public final fun getStatistics ()Lcat/lux/core/LuxStatistics;
 	public final fun getTargetLatency ()Ljava/lang/Double;
 	public final fun getTextTracks ()Ljava/util/List;
+	public final fun getThemeReport ()Lcat/lux/core/LuxThemeReport;
 	public final fun getTimedMetadata ()Lkotlinx/coroutines/flow/Flow;
 	public final fun getTimeline ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTracks ()Lkotlinx/coroutines/flow/StateFlow;
@@ -1464,6 +1465,11 @@ public final class cat/lux/core/LuxPlayer : java/lang/AutoCloseable {
 	public final fun play ()V
 	public final fun play (J)V
 	public final fun prepare (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun registerTheme ([B)Lcat/lux/core/LuxThemeReport;
+	public final fun registerTheme ([BLjava/lang/String;)Lcat/lux/core/LuxThemeReport;
+	public final fun registerTheme ([BLjava/lang/String;Z)Lcat/lux/core/LuxThemeReport;
+	public final fun registerTheme ([BLjava/lang/String;ZZ)Lcat/lux/core/LuxThemeReport;
+	public static synthetic fun registerTheme$default (Lcat/lux/core/LuxPlayer;[BLjava/lang/String;ZZILjava/lang/Object;)Lcat/lux/core/LuxThemeReport;
 	public final fun removeCue (IJ)V
 	public final fun reportClientSideAdBreak (Ljava/lang/String;D)Z
 	public final fun resetUserSetting (Lcat/lux/core/LuxSettingKey;)V
@@ -1729,6 +1735,62 @@ public final class cat/lux/core/LuxTextTrack {
 	public final fun getMode ()Lcat/lux/LuxTextTrackMode;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class cat/lux/core/LuxThemeDiagnostic {
+	public fun <init> (Lcat/lux/core/LuxThemeSeverity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Lcat/lux/core/LuxThemeSeverity;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (Lcat/lux/core/LuxThemeSeverity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcat/lux/core/LuxThemeDiagnostic;
+	public static synthetic fun copy$default (Lcat/lux/core/LuxThemeDiagnostic;Lcat/lux/core/LuxThemeSeverity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcat/lux/core/LuxThemeDiagnostic;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFile ()Ljava/lang/String;
+	public final fun getMember ()Ljava/lang/String;
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getRule ()Ljava/lang/String;
+	public final fun getSeverity ()Lcat/lux/core/LuxThemeSeverity;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class cat/lux/core/LuxThemeOperation : java/lang/Enum {
+	public static final field Registration Lcat/lux/core/LuxThemeOperation;
+	public static final field Selection Lcat/lux/core/LuxThemeOperation;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcat/lux/core/LuxThemeOperation;
+	public static fun values ()[Lcat/lux/core/LuxThemeOperation;
+}
+
+public final class cat/lux/core/LuxThemeReport {
+	public fun <init> (Lcat/lux/core/LuxThemeOperation;Ljava/lang/Boolean;Ljava/lang/String;ZLjava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()Lcat/lux/core/LuxThemeOperation;
+	public final fun component2 ()Ljava/lang/Boolean;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/util/List;
+	public final fun copy (Lcat/lux/core/LuxThemeOperation;Ljava/lang/Boolean;Ljava/lang/String;ZLjava/lang/String;Ljava/util/List;)Lcat/lux/core/LuxThemeReport;
+	public static synthetic fun copy$default (Lcat/lux/core/LuxThemeReport;Lcat/lux/core/LuxThemeOperation;Ljava/lang/Boolean;Ljava/lang/String;ZLjava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcat/lux/core/LuxThemeReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApplied ()Z
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getOperation ()Lcat/lux/core/LuxThemeOperation;
+	public final fun getRegistered ()Ljava/lang/Boolean;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class cat/lux/core/LuxThemeSeverity : java/lang/Enum {
+	public static final field Error Lcat/lux/core/LuxThemeSeverity;
+	public static final field Warning Lcat/lux/core/LuxThemeSeverity;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcat/lux/core/LuxThemeSeverity;
+	public static fun values ()[Lcat/lux/core/LuxThemeSeverity;
 }
 
 public final class cat/lux/core/LuxTimeRange {

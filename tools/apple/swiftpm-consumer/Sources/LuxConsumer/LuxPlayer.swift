@@ -637,6 +637,61 @@ public final class LuxPlayer {
         }
     }
 
+    public func registerTheme(
+        _ bundle: Data,
+        digest: String? = nil,
+        allowDowngrade: Bool = false,
+        allowPublisherChange: Bool = false
+    ) throws -> LuxThemeReport {
+        var flags: UInt32 = 0
+        if allowDowngrade {
+            flags |= UInt32(LUX_THEME_REGISTRATION_ALLOW_DOWNGRADE)
+        }
+        if allowPublisherChange {
+            flags |= UInt32(LUX_THEME_REGISTRATION_ALLOW_PUBLISHER_CHANGE)
+        }
+        let status = bundle.withUnsafeBytes { bytes in
+            (digest ?? "").withCString { text in
+                var registration = lux_theme_registration()
+                registration.struct_size = UInt32(MemoryLayout<lux_theme_registration>.size)
+                registration.flags = flags
+                registration.bundle = bytes.bindMemory(to: UInt8.self).baseAddress
+                registration.bundle_size = bytes.count
+                registration.expected_digest = digest == nil ? nil : text
+                registration.expected_digest_size = digest?.utf8.count ?? 0
+                var registered: UInt8 = 0
+                return lux_theme_register(handle, &registration, &registered)
+            }
+        }
+        if status != LUX_STATUS_UNSUPPORTED {
+            try Self.check(status)
+        }
+        guard let report = try themeReport else {
+            throw LuxError.unsupported
+        }
+        return report
+    }
+
+    public var themeReport: LuxThemeReport? {
+        get throws {
+            var size = 0
+            let first = lux_theme_read_report(handle, nil, &size)
+            if first == LUX_STATUS_UNSUPPORTED {
+                return nil
+            }
+            if first != LUX_STATUS_BUFFER_TOO_SMALL {
+                try Self.check(first)
+            }
+            if size == 0 {
+                return nil
+            }
+            var bytes = [CChar](repeating: 0, count: size)
+            try Self.check(lux_theme_read_report(handle, &bytes, &size))
+            let json = Data(bytes.prefix(size).map { UInt8(bitPattern: $0) })
+            return try JSONDecoder().decode(LuxThemeReport.self, from: json)
+        }
+    }
+
     private func startPump() {
         guard pump == nil, handle != 0 else { return }
         pump = Task { [weak self] in

@@ -69,6 +69,8 @@ bool RegisterSignalBindings(JNIEnv* env);
 
 bool RegisterUiBindings(JNIEnv* env);
 
+bool RegisterThemeBindings(JNIEnv* env);
+
 }
 
 #endif

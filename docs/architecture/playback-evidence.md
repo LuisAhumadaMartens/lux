@@ -475,7 +475,7 @@ seeks or rate changes is reproducible. `lux-cli --scenario <path>` and the brows
   `position_us` the first `timeupdate` at or beyond that `currentTime`.
 - **Actions.** `play`, `pause`, `seek` (`target_us`, `mode` of `accurate` or `fast`, and `from` of `zero` or
   `seekable_start`), `seek_to_live`, `rate` (`rate`), `select_audio` (`index`), `select_quality` (`index`, or
-  `"auto"`) and `quit`.
+  `"auto"`), `theme` (`id`) and `quit`.
 - A `seek` with `from` set to `seekable_start` adds `target_us` to the start of the first `seekable` range when the
   step runs, so a live scenario can seek into a window that moves; with no seekable range the step fails. `from`
   defaults to `zero`. `seek_to_live` calls `seekToLive()` and fails on a presentation that is not live.
@@ -483,6 +483,8 @@ seeks or rate changes is reproducible. `lux-cli --scenario <path>` and the brows
   scenario did not reach its last step fails. A reader of logs ignores what it does not know; a runner must not,
   because a skipped step would let a test pass.
 - The scenario needs no entry in the log: seeks, rate changes and rendition changes are records already.
+- `theme` writes `ui.theme.id`. A windowed `lux-cli` run writes a `theme` record when the window starts and again
+  each time the drawn theme or layout changes, so a theme that the window cannot open adds no record.
 - A step's condition counts from the moment the previous step ran. For the first step it counts from the call
   that loads the source, so `loadedmetadata` can be a first condition. An event that arrives while an earlier
   step is still waiting is not counted for a later one.

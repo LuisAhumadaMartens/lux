@@ -293,6 +293,26 @@ class LuxUiTest {
     }
 
     @Test
+    fun registrationReturnsItsReportWhenAnEffectRegistersAnotherTheme() {
+        val ui = ui()
+        val themes = fixture.bindings.themes
+        themes.reportAfterRegistration =
+            """{"operation":"registration","registered":true,"applied":true,"id":"first","diagnostics":[]}"""
+        ui.listener =
+            LuxUiEffectListener {
+                themes.reportAfterRegistration =
+                    """{"operation":"registration","registered":true,"applied":true,"id":"second","diagnostics":[]}"""
+                player.registerTheme(byteArrayOf(2))
+            }
+        bindings.queueEffect(LuxUiEffect.CustomAction, 1, "theme")
+
+        val first = player.registerTheme(byteArrayOf(1))
+
+        assertEquals("first", first.id)
+        assertEquals("second", player.themeReport?.id)
+    }
+
+    @Test
     fun effectsReachTheFlowAndTheListenerInOrder() =
         runTest {
             val ui = ui()

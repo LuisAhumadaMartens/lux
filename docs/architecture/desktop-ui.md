@@ -300,8 +300,8 @@ spacing, radii, type sizes, durations and easing from the style, and its icons f
 `DesktopUiOptions` takes a `ThemeFeed` and the contexts to show, and the renderer decodes the token and icon section
 bodies that the other renderers receive (`umbra/theme/section_decode.h`). A compiled theme and a runtime theme are
 therefore drawn by the same code, and changing a theme changes the screenshot with no renderer change. The tests prove this with an override of `player.seekbar.played`.
-`OpenDesktopTheme` loads the embedded theme that `ui.theme.id` names and the desktop layout that `ui.layout.desktop`
-names, and falls back to the default of each, with a logged warning, when a name is unknown.
+The window opens the theme that `ui.theme.id` names and the desktop layout that `ui.layout.desktop` names.
+[Switching and registering themes](#switching-and-registering-themes) says what happens when a name is unknown.
 
 ### Palette and gamut
 
@@ -329,6 +329,36 @@ sRGB, and a target that stores values outside 0 to 1 can show more than sRGB.
 [theme layer](theme-bundle.md#theme-layer-settings) whenever it opens a theme, so integrator and user values still
 outrank them, and clears the layer when the window is destroyed. A theme whose settings the store refuses is drawn
 with no theme layer and a logged warning.
+
+### Switching and registering themes
+
+`DesktopWindow` holds one `umbra::theme::ThemeStore` and follows the rules of
+[switching and registering themes](ui-projection.md#switching-and-registering-themes), as
+[ADR-0080](../adr/0080-register-run-time-themes-with-the-player-and-follow-the-theme-settings-live.md) decides. A
+change of `ui.theme.id`, `ui.theme.options` or `ui.theme.signature` takes effect at the next frame, or at once when
+`LatestThemeReport` is called. A selection that fails keeps the drawn theme and says why in the report. The pipeline is
+not touched, so playback continues. A change of `ui.layout.desktop` alone selects another layout of the drawn theme,
+and an unknown name selects its default layout.
+
+`applied` in the report says whether the operation attached what it asked for, as it does in the C ABI. It does not
+say what the window draws. A registration that is refused, such as a lower version of the drawn theme without the
+downgrade flag, and a selection that fails, such as a malformed option for the drawn theme, report `applied` false
+with the `id` of the theme that the window still draws in its earlier state.
+
+A theme that is switched in is resolved in the palette that the target is using, so a switch on a Display P3 target
+stays in Display P3 ([palette and gamut](#palette-and-gamut)).
+
+The window differs from the C ABI in three ways:
+
+- A window cannot refuse to exist, so at creation an unknown or unusable theme falls back to the default theme, with
+  `applied` false in the report and a logged warning.
+- `RegisterTheme` takes the themes into the window, not into the player.
+- The call returns the report as a `ThemeReport` value.
+
+`RegisterTheme` needs a build with `LUX_THEME_RUNTIME_LOADER`; any other build reports `theme.registry.unavailable`.
+`lux-cli` shows a switch during playback in its [evidence log](playback-evidence.md#scenario) with a `theme` scenario
+step. A window that is not in front draws nothing on macOS, so frame drops can be judged only from a run whose window
+is visible.
 
 `tools/ui/check_literals.py` fails when `layout.cc`, `compose.cc`, `style.cc`, `animation.cc`, `menu_layout.cc` or `menu_paint.cc` contain a hexadecimal
 or colour literal, a colour built from numbers, or a number other than 0, 1, 2, 3, 0.5 and 2.0 (as ratios and

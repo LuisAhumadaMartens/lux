@@ -632,6 +632,13 @@ TEST_P(DesktopUiGoldenTest, DrawsThePaletteOfTheGamutTheTargetOffers) {
   EXPECT_NEAR(image->rgba.at(offset + 2), expected.blue, kTolerance);
   EXPECT_GT(image->rgba.at(offset), 1.0F);
   EXPECT_LT(image->rgba.at(offset + 2), 0.0F);
+  ASSERT_TRUE(
+      rig->ui->SetTheme(testing::LoadedTheme(selection), rig->ui->Contexts())
+          .ok());
+  EXPECT_EQ(rig->ui->ThemePalette(), umbra::theme::Palette::kDisplayP3);
+  const Rgba switched = rig->ui->CurrentStyle().played;
+  EXPECT_NEAR(switched.red, expected.red, 1e-4);
+  EXPECT_NEAR(switched.blue, expected.blue, 1e-4);
 }
 
 TEST_P(DesktopUiGoldenTest, ReducedMotionKeepsTheSpinnerStill) {

@@ -649,6 +649,8 @@ TEST(DashAvailabilityTest, AppliesUtcOffsetAndBoundsTheTimeShiftWindow) {
   EXPECT_EQ(window->available_end,
             penumbra::MediaTime::FromMicroseconds(10'000'000));
   EXPECT_EQ(window->start, penumbra::MediaTime::FromMicroseconds(4'000'000));
+  EXPECT_EQ(window->clock, penumbra::MediaTime::FromMicroseconds(10'000'000));
+  EXPECT_FALSE(window->available_early);
 }
 
 TEST(DashAvailabilityTest, CorrectsADeviceClockThatIsThirtySecondsFast) {
@@ -765,6 +767,19 @@ TEST(DashAvailabilityTest, AvailabilityTimeOffsetMakesSegmentsAvailableEarly) {
   ASSERT_TRUE(window.ok());
   EXPECT_EQ(window->available_end,
             penumbra::MediaTime::FromMicroseconds(10'000'000));
+  EXPECT_EQ(window->clock, penumbra::MediaTime::FromMicroseconds(8'000'000));
+  EXPECT_TRUE(window->available_early);
+
+  auto unbounded = std::make_shared<Track>(*track);
+  auto& extension = std::get<DashTrackExtension>(unbounded->extension);
+  extension.availability_time_offset.reset();
+  extension.availability_time_offset_infinite = true;
+  set->tracks.front() = unbounded;
+  const auto open =
+      DashAvailableWindow(presentation, kLocalNow - absl::Seconds(2));
+  ASSERT_TRUE(open.ok());
+  EXPECT_EQ(open->clock, penumbra::MediaTime::FromMicroseconds(8'000'000));
+  EXPECT_TRUE(open->available_early);
 }
 
 TEST(DashAvailabilityTest, DynamicTemplateIsBoundedByPublishTimeAndOffset) {

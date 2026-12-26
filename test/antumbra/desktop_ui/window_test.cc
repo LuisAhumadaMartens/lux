@@ -16,7 +16,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <functional>
+#include <ios>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -71,7 +74,11 @@
 #include "umbra/player/text_track.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
+#include "umbra/theme/bundle.h"
+#include "umbra/theme/embedded_themes.h"
 #include "umbra/theme/feed.h"
+#include "umbra/theme/store.h"
+#include "umbra/theme/theme_files.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/state.h"
@@ -1300,6 +1307,321 @@ TEST_F(DesktopWindowSeekTest, ANewThemeSharesItsFilterStacks) {
   ASSERT_NE(stack, edge->feed->AmbientFilters().end());
   EXPECT_EQ(SinkFill().mode, penumbra::VideoFillMode::kAmbient);
   EXPECT_EQ(SinkFill().filter, stack->second);
+}
+
+constexpr std::string_view kClassicTheme = "cat.lux.theme.classic";
+constexpr std::string_view kEdgeTheme = "cat.lux.theme.edge";
+constexpr std::string_view kDuskTheme = "cat.example.theme.dusk";
+
+void ReplaceFirst(std::string& text, std::string_view from, std::string_view to,
+                  std::size_t start = 0) {
+  const std::size_t found = text.find(from, start);
+  ASSERT_NE(found, std::string::npos) << from;
+  text.replace(found, from.size(), to);
+}
+
+umbra::theme::ThemeFiles DuskFiles(std::string_view version) {
+  std::ifstream file(std::string(LUX_UI_THEME_DIR) + "/classic.lux",
+                     std::ios::binary);
+  EXPECT_TRUE(file.good());
+  const std::string official{std::istreambuf_iterator<char>(file),
+                             std::istreambuf_iterator<char>()};
+  std::vector<umbra::theme::Diagnostic> diagnostics;
+  umbra::theme::ThemeFiles files =
+      umbra::theme::UnpackBundle(official, diagnostics)
+          .value_or(umbra::theme::ThemeFiles{});
+  ReplaceFirst(files["theme.json"], kClassicTheme, kDuskTheme);
+  ReplaceFirst(files["theme.json"], R"("version":"1.0.0")",
+               R"("version":")" + std::string(version) + "\"");
+  return files;
+}
+
+std::vector<std::uint8_t> Packed(const umbra::theme::ThemeFiles& files) {
+  std::vector<umbra::theme::Diagnostic> diagnostics;
+  const std::string bundle =
+      umbra::theme::PackBundle(files, diagnostics).value_or(std::string());
+  EXPECT_FALSE(bundle.empty());
+  return {bundle.begin(), bundle.end()};
+}
+
+bool Names(const ThemeReport& report, std::string_view rule) {
+  return std::ranges::any_of(report.diagnostics,
+                             [rule](const ThemeDiagnostic& diagnostic) {
+                               return diagnostic.rule == rule;
+                             });
+}
+
+class DesktopWindowThemeTest : public DesktopWindowSeekTest {
+ protected:
+  void Choose(std::string_view key, std::string_view value) {
+    Do([this, key, value] {
+      ASSERT_FALSE(player_->settings().Set(key, std::string(value)));
+    });
+  }
+
+  ThemeReport Report() {
+    ThemeReport report;
+    Do([this, &report] { report = window_->LatestThemeReport(); });
+    return report;
+  }
+
+  ThemeReport Register(const std::vector<std::uint8_t>& bundle,
+                       std::string_view digest = {},
+                       bool allow_downgrade = false) {
+    ThemeReport report;
+    Do([this, &bundle, &report, digest, allow_downgrade] {
+      report = window_->RegisterTheme(
+          ThemeRegistration{.bundle = bundle,
+                            .expected_digest = digest,
+                            .allow_downgrade = allow_downgrade,
+                            .allow_publisher_change = false});
+    });
+    return report;
+  }
+
+  void UseRuntimeThemes() {
+    Do([this] {
+      internal::DesktopWindowAccess::InstallThemeStore(
+          *window_, umbra::theme::MakeRuntimeThemeStore(
+                        umbra::theme::EmbeddedThemes(),
+                        desktop_port_->GetCryptoProvider()));
+    });
+  }
+
+  std::string DrawnTheme() {
+    Frame();
+    const DesktopUi* ui = internal::DesktopWindowAccess::Ui(*window_);
+    if (ui == nullptr) {
+      ADD_FAILURE() << "the window has no interface";
+      return {};
+    }
+    EXPECT_EQ(internal::DesktopWindowAccess::Theme(*window_).theme,
+              ui->ThemeId());
+    return ui->ThemeId();
+  }
+};
+
+TEST_F(DesktopWindowThemeTest, TheStartOfTheWindowIsReported) {
+  const ThemeReport report = Report();
+
+  EXPECT_EQ(report.operation, ThemeOperation::kSelection);
+  EXPECT_TRUE(report.applied);
+  EXPECT_EQ(report.id, kClassicTheme);
+  EXPECT_TRUE(report.diagnostics.empty());
+}
+
+TEST_F(DesktopWindowThemeTest, ALiveSwitchLeavesPlaybackAlone) {
+  Prepare();
+  Do([this] { player_->Play([](const auto&) {}); });
+  Dispatch();
+  const penumbra::test::FakePlayer* const pipeline = Fake();
+  ASSERT_NE(pipeline, nullptr);
+  const std::size_t stops = pipeline->StopCalls();
+  const std::size_t flushes = pipeline->FlushCalls();
+  const std::size_t seeks = pipeline->Seeks().size();
+  double position = 0.0;
+  Do([this, &position] { position = player_->current_time(); });
+
+  Choose("ui.theme.id", kEdgeTheme);
+  const ThemeReport report = Report();
+
+  EXPECT_TRUE(report.applied);
+  EXPECT_EQ(report.id, kEdgeTheme);
+  EXPECT_EQ(DrawnTheme(), kEdgeTheme);
+  EXPECT_EQ(Fake(), pipeline);
+  EXPECT_EQ(pipeline->StopCalls(), stops);
+  EXPECT_EQ(pipeline->FlushCalls(), flushes);
+  EXPECT_EQ(pipeline->Seeks().size(), seeks);
+  Do([this, position] {
+    EXPECT_FALSE(player_->paused());
+    EXPECT_EQ(player_->current_time(), position);
+  });
+}
+
+TEST_F(DesktopWindowThemeTest, AFailedSelectionKeepsTheDrawnTheme) {
+  Prepare();
+  Choose("ui.theme.id", kEdgeTheme);
+  ASSERT_EQ(DrawnTheme(), kEdgeTheme);
+
+  Choose("ui.theme.id", "cat.lux.absent");
+  const ThemeReport report = Report();
+
+  EXPECT_FALSE(report.applied);
+  EXPECT_EQ(report.id, "cat.lux.absent");
+  EXPECT_TRUE(Names(report, "theme.library.unknown") ||
+              Names(report, "theme.registry.unknown"));
+  EXPECT_EQ(DrawnTheme(), kEdgeTheme);
+}
+
+TEST_F(DesktopWindowThemeTest, ARefusedOptionOfTheDrawnThemeIsNotApplied) {
+  Prepare();
+  Choose("ui.theme.id", kEdgeTheme);
+  ASSERT_TRUE(Report().applied);
+  ASSERT_EQ(DrawnTheme(), kEdgeTheme);
+
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("ui.theme.options",
+                                         std::vector<std::string>{"invalid"}));
+  });
+  const ThemeReport report = Report();
+
+  EXPECT_EQ(report.operation, ThemeOperation::kSelection);
+  EXPECT_FALSE(report.applied);
+  EXPECT_EQ(report.id, kEdgeTheme);
+  EXPECT_FALSE(report.diagnostics.empty());
+  EXPECT_EQ(DrawnTheme(), kEdgeTheme);
+}
+
+TEST_F(DesktopWindowThemeTest, ABuildWithoutTheLoaderRefusesToRegister) {
+  Do([this] {
+    internal::DesktopWindowAccess::InstallThemeStore(
+        *window_,
+        umbra::theme::MakeEmbeddedThemeStore(umbra::theme::EmbeddedThemes()));
+  });
+
+  const ThemeReport report = Register(Packed(DuskFiles("1.0.0")));
+
+  EXPECT_EQ(report.operation, ThemeOperation::kRegistration);
+  EXPECT_FALSE(report.registered);
+  EXPECT_FALSE(report.applied);
+  EXPECT_TRUE(Names(report, "theme.registry.unavailable"));
+}
+
+TEST_F(DesktopWindowThemeTest, ARegisteredThemeIsDrawnOnceSelected) {
+  Prepare();
+  UseRuntimeThemes();
+
+  const ThemeReport registered = Register(Packed(DuskFiles("1.0.0")));
+  EXPECT_TRUE(registered.registered);
+  EXPECT_FALSE(registered.applied);
+  EXPECT_EQ(registered.id, kDuskTheme);
+  EXPECT_EQ(registered.version, "1.0.0");
+
+  Choose("ui.theme.id", kDuskTheme);
+  EXPECT_TRUE(Report().applied);
+  EXPECT_EQ(DrawnTheme(), kDuskTheme);
+}
+
+TEST_F(DesktopWindowThemeTest, ARegistrationAnswersAnEarlierSelection) {
+  Prepare();
+  UseRuntimeThemes();
+  Choose("ui.theme.id", kDuskTheme);
+  ASSERT_FALSE(Report().applied);
+  ASSERT_EQ(DrawnTheme(), kClassicTheme);
+
+  const ThemeReport report = Register(Packed(DuskFiles("1.0.0")));
+
+  EXPECT_TRUE(report.registered);
+  EXPECT_TRUE(report.applied);
+  EXPECT_EQ(DrawnTheme(), kDuskTheme);
+}
+
+TEST_F(DesktopWindowThemeTest, ADigestMismatchFailsWithTheReason) {
+  UseRuntimeThemes();
+
+  const ThemeReport report =
+      Register(Packed(DuskFiles("1.0.0")), std::string(64, '0'));
+
+  EXPECT_FALSE(report.registered);
+  EXPECT_TRUE(Names(report, "theme.registry.digest"));
+}
+
+TEST_F(DesktopWindowThemeTest, ALowerVersionNeedsAnExplicitDowngrade) {
+  Prepare();
+  UseRuntimeThemes();
+  Choose("ui.theme.id", kDuskTheme);
+  ASSERT_TRUE(Register(Packed(DuskFiles("1.1.0"))).applied);
+
+  const ThemeReport refused = Register(Packed(DuskFiles("1.0.0")));
+  EXPECT_FALSE(refused.registered);
+  EXPECT_FALSE(refused.applied);
+  EXPECT_EQ(refused.id, kDuskTheme);
+  EXPECT_EQ(refused.version, "1.0.0");
+  EXPECT_TRUE(Names(refused, "theme.registry.version"));
+  EXPECT_EQ(DrawnTheme(), kDuskTheme);
+  const ThemeReport latest = Report();
+  EXPECT_EQ(latest.operation, ThemeOperation::kRegistration);
+  EXPECT_FALSE(latest.applied);
+  EXPECT_EQ(latest.id, kDuskTheme);
+
+  const ThemeReport accepted = Register(Packed(DuskFiles("1.0.0")), {}, true);
+  EXPECT_TRUE(accepted.registered);
+  EXPECT_TRUE(accepted.applied);
+  EXPECT_EQ(accepted.version, "1.0.0");
+}
+
+TEST_F(DesktopWindowThemeTest, AContrastFailureKeepsTheDrawnTheme) {
+  Prepare();
+  UseRuntimeThemes();
+  umbra::theme::ThemeFiles files = DuskFiles("1.0.0");
+  std::string& scheme = files["tokens/scheme-light.tokens.json"];
+  ReplaceFirst(scheme, "{color.neutral.900}", "{color.neutral.0}",
+               scheme.find("\"text_primary\""));
+  Choose("ui.theme.id", kDuskTheme);
+
+  const ThemeReport report = Register(Packed(files));
+
+  EXPECT_FALSE(report.registered);
+  EXPECT_TRUE(Names(report, "theme.contrast.error"));
+  EXPECT_EQ(DrawnTheme(), kClassicTheme);
+}
+
+TEST_F(DesktopWindowThemeTest, ARequiredSignatureReturnsToTheBuildsTheme) {
+  Prepare();
+  UseRuntimeThemes();
+  Choose("ui.theme.id", kDuskTheme);
+  ASSERT_TRUE(Register(Packed(DuskFiles("1.0.0"))).applied);
+  ASSERT_EQ(DrawnTheme(), kDuskTheme);
+
+  Choose("ui.theme.signature", "required");
+  const ThemeReport report = Report();
+
+  EXPECT_TRUE(report.applied);
+  EXPECT_EQ(report.id, kClassicTheme);
+  EXPECT_TRUE(Names(report, "theme.registry.signature"));
+  EXPECT_EQ(DrawnTheme(), kClassicTheme);
+  EXPECT_FALSE(Register(Packed(DuskFiles("1.1.0"))).registered);
+}
+
+TEST_F(DesktopWindowThemeTest,
+       ARequiredSignatureDropsAnUnsignedThemeWhenTheOptionsFail) {
+  Prepare();
+  UseRuntimeThemes();
+  Choose("ui.theme.id", kDuskTheme);
+  ASSERT_TRUE(Register(Packed(DuskFiles("1.0.0"))).applied);
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("ui.theme.options",
+                                         std::vector<std::string>{"invalid"}));
+  });
+  ASSERT_FALSE(Report().applied);
+  ASSERT_EQ(DrawnTheme(), kDuskTheme);
+
+  Choose("ui.theme.signature", "required");
+  const ThemeReport report = Report();
+
+  EXPECT_TRUE(report.applied);
+  EXPECT_EQ(report.id, kClassicTheme);
+  EXPECT_EQ(DrawnTheme(), kClassicTheme);
+}
+
+TEST_F(DesktopWindowLifetimeTest,
+       RegisteringAfterThePlayerIsGoneAppliesNothing) {
+  internal::DesktopWindowAccess::InstallThemeStore(
+      *window_,
+      umbra::theme::MakeRuntimeThemeStore(umbra::theme::EmbeddedThemes(),
+                                          port_->GetCryptoProvider()));
+  Set("ui.theme.id", kDuskTheme);
+  player_.reset();
+
+  const std::vector<std::uint8_t> bundle = Packed(DuskFiles("1.0.0"));
+  const ThemeReport report = window_->RegisterTheme(
+      ThemeRegistration{.bundle = bundle,
+                        .expected_digest = {},
+                        .allow_downgrade = false,
+                        .allow_publisher_change = false});
+
+  EXPECT_TRUE(report.registered);
+  EXPECT_FALSE(report.applied);
 }
 
 TEST_F(DesktopWindowSeekTest, ReducedMotionMakesAmbientFillSolid) {

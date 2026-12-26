@@ -85,6 +85,28 @@ final class SmokeTests: XCTestCase {
         XCTAssertFalse(element(app, "lux.menu").exists)
     }
 
+    private func enterAndLeavePictureInPicture(_ app: XCUIApplication) throws {
+        let button = app.buttons["sample.pip"]
+        guard button.waitForExistence(timeout: 5) else {
+            XCTAssertNotEqual(UIDevice.current.userInterfaceIdiom, .pad, "iPad offers Picture in Picture")
+            return
+        }
+        element(app, "lux.control.seek_bar").coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        waitForPlayback(app, "rewind") { $0.position < 10 }
+        if report(in: app)?.state != "playing" {
+            tap(app, "lux.control.play_pause")
+        }
+        waitForPlayback(app, "playback before Picture in Picture") { $0.state == "playing" && $0.position < 15 }
+        let before = try XCTUnwrap(report(in: app)?.position)
+        let controls = element(app, "lux.control.play_pause")
+        XCTAssertTrue(controls.exists)
+        button.tap()
+        XCTAssertTrue(controls.waitForNonExistence(timeout: 15), "Lux's controls are suspended")
+        waitForPlayback(app, "playback in Picture in Picture") { $0.state == "playing" && $0.position > before + 1 }
+        button.tap()
+        XCTAssertTrue(controls.waitForExistence(timeout: 15), "Lux's controls return")
+    }
+
     func testCatalogueToPlaybackAndBack() async throws {
         let stream = try await startServer()
         let app = launch(["-lux-setting", "ui.controls.auto_hide_ms=60000"])
@@ -117,6 +139,9 @@ final class SmokeTests: XCTestCase {
         tap(app, "lux.control.play_pause")
         waitForPlayback(app, "captions") { $0.captions == "en" && $0.position > seeked + 1 }
 
+        XCTAssertTrue(element(app, "sample.airplay").exists)
+        try enterAndLeavePictureInPicture(app)
+
         tap(app, "sample.statistics")
         XCTAssertTrue(element(app, "sample.statistics.overlay").waitForExistence(timeout: 10))
         XCTAssertEqual(report(in: app)?.error, "")
@@ -126,6 +151,77 @@ final class SmokeTests: XCTestCase {
 
         tap(app, "sample.log")
         XCTAssertTrue(element(app, "sample.log.export").waitForExistence(timeout: 10))
+    }
+
+    func testFullscreenAndRotationKeepPlaybackCaptionsAndTracks() async throws {
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        let stream = try await startServer()
+        let app = launch(["-lux-url", stream, "-lux-setting", "ui.controls.auto_hide_ms=60000"])
+        waitForPlayback(app, "metadata") { $0.state == "paused" && $0.duration > 29 }
+        choose(app, submenu: "audio", itemPrefix: "audio:", label: "Espanol")
+        closeMenu(app)
+        choose(app, submenu: "captions", itemPrefix: "captions:track:", label: "English")
+        closeMenu(app)
+        tap(app, "lux.control.play_pause")
+        waitForPlayback(app, "playback") { $0.state == "playing" && $0.captions == "en" && $0.audio == "es" }
+
+        let window = try XCTUnwrap(app.windows.allElementsBoundByIndex.first { !$0.frame.isEmpty })
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let fullscreen = element(app, "lux.fullscreen")
+        XCTAssertFalse(fullscreen.exists)
+        XCTAssertLessThan(window.frame.width, window.frame.height)
+
+        tap(app, "lux.control.fullscreen")
+        XCTAssertTrue(fullscreen.waitForExistence(timeout: 10))
+        if phone {
+            waitForWindow(window, "landscape") { $0.width > $0.height }
+        }
+        waitForAdvance(app, "playback in fullscreen")
+
+        device.orientation = .landscapeRight
+        waitForAdvance(app, "playback after rotating")
+
+        tap(app, "lux.control.fullscreen")
+        XCTAssertTrue(fullscreen.waitForNonExistence(timeout: 10))
+        if phone {
+            waitForWindow(window, "portrait") { $0.width < $0.height }
+        }
+        let left = try XCTUnwrap(report(in: app))
+        XCTAssertEqual(left.captions, "en")
+        XCTAssertEqual(left.audio, "es")
+        XCTAssertEqual(left.error, "")
+        waitForPlayback(app, "playback after leaving fullscreen") {
+            $0.state == "playing" && $0.position > left.position + 1
+        }
+    }
+
+    private func waitForWindow(
+        _ window: XCUIElement, _ description: String,
+        file: StaticString = #filePath, line: UInt = #line, until condition: (CGRect) -> Bool
+    ) {
+        let deadline = Date(timeIntervalSinceNow: 10)
+        repeat {
+            if condition(window.frame) {
+                return
+            }
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: description)], timeout: 0.2)
+        } while Date() < deadline
+        XCTFail("Timed out waiting for a \(description) window: \(window.frame)", file: file, line: line)
+    }
+
+    private func waitForAdvance(
+        _ app: XCUIApplication, _ description: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let bar = element(app, "lux.control.seek_bar")
+        XCTAssertTrue(bar.waitForExistence(timeout: 10), description, file: file, line: line)
+        let start = bar.value as? String
+        let moved = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value != %@", start ?? ""), object: bar)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [moved], timeout: 10), .completed, "\(description): \(start ?? "no value")",
+            file: file, line: line)
     }
 
     func testATapBringsHiddenControlsBack() async throws {

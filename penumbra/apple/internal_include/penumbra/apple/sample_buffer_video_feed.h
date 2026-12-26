@@ -29,6 +29,8 @@ class SampleBufferVideoRenderer {
   virtual void Flush() = 0;
 };
 
+[[nodiscard]] MediaTime PresentationEndOf(CMSampleBufferRef buffer);
+
 struct SampleBufferVideoFeedConfig {
   size_t max_recovery_bytes = size_t{64} * 1024 * 1024;
 };

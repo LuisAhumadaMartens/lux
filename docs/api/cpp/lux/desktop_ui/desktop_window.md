@@ -129,3 +129,95 @@ experimental. The window copies the shader code. The ambient fill draws the effe
 picture is paused, for a stack that names it. The stack's built-in fallback draws instead when the call returns anything
 but VideoEffectStatus::kRegistered, when the stack sets a parameter the effect does not declare, and when the shader does
 not build on the presenter's backend. Call this on the player's control sequence. Other windows are not affected.
+
+\fn ThemeReport lux::desktop_ui::DesktopWindow::RegisterTheme(const ThemeRegistration& registration)
+Adds a \c .lux bundle to the themes of this window and returns what happened. The window copies what it keeps, so the
+bundle and the digest may be released when the call returns. When the theme settings select the registered identifier,
+the window tries to apply the bundle with the current options as part of the call. The report records whether that
+selection succeeded. A refused bundle leaves the current theme in place. Call this on the player's control sequence.
+
+A build without the runtime theme loader registers nothing and reports the rule \c theme.registry.unavailable.
+
+\fn ThemeReport lux::desktop_ui::DesktopWindow::LatestThemeReport()
+Applies a pending change of the theme settings and returns the report of the latest registration or selection,
+including the selection that the window made when it was created. Call this on the player's control sequence.
+
+\struct lux::desktop_ui::ThemeRegistration
+One theme bundle to register with a window.
+
+\var lux::desktop_ui::ThemeRegistration::bundle
+The bytes of the \c .lux bundle.
+
+\var lux::desktop_ui::ThemeRegistration::expected_digest
+The SHA-256 digest the bundle must have, as hexadecimal text, or empty to skip the check.
+
+\var lux::desktop_ui::ThemeRegistration::allow_downgrade
+Whether a version lower than the registered one may replace it.
+
+\var lux::desktop_ui::ThemeRegistration::allow_publisher_change
+Whether another publisher may replace a registered theme of the same identifier.
+
+\enum lux::desktop_ui::ThemeOperation
+What a theme report describes.
+
+\var lux::desktop_ui::ThemeOperation::kSelection
+The window selected a theme from the settings.
+
+\var lux::desktop_ui::ThemeOperation::kRegistration
+The app registered a bundle.
+
+\enum lux::desktop_ui::ThemeSeverity
+How serious a theme diagnostic is.
+
+\var lux::desktop_ui::ThemeSeverity::kWarning
+The theme is usable.
+
+\var lux::desktop_ui::ThemeSeverity::kError
+The operation that reports it failed or fell back.
+
+\struct lux::desktop_ui::ThemeDiagnostic
+One finding about a theme.
+
+\var lux::desktop_ui::ThemeDiagnostic::severity
+Whether the finding is a warning or an error.
+
+\var lux::desktop_ui::ThemeDiagnostic::rule
+The stable name of the rule, such as \c theme.contrast.error.
+
+\var lux::desktop_ui::ThemeDiagnostic::file
+The file of the theme the finding is in, or empty.
+
+\var lux::desktop_ui::ThemeDiagnostic::member
+The member of that file, as a JSON pointer, or empty.
+
+\var lux::desktop_ui::ThemeDiagnostic::message
+What is wrong, in English.
+
+\struct lux::desktop_ui::ThemeReport
+The outcome of the latest registration or selection of a window.
+
+\var lux::desktop_ui::ThemeReport::operation
+Whether this describes a selection or a registration.
+
+\var lux::desktop_ui::ThemeReport::registered
+Whether the window holds the bundle. Always false for a selection.
+
+\var lux::desktop_ui::ThemeReport::applied
+Whether this operation attached the registered bundle or the theme named by \c id. A refused registration, a
+registration whose identifier the settings do not select and a failed selection all report false and leave the drawn
+theme in place. The selection made at creation reports false when the window falls back to the default theme or
+omits the options. A live change to required signatures can apply the build's default theme instead. In that case,
+\c applied is true, \c id names the default theme and diagnostics explain the original refusal.
+
+\var lux::desktop_ui::ThemeReport::id
+The identifier of the bundle or of the selected theme, empty for a bundle whose manifest was not read. When \c applied
+is false, the window does not have to draw this theme: after the selection made at creation it draws the theme it fell
+back to, and after any later operation it draws what it drew before.
+
+\var lux::desktop_ui::ThemeReport::version
+The version of the bundle of a registration, empty when it was not read and for a selection. A bundle that is refused
+for its version or its publisher still gives its identifier and version. A bundle that is refused earlier, for example
+on a digest mismatch or a contrast error, gives neither.
+
+\var lux::desktop_ui::ThemeReport::diagnostics
+Every finding of the operation.
