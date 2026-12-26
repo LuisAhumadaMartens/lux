@@ -15,6 +15,11 @@ struct CropRect {
   std::uint32_t bottom = 0;
 };
 
+struct CodedPictureSize {
+  std::int64_t width = 0;
+  std::int64_t height = 0;
+};
+
 [[nodiscard]] std::int32_t ScaleByAspectRatio(
     std::int32_t visible_width, const penumbra::Rational& sample_aspect_ratio);
 

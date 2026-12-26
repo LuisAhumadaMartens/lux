@@ -369,9 +369,29 @@ Renderers normalise physical input into intents. The keyboard map is data in `ke
 | `Escape` | `Back` | Closes the menu (one level at a time), then hides the chrome, then `BackToApp` |
 | `Tab`, `Shift+Tab` | `FocusTraverse` | Shows the chrome and moves focus through the controls |
 
-Touch toggles the chrome with `ToggleControls`, and
-double-tap seeking waits for its setting (#53). Pointer activity is `PointerActivity`, and `PointerEntered` and
-`PointerLeft` pin the chrome while the pointer is over the controls.
+Touch toggles the chrome with `ToggleControls`. The integrator setting `ui.double_tap_seek.devices` selects
+which devices recognise two presses on the same half of the video surface as `SeekSteps`. The left half
+seeks back one step and the right half seeks forward one step. The default `touch` covers touchscreen
+laptops as well as phones and tablets. An empty list disables seeking. Menus, controls and ad playback
+keep ownership of their input. When double-click seeking is enabled for a mouse, a standalone click
+on the video surface toggles the controls.
+
+With `lux-cli`, pass a comma-separated list such as `--set ui.double_tap_seek.devices=touch,desktop`.
+`--list-settings` displays list defaults as JSON arrays.
+
+- The web uses pointer capabilities and the existing spatial navigation mode. With a coarse primary pointer,
+  a screen shorter than 600 CSS pixels on its shortest edge is classified as a phone and a larger one as a
+  tablet. The TV layout selects `tv`. A touchscreen laptop with a fine primary pointer is a desktop, and
+  its touch events also match `touch`.
+- The SDL desktop renderer recognises touch through SDL's touch-generated mouse events. SDL releases that
+  mouse button both when a finger lifts and when the system cancels the touch, so the renderer acts on the
+  release only once `SDL_EVENT_FINGER_UP` follows. A cancelled touch activates nothing, seeks nothing and
+  cancels a scrub. An integrator can opt in to mouse double-clicks with `desktop`.
+- iPhone and iPad use the native phone and tablet idioms. The existing `ui.double_tap_seek.enabled` setting
+  can disable their gesture. The Siri Remote has no tap location on the video surface.
+
+Pointer activity is `PointerActivity`, and `PointerEntered` and `PointerLeft` pin the chrome while the pointer
+is over the controls.
 
 During an ad break, renderers wrap keyboard-derived intents as `KeyboardInput`. The live
 `ads.ui.keyboard_shortcuts_during_ads` setting defaults to `media_keys_only`: `none` suppresses every shortcut

@@ -383,6 +383,11 @@ bool HasUnit(const std::vector<Bytes>& list, Bytes unit) {
       list, [unit](Bytes known) { return std::ranges::equal(known, unit); });
 }
 
+bool ProfileLayoutIsDisputed(std::uint8_t profile_idc) {
+  return profile_idc == 134 || profile_idc == 135 || profile_idc == 139 ||
+         profile_idc == 144;
+}
+
 bool ExtensionComplete(const AvcConfig& config) {
   return H264ProfileHasChromaInfo(config.profile_idc) &&
          config.chroma_format.has_value() &&
@@ -432,6 +437,41 @@ absl::StatusOr<H264Sps> ParseH264Sps(Bytes nal_unit) {
   }
   LUX_RETURN_IF_ERROR(bits.FirstError());
   return sps;
+}
+
+absl::StatusOr<CodedPictureSize> H264SpsCodedPictureSize(Bytes nal_unit) {
+  LUX_ASSIGN_OR_RETURN(const std::vector<std::uint8_t> payload,
+                       ReadSpsPayload(nal_unit));
+  BitstreamReader bits(payload, "H.264 SPS");
+  H264Sps sps;
+  sps.profile_idc = static_cast<std::uint8_t>(bits.Bits(8));
+  bits.Skip(16);
+  static_cast<void>(bits.UeAtMost(31));
+  if (ProfileLayoutIsDisputed(sps.profile_idc)) {
+    return Unsupported(absl::StrCat("H.264 profile ",
+                                    static_cast<int>(sps.profile_idc),
+                                    ", whose SPS layout decoders read "
+                                    "differently"));
+  }
+  if (H264ProfileHasChromaInfo(sps.profile_idc)) {
+    ReadChromaInfo(bits, sps);
+  }
+  ReadPictureOrderCount(bits);
+  static_cast<void>(bits.Ue());
+  bits.Skip(1);
+  const std::int64_t width = std::int64_t{bits.Ue()} + 1;
+  const std::int64_t height = std::int64_t{bits.Ue()} + 1;
+  const std::int64_t field_factor = bits.Flag() ? 1 : 2;
+  LUX_RETURN_IF_ERROR(bits.FirstError());
+  const std::size_t prefix = ((payload.size() * 8) - bits.remaining() + 7) / 8;
+  if (!std::ranges::equal(Bytes(payload).first(prefix),
+                          nal_unit.subspan(1, prefix))) {
+    return Corrupt(
+        "H.264 SPS has an emulation prevention byte before its picture size");
+  }
+  const std::int64_t macroblock = kMacroblockSize;
+  return CodedPictureSize{.width = width * macroblock,
+                          .height = height * macroblock * field_factor};
 }
 
 std::uint32_t H264ReorderDepth(const H264Sps& sps) {

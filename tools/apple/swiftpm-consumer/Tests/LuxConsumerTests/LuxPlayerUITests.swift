@@ -3,6 +3,21 @@ import LuxConsumer
 import SwiftUI
 import XCTest
 
+#if os(iOS)
+final class LuxUISurfaceTapTests: XCTestCase {
+    func testNearbyTapsMustStayOnTheSameHalfOfTheSurface() {
+        let start = ContinuousClock.now
+        let first = LuxUISurfaceTap(point: CGPoint(x: 194, y: 100), width: 390, time: start)
+        let second = start.advanced(by: .milliseconds(100))
+        XCTAssertFalse(LuxUISurfaceTap(point: CGPoint(x: 196, y: 100), width: 390, time: second).matches(first))
+        XCTAssertTrue(LuxUISurfaceTap(point: CGPoint(x: 193, y: 100), width: 390, time: second).matches(first))
+        XCTAssertFalse(LuxUISurfaceTap(point: CGPoint(x: 144, y: 100), width: 390, time: second).matches(first))
+        let late = start.advanced(by: .milliseconds(301))
+        XCTAssertFalse(LuxUISurfaceTap(point: first.point, width: 390, time: late).matches(first))
+    }
+}
+#endif
+
 final class LuxUIMessagesTests: XCTestCase {
     private func messages(_ identifier: String) -> LuxUIMessages {
         LuxUIMessages(locale: Locale(identifier: identifier))
@@ -230,6 +245,36 @@ final class LuxUIModelTests: XCTestCase {
         XCTAssertFalse(model.sendKey("NoSuchKey"))
         withExtendedLifetime(player) {}
     }
+
+    #if os(iOS)
+    @MainActor
+    func testDoubleTapSeekUsesTheLiveDeviceListAndPictureHalf() throws {
+        let (player, _, model) = try makeModel()
+        XCTAssertEqual(model.doubleTapSeekIntent(fraction: 0.25, device: .phone), .seek(steps: -1))
+        XCTAssertEqual(model.doubleTapSeekIntent(fraction: 0.75, device: .tablet), .seek(steps: 1))
+
+        try player.setAppSetting("tablet", for: "ui.double_tap_seek.devices")
+        XCTAssertNil(model.doubleTapSeekIntent(fraction: 0.25, device: .phone))
+        XCTAssertEqual(model.doubleTapSeekIntent(fraction: 0.75, device: .tablet), .seek(steps: 1))
+        try player.setAppSetting("phone,desktop", for: "ui.double_tap_seek.devices")
+        XCTAssertEqual(model.doubleTapSeekIntent(fraction: 0.25, device: .phone), .seek(steps: -1))
+        XCTAssertNil(model.doubleTapSeekIntent(fraction: 0.75, device: .tablet))
+        try player.setAppSetting("", for: "ui.double_tap_seek.devices")
+        XCTAssertNil(model.doubleTapSeekIntent(fraction: 0.75, device: .phone))
+    }
+
+    @MainActor
+    func testDoubleTapSeekRespectsTheLegacySwitchAndMenu() throws {
+        let (player, _, model) = try makeModel()
+        try player.setSetting("false", for: "ui.double_tap_seek.enabled")
+        XCTAssertNil(model.doubleTapSeekIntent(fraction: 0.25, device: .phone))
+        try player.setSetting("true", for: "ui.double_tap_seek.enabled")
+        model.send(.openMenu)
+        XCTAssertNil(model.doubleTapSeekIntent(fraction: 0.25, device: .phone))
+        model.send(.menuBack)
+        XCTAssertEqual(model.doubleTapSeekIntent(fraction: 0.25, device: .phone), .seek(steps: -1))
+    }
+    #endif
 }
 
 final class LuxUIRenderingTests: XCTestCase {

@@ -10,6 +10,7 @@ add_library(umbra_codec STATIC
   nal_unit.cc
   opus.cc
   pcm.cc
+  picture_guard.cc
   pssh.cc
   reader_util.cc
   video_geometry.cc

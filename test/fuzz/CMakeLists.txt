@@ -49,6 +49,12 @@ lux_add_fuzz_target(
   DICT codec_config_fuzzer/codec_config_fuzzer.dict
   LIBRARIES umbra::codec)
 
+lux_add_fuzz_target(
+  NAME picture_guard_fuzzer
+  SOURCES picture_guard_fuzzer/picture_guard_fuzzer.cc
+  CORPUS picture_guard_fuzzer/corpus
+  LIBRARIES umbra::codec)
+
 if(TARGET lux_cli_scenario)
   lux_add_fuzz_target(
     NAME scenario_fuzzer

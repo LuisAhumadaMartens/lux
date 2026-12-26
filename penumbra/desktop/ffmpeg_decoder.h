@@ -64,11 +64,10 @@ class FfmpegDecoder final : public WorkerDecoder {
  private:
   absl::Status Open(const AVCodec& codec, const StreamConfig& config,
                     const FfmpegDecoderOptions& options);
-  absl::Status ApplyConfigChange(AVPacket& packet,
-                                 std::vector<uint8_t>& new_extradata);
+  absl::Status ApplyConfigChange(std::vector<uint8_t>& parameter_sets);
   [[nodiscard]] absl::Status PreparePacketData(
-      const EncodedSample& sample, std::vector<uint8_t>& owned_data,
-      std::span<const uint8_t>& data) const;
+      const EncodedSample& sample, std::span<const uint8_t> parameter_sets,
+      std::vector<uint8_t>& owned_data, std::span<const uint8_t>& data) const;
   absl::Status AttachTrim(AVPacket& packet, const EncodedSample& sample);
   absl::Status ReceiveFrames();
   absl::Status Output(AvFramePtr frame);
@@ -83,6 +82,7 @@ class FfmpegDecoder final : public WorkerDecoder {
   Rational time_base_;
   Rational frame_rate_;
   std::vector<uint8_t> extradata_;
+  size_t nal_length_size_ = 0;
   StreamInfo info_;
   HardwareFrameWrapper hardware_frame_wrapper_;
   int64_t max_video_pixels_ = kDefaultMaxVideoPixels;

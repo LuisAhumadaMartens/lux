@@ -91,6 +91,9 @@ struct HevcConfig {
 
 [[nodiscard]] absl::StatusOr<HevcSps> ParseHevcSps(Bytes nal_unit);
 
+[[nodiscard]] absl::StatusOr<CodedPictureSize> HevcSpsCodedPictureSize(
+    Bytes nal_unit);
+
 [[nodiscard]] absl::StatusOr<HevcConfig> ParseHvcC(Bytes record);
 
 [[nodiscard]] absl::StatusOr<std::vector<std::uint8_t>> SerializeHvcC(

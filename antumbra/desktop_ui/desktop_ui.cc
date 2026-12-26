@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -369,14 +370,18 @@ bool DesktopUi::HandleAccessibilityRequest(
   return true;
 }
 
-bool DesktopUi::HandleEvent(const SDL_Event& event) {
+bool DesktopUi::HandleEvent(const SDL_Event& event,
+                            std::span<const std::string> seek_devices) {
   const bool chrome_visible =
       snapshot_ != nullptr && snapshot_->modes.chrome_visible;
   const bool fullscreen =
       std::holds_alternative<umbra::ui::presentation::Fullscreen>(
           driver_.State().presentation);
-  std::vector<umbra::ui::Input> inputs =
-      translator_.Translate(event, layout_, chrome_visible, fullscreen);
+  if (std::holds_alternative<umbra::ui::ad::Break>(driver_.State().ad)) {
+    seek_devices = {};
+  }
+  std::vector<umbra::ui::Input> inputs = translator_.Translate(
+      event, layout_, chrome_visible, fullscreen, seek_devices);
   const bool handled = !inputs.empty();
   for (umbra::ui::Input& input : inputs) {
     driver_.Dispatch(std::move(input));

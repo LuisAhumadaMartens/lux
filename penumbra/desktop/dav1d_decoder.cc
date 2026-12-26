@@ -168,6 +168,11 @@ absl::Status Dav1dDecoder::Open(const StreamConfig& config,
     return obus.status();
   }
   config_obus_ = *std::move(obus);
+  absl::Status within_limit =
+      CheckAv1PixelLimit(config_obus_, options.max_video_pixels);
+  if (!within_limit.ok()) {
+    return within_limit;
+  }
   Dav1dSettings settings;
   dav1d_default_settings(&settings);
   settings.n_threads = options.threads;
@@ -220,7 +225,7 @@ absl::Status Dav1dDecoder::CheckConfigChange(const StreamInfo& from,
   if (!obus.ok()) {
     return obus.status();
   }
-  return absl::OkStatus();
+  return CheckAv1PixelLimit(*obus, max_video_pixels_);
 }
 
 absl::Status Dav1dDecoder::FeedBytes(const SharedBytes& bytes,
@@ -301,6 +306,11 @@ absl::Status Dav1dDecoder::Decode(const EncodedSample& sample) {
         return status;
       }
     }
+  }
+  absl::Status within_limit =
+      CheckAv1PixelLimit(sample.data.span(), max_video_pixels_);
+  if (!within_limit.ok()) {
+    return within_limit;
   }
   const int64_t duration = ToStreamTicks(sample.duration);
   return FeedBytes(sample.data, ToStreamTicks(sample.pts),
