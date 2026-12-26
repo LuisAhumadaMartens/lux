@@ -27,6 +27,9 @@ std::span<const DecoderEntry> SoftwareDecoderTable();
 
 const DecoderEntry* FindDecoderEntry(CodecId codec);
 
+[[nodiscard]] std::string_view SoftwareDecoderName(const DecoderEntry& entry,
+                                                   const StreamInfo& info);
+
 [[nodiscard]] DecoderCandidate SoftwareCandidate(const DecoderEntry& entry);
 
 [[nodiscard]] bool HasVideoToolboxCandidate(CodecId codec);

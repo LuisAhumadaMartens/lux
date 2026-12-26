@@ -1,6 +1,7 @@
 add_library(umbra_codec STATIC
   aac.cc
   ac3.cc
+  alac.cc
   av1.cc
   avc.cc
   codec_string.cc
@@ -8,6 +9,7 @@ add_library(umbra_codec STATIC
   hevc.cc
   nal_unit.cc
   opus.cc
+  pcm.cc
   picture_guard.cc
   pssh.cc
   reader_util.cc

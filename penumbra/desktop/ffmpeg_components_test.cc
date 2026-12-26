@@ -62,7 +62,7 @@ std::set<std::string> Split(const char* names) {
 TEST(FfmpegComponentsTest, TheListFileIsNotEmpty) {
   const auto components = ReadComponents();
   EXPECT_EQ(components.at("decoder").size(),
-            LUX_FFMPEG_PATENT_DECODERS ? 13U : 8U);
+            LUX_FFMPEG_PATENT_DECODERS ? 18U : 13U);
   EXPECT_FALSE(components.at("parser").empty());
   EXPECT_FALSE(components.at("demuxer").empty());
 }

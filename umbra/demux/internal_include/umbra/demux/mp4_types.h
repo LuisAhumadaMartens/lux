@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "penumbra/interface/stream_info.h"
+#include "umbra/codec/pcm.h"
 #include "umbra/codec/pssh.h"
 #include "umbra/demux/caption_extractor.h"
 #include "umbra/demux/mp4_protection.h"
@@ -24,6 +25,7 @@ constexpr uint32_t FourCc(char a, char b, char c, char d) {
 
 inline constexpr size_t kMaxBoxDepth = 16;
 inline constexpr uint64_t kMaxBufferedBoxBytes = 256ULL * 1024 * 1024;
+inline constexpr uint32_t kPcmFramesPerSample = 1024;
 inline constexpr uint64_t kMaxSamplesPerTrack = 4ULL * 1024 * 1024;
 inline constexpr uint64_t kMaxSamplesPerMovie = 8ULL * 1024 * 1024;
 inline constexpr size_t kMaxTracks = 32;
@@ -77,11 +79,20 @@ struct SampleRef {
 
 using SampleList = std::vector<SampleRef>;
 
+struct PcmEntry {
+  codec::PcmLayout layout;
+  uint32_t frame_bytes = 0;
+};
+
 struct SampleEntryInfo {
   std::optional<penumbra::StreamInfo> stream;
   size_t nal_length_size = 4;
   std::optional<CaptionCodec> caption_codec;
   std::optional<TrackProtection> protection;
+  std::optional<PcmEntry> pcm;
+  uint32_t format = 0;
+  std::string skip_reason;
+  bool refused_by_device = false;
 };
 
 struct TrackDefaults {

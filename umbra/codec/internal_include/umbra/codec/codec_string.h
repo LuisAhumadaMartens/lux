@@ -101,6 +101,16 @@ struct TheoraCodec {
   friend bool operator==(const TheoraCodec&, const TheoraCodec&) = default;
 };
 
+struct PcmCodec {
+  penumbra::SampleFormat format = penumbra::SampleFormat::kS16;
+
+  friend bool operator==(const PcmCodec&, const PcmCodec&) = default;
+};
+
+struct AlacCodec {
+  friend bool operator==(const AlacCodec&, const AlacCodec&) = default;
+};
+
 struct DolbyVisionCodec {
   std::string sample_entry = "dvh1";
   std::uint8_t profile = 0;
@@ -113,7 +123,7 @@ struct DolbyVisionCodec {
 using CodecDescription =
     std::variant<AvcCodec, HevcCodec, Vp9Codec, Av1Codec, Mp4aCodec, OpusCodec,
                  FlacCodec, Ac3Codec, Eac3Codec, Vp8Codec, VorbisCodec,
-                 TheoraCodec, DolbyVisionCodec>;
+                 TheoraCodec, DolbyVisionCodec, PcmCodec, AlacCodec>;
 
 struct SupplementalCodec {
   CodecDescription codec;

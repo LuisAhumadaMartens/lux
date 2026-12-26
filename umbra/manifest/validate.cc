@@ -103,7 +103,8 @@ absl::Status ValidateCodecs(const Track& track) {
         id == penumbra::CodecId::kAac || id == penumbra::CodecId::kOpus ||
         id == penumbra::CodecId::kAc3 || id == penumbra::CodecId::kEac3 ||
         id == penumbra::CodecId::kFlac || id == penumbra::CodecId::kMp3 ||
-        id == penumbra::CodecId::kVorbis;
+        id == penumbra::CodecId::kVorbis || id == penumbra::CodecId::kPcm ||
+        id == penumbra::CodecId::kAlac;
     if (type == StreamType::kText || !audio_codec) {
       return InvalidManifest(absl::StrCat("track ", track.id.Value(),
                                           " lists a codec of another type"));

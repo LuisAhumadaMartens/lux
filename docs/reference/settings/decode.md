@@ -185,6 +185,8 @@ Codecs whose decoders the desktop capability query reports as unsupported. The e
 | `eac3` | E-AC-3 audio. |
 | `flac` | FLAC audio. |
 | `mp3` | MP3 audio. |
+| `pcm` | Linear PCM audio. |
+| `alac` | Apple Lossless audio. |
 
 <a id="decode.fallback.enabled"></a>
 

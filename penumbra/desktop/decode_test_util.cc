@@ -161,6 +161,8 @@ CodecId CodecOf(AVCodecID id) {
       return CodecId::kFlac;
     case AV_CODEC_ID_MP3:
       return CodecId::kMp3;
+    case AV_CODEC_ID_ALAC:
+      return CodecId::kAlac;
     default:
       return CodecId::kUnknown;
   }
@@ -192,7 +194,10 @@ AVCodecID AvCodecOf(CodecId codec) {
       return AV_CODEC_ID_FLAC;
     case CodecId::kMp3:
       return AV_CODEC_ID_MP3;
+    case CodecId::kAlac:
+      return AV_CODEC_ID_ALAC;
     case CodecId::kAv1:
+    case CodecId::kPcm:
     case CodecId::kUnknown:
       break;
   }

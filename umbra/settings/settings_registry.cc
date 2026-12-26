@@ -80,7 +80,9 @@ constexpr std::string_view kAllowed80 =
     "ac3\n"
     "eac3\n"
     "flac\n"
-    "mp3\n";
+    "mp3\n"
+    "pcm\n"
+    "alac\n";
 
 constexpr std::string_view kAllowed82 =
     "auto\n"

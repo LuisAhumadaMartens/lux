@@ -16,6 +16,7 @@
 #include "absl/strings/str_cat.h"
 #include "penumbra/desktop/decode_errors.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/codec/alac.h"
 #include "umbra/codec/av1.h"
 #include "umbra/codec/flac.h"
 #include "umbra/codec/opus.h"
@@ -26,6 +27,7 @@ namespace {
 
 constexpr std::string_view kOpusHeadMagic = "OpusHead";
 constexpr int64_t kLevelDimensionFactor = 8;
+constexpr uint8_t kAlacAtomSize = 36;
 constexpr size_t kDefaultNalLengthSize = 4;
 
 umbra::codec::PictureLimit PictureLimitOf(int64_t max_pixels) {
@@ -92,6 +94,18 @@ absl::StatusOr<std::vector<uint8_t>> OpusHeadFrom(
   return head;
 }
 
+absl::StatusOr<std::vector<uint8_t>> AlacAtomFrom(
+    std::span<const uint8_t> config) {
+  auto record = umbra::codec::FindAlacSpecificConfig(config);
+  if (!record.ok()) {
+    return record.status();
+  }
+  std::vector<uint8_t> atom = {0, 0, 0, kAlacAtomSize, 'a', 'l', 'a', 'c', 0,
+                               0, 0, 0};
+  atom.insert(atom.end(), record->begin(), record->end());
+  return atom;
+}
+
 absl::StatusOr<std::vector<uint8_t>> FlacStreamInfoFrom(
     std::span<const uint8_t> config) {
   auto block = umbra::codec::FindFlacStreamInfo(config);
@@ -116,11 +130,17 @@ absl::StatusOr<std::vector<uint8_t>> PlainExtradata(const StreamInfo& info) {
         return CorruptSampleError("a FLAC stream without a configuration");
       }
       return FlacStreamInfoFrom(config);
+    case CodecId::kAlac:
+      if (config.empty()) {
+        return CorruptSampleError("an ALAC stream without a configuration");
+      }
+      return AlacAtomFrom(config);
     case CodecId::kVp9:
     case CodecId::kVp8:
     case CodecId::kAc3:
     case CodecId::kEac3:
     case CodecId::kMp3:
+    case CodecId::kPcm:
       return std::vector<uint8_t>();
     case CodecId::kVorbis:
     case CodecId::kTheora:

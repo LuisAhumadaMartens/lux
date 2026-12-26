@@ -34,6 +34,8 @@ enum class CodecId : uint8_t {
   kVp8,
   kVorbis,
   kTheora,
+  kPcm,
+  kAlac,
 };
 
 enum class NalUnitFraming : uint8_t {
@@ -231,6 +233,10 @@ constexpr std::string_view CodecName(CodecId codec) {
       return "vorbis";
     case CodecId::kTheora:
       return "theora";
+    case CodecId::kPcm:
+      return "pcm";
+    case CodecId::kAlac:
+      return "alac";
   }
   return "unknown";
 }

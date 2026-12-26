@@ -18,6 +18,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -32,6 +33,7 @@
 #include "umbra/base/url_redactor.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/progressive_demuxer_registry.h"
+#include "umbra/observability/log.h"
 #include "umbra/observability/trace.h"
 #include "umbra/pipeline/open_rejection.h"
 #include "umbra/pipeline/sample_source.h"
@@ -81,6 +83,16 @@ base::ErrorDetail ErrorFor(const absl::Status& status) {
           entry->retryable,
           {{"status", std::string(absl::StatusCodeToString(status.code()))}},
           nullptr};
+}
+
+std::string CapabilityMimeType(const penumbra::StreamInfo& stream) {
+  std::string_view media_type = "audio/mp4";
+  if (stream.type() == penumbra::StreamType::kVideo) {
+    media_type = "video/mp4";
+  } else if (stream.codec == penumbra::CodecId::kMp3) {
+    media_type = "audio/mpeg";
+  }
+  return absl::StrCat(media_type, "; codecs=\"", stream.codec_string, "\"");
 }
 
 class StreamOutput final : public demux::DemuxerOutput {
@@ -216,6 +228,11 @@ class ProgressiveSource::Impl final
       return;
     }
     demuxer_ = std::move(*created);
+    if (capabilities_ != nullptr) {
+      demuxer_->SetStreamAdmission([this](const penumbra::StreamInfo& stream) {
+        return PortDecodes(stream);
+      });
+    }
     demuxer_->SetSourceInfo(data_source_->Info().size,
                             data_source_->Info().seekable);
     if (result->type == source::SourceType::kMp4) {
@@ -234,6 +251,7 @@ class ProgressiveSource::Impl final
       video_track_id_.reset();
       audio_input_.reset();
       video_input_.reset();
+      SkipUndecodable(streams);
     }
     text_streams_.clear();
     if (text_observer_ != nullptr) {
@@ -242,6 +260,9 @@ class ProgressiveSource::Impl final
     for (penumbra::StreamInfo& stream : streams) {
       if (stream.type() == penumbra::StreamType::kText) {
         text_streams_.emplace(stream.track_id, stream);
+        continue;
+      }
+      if (skipped_tracks_.contains(stream.track_id)) {
         continue;
       }
       if (!opened_) {
@@ -339,6 +360,9 @@ class ProgressiveSource::Impl final
       }
       return;
     }
+    if (skipped_tracks_.contains(input)) {
+      return;
+    }
     if (sample.config_change != nullptr) {
       Configure(input, sample.config_change);
     }
@@ -403,21 +427,48 @@ class ProgressiveSource::Impl final
     return std::nullopt;
   }
 
+  void SkipUndecodable(const std::vector<penumbra::StreamInfo>& streams) {
+    skipped_tracks_.clear();
+    const auto decodable = [this](const penumbra::StreamInfo& stream) {
+      return stream.type() != penumbra::StreamType::kText &&
+             PortDecodes(stream);
+    };
+    const bool any_decodable = std::ranges::any_of(streams, decodable);
+    for (const penumbra::StreamInfo& stream : streams) {
+      if (!any_decodable || stream.type() == penumbra::StreamType::kText ||
+          decodable(stream)) {
+        continue;
+      }
+      skipped_tracks_.insert(stream.track_id);
+      LUX_LOG(kDecode, kWarning)
+              .Field("track", stream.track_id)
+              .Field("type", penumbra::StreamTypeName(stream.type()))
+              .Field("codec", penumbra::CodecName(stream.codec))
+              .Field("codec_string", stream.codec_string)
+          << "skipping a track this device cannot decode";
+    }
+  }
+
+  bool PortDecodes(const penumbra::StreamInfo& stream) const {
+    if (capabilities_ == nullptr) {
+      return true;
+    }
+    penumbra::CapabilityRequest request;
+    request.stream = stream;
+    request.mime_type = CapabilityMimeType(stream);
+    const auto answer = capabilities_->QueryDecoding(request);
+    return !answer.ok() || answer->supported;
+  }
+
   bool Decodes(uint32_t input, uint32_t playing) const {
     const auto candidate = configurations_.find(input);
     const auto current = configurations_.find(playing);
-    if (capabilities_ == nullptr || candidate == configurations_.end() ||
+    if (candidate == configurations_.end() ||
         current == configurations_.end() ||
         candidate->second->codec == current->second->codec) {
       return true;
     }
-    penumbra::CapabilityRequest request;
-    request.stream = *candidate->second;
-    request.mime_type =
-        candidate->second->type() == penumbra::StreamType::kVideo ? "video/mp4"
-                                                                  : "audio/mp4";
-    const auto answer = capabilities_->QueryDecoding(request);
-    return !answer.ok() || answer->supported;
+    return PortDecodes(*candidate->second);
   }
 
   bool CanRefetch() const {
@@ -1073,6 +1124,7 @@ class ProgressiveSource::Impl final
   std::shared_ptr<ProgressiveTextObserver> text_observer_;
   std::shared_ptr<const penumbra::CapabilityProvider> capabilities_;
   std::map<uint32_t, penumbra::StreamInfo> text_streams_;
+  std::set<uint32_t> skipped_tracks_;
 };
 
 absl::StatusOr<std::unique_ptr<ProgressiveSource>> ProgressiveSource::Create(

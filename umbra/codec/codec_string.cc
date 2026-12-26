@@ -33,6 +33,36 @@ constexpr std::uint8_t kUnstatedVp9Level = 10;
 
 using Fields = std::vector<std::string_view>;
 
+struct PcmName {
+  std::string_view name;
+  penumbra::SampleFormat format;
+};
+
+constexpr std::array<PcmName, 4> kPcmNames{{
+    {.name = "pcm-u8", .format = penumbra::SampleFormat::kU8},
+    {.name = "pcm-s16", .format = penumbra::SampleFormat::kS16},
+    {.name = "pcm-s32", .format = penumbra::SampleFormat::kS32},
+    {.name = "pcm-f32", .format = penumbra::SampleFormat::kF32},
+}};
+
+std::string_view PcmCodecString(penumbra::SampleFormat format) {
+  for (const PcmName& entry : kPcmNames) {
+    if (entry.format == format) {
+      return entry.name;
+    }
+  }
+  return "pcm";
+}
+
+std::optional<penumbra::SampleFormat> PcmFormatOf(std::string_view name) {
+  for (const PcmName& entry : kPcmNames) {
+    if (entry.name == name) {
+      return entry.format;
+    }
+  }
+  return std::nullopt;
+}
+
 std::uint32_t ReverseBits(std::uint32_t value) {
   std::uint32_t result = 0;
   for (int i = 0; i < 32; ++i) {
@@ -417,6 +447,12 @@ std::string FormatCodecString(const CodecDescription& codec) {
     std::string operator()([[maybe_unused]] const TheoraCodec& theora) const {
       return "theora";
     }
+    std::string operator()(const PcmCodec& pcm) const {
+      return std::string(PcmCodecString(pcm.format));
+    }
+    std::string operator()([[maybe_unused]] const AlacCodec& alac) const {
+      return "alac";
+    }
     std::string operator()(const DolbyVisionCodec& dolby) const {
       return absl::StrCat(dolby.sample_entry, ".", TwoDigits(dolby.profile),
                           ".", TwoDigits(dolby.level));
@@ -474,6 +510,13 @@ absl::StatusOr<CodecDescription> ParseCodecString(std::string_view text) {
   }
   if (entry == "theora") {
     return WithoutFields(fields, TheoraCodec{});
+  }
+  if (entry == "alac") {
+    return WithoutFields(fields, AlacCodec{});
+  }
+  if (const std::optional<penumbra::SampleFormat> format = PcmFormatOf(entry);
+      format.has_value()) {
+    return WithoutFields(fields, PcmCodec{.format = *format});
   }
   return Unsupported(absl::StrCat("codec '", entry, "'"));
 }
@@ -562,6 +605,12 @@ penumbra::CodecId CodecIdOf(const CodecDescription& codec) {
     penumbra::CodecId operator()(
         [[maybe_unused]] const TheoraCodec& theora) const {
       return penumbra::CodecId::kTheora;
+    }
+    penumbra::CodecId operator()([[maybe_unused]] const PcmCodec& pcm) const {
+      return penumbra::CodecId::kPcm;
+    }
+    penumbra::CodecId operator()([[maybe_unused]] const AlacCodec& alac) const {
+      return penumbra::CodecId::kAlac;
     }
     penumbra::CodecId operator()(const DolbyVisionCodec& dolby) const {
       return DolbyVisionId(dolby);

@@ -32,7 +32,7 @@ cached. A malformed request (negative bitrate, size or frame rate) is `kInvalidA
 - **HDR, key system, encryption.** Any of these makes the answer unsupported until HDR (#260, M11) and key systems
   (#235) land.
 - **Limits.** `DecodeLimits::disabled_decoders` (`decode.excluded_codecs`) lists decoders by `h264`, `hevc`, `vp8`, `vp9`,
-  `theora`, `av1`, `aac`, `vorbis`, `opus`, `ac3`, `eac3`, `flac` or `mp3`. `DecodeLimits::max_video_height` (`decode.video.max_height`)
+  `theora`, `av1`, `aac`, `vorbis`, `opus`, `ac3`, `eac3`, `flac`, `mp3`, `pcm` or `alac`. `DecodeLimits::max_video_height` (`decode.video.max_height`)
   rejects taller video, with 0 meaning unlimited.
 
 The codec-string parser in `penumbra/reference_player/codec_string.cc` accepts both spellings of FLAC (`fLaC`, which

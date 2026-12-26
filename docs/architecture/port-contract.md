@@ -18,7 +18,7 @@ installed header. The layering allowlist now checks the installed and internal d
 internal directory permits only standard headers, Abseil and Penumbra interface headers. Abseil links and
 internal include paths are build-only, never exported to installed consumers.
 
-`penumbra::kApiVersion` is **40**. Version 1 was the player, component and platform-hook contract. Version 2
+`penumbra::kApiVersion` is **41**. Version 1 was the player, component and platform-hook contract. Version 2
 (#84, #73, ADR-0026 and ADR-0027) replaced `ComponentFactory::CreateVideoDecoder` and `CreateAudioDecoder` with
 `GetDecoderCandidates` and `CreateDecoder`, added `PlayerConfig.decoder`, and added the HTTP transport and
 stream-provider interfaces below, whose new pure virtual methods on `Port` are source-incompatible.
@@ -52,6 +52,8 @@ by default, which leaves the port's own default. A port that uses it accepts eve
 of the key, and refuses a value it cannot honour with `kInvalidArgument`, so a value the settings store accepts never
 fails a load. A port that schedules decoded frames itself ignores the field. The conformance kit creates a player at
 both ends of the range.
+
+Version 41 (#2238, ADR-0085) adds `CodecId::kPcm` and `CodecId::kAlac`. A `kPcm` sample holds whole frames of interleaved little-endian samples in the format named by `AudioInfo::sample_format`, which is `kU8`, `kS16`, `kS32` or `kF32`; Umbra converts every other stored layout before the sample reaches the port, `codec_config` is empty and the codec string is `pcm-u8`, `pcm-s16`, `pcm-s32` or `pcm-f32`. A `kAlac` stream carries the payload of its `alac` box (four version and flag bytes and the 24-byte `ALACSpecificConfig`) in `codec_config`, and its codec string is `alac`. For `kPcm` the sample format, sample rate and channel count describe the encoded bytes and are part of the decoder configuration: a decoder that cannot follow a `config_change` naming another layout in place answers `kUnimplemented` from `WriteSamples` and is recreated. A port that decodes neither answers `supported = false` from `QueryDecoding`, and the progressive source then leaves the track out with a warning and plays the rest of the file; it decides once, when it opens.
 
 ## Common call contract
 

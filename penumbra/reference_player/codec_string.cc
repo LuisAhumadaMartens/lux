@@ -232,6 +232,13 @@ std::optional<ParsedCodec> ParseCodecString(std::string_view codec_string) {
   if (family == "vorbis") {
     return ParsedCodec{.codec = CodecId::kVorbis};
   }
+  if (family == "alac") {
+    return ParsedCodec{.codec = CodecId::kAlac};
+  }
+  if (family == "pcm-u8" || family == "pcm-s16" || family == "pcm-s32" ||
+      family == "pcm-f32") {
+    return ParsedCodec{.codec = CodecId::kPcm};
+  }
   if (family == "theora") {
     return ParsedCodec{.codec = CodecId::kTheora};
   }

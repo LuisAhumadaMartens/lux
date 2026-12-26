@@ -60,6 +60,15 @@ Vorbis audio.
 \var penumbra::CodecId::kTheora
 Theora video.
 
+\var penumbra::CodecId::kPcm
+Linear PCM audio. Each sample holds whole frames of interleaved little-endian samples in the format named by
+`AudioInfo::sample_format`, which is `kU8`, `kS16`, `kS32` or `kF32`. Umbra converts every other stored layout, and
+`StreamInfo::codec_config` is empty.
+
+\var penumbra::CodecId::kAlac
+Apple Lossless audio, also called ALAC. `StreamInfo::codec_config` holds the payload of the `alac` box: four version
+and flag bytes and the 24-byte `ALACSpecificConfig`.
+
 \enum penumbra::NalUnitFraming
 Packetisation of H.264 and HEVC NAL units in encoded samples.
 
@@ -259,7 +268,8 @@ Number of channels.
 Channel layout as WAVE and FFmpeg channel bits; 0 when unspecified.
 
 \var SampleFormat penumbra::AudioInfo::sample_format
-Layout of decoded samples.
+Layout of decoded samples. For `CodecId::kPcm` it is also the layout of the encoded samples, and so part of the
+decoder configuration.
 
 \struct penumbra::TextInfo
 Placeholder description of a text track, until D-15 defines the cue model.

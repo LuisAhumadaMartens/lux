@@ -66,6 +66,8 @@ bool IsVideoCodec(penumbra::CodecId codec_id) {
     case penumbra::CodecId::kEac3:
     case penumbra::CodecId::kFlac:
     case penumbra::CodecId::kMp3:
+    case penumbra::CodecId::kPcm:
+    case penumbra::CodecId::kAlac:
       return false;
   }
   return false;

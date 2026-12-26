@@ -130,7 +130,12 @@ absl::StatusOr<std::unique_ptr<Decoder>> DesktopComponentFactory::CreateDecoder(
          .operating_point = options_.av1_operating_point,
          .max_video_pixels = options_.max_video_pixels});
   }
-  const std::string name(hardware ? entry->settings_name : entry->decoder_name);
+  const std::string name(hardware ? entry->settings_name
+                                  : SoftwareDecoderName(*entry, config.info));
+  if (name.empty()) {
+    return absl::InvalidArgumentError(
+        "a PCM stream needs an interleaved sample format");
+  }
   const AVCodec* codec = avcodec_find_decoder_by_name(name.c_str());
   if (codec == nullptr || av_codec_is_decoder(codec) == 0) {
     return absl::UnimplementedError(absl::StrCat(

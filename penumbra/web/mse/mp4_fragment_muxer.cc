@@ -209,6 +209,8 @@ std::optional<CodecEntry> EntryFor(const StreamInfo& stream) {
     case CodecId::kVp8:
     case CodecId::kVorbis:
     case CodecId::kTheora:
+    case CodecId::kPcm:
+    case CodecId::kAlac:
       return std::nullopt;
   }
   return std::nullopt;

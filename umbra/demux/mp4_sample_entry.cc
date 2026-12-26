@@ -1,5 +1,6 @@
 #include "umbra/demux/mp4_sample_entry.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -19,12 +20,14 @@
 #include "umbra/base/status.h"
 #include "umbra/codec/aac.h"
 #include "umbra/codec/ac3.h"
+#include "umbra/codec/alac.h"
 #include "umbra/codec/av1.h"
 #include "umbra/codec/avc.h"
 #include "umbra/codec/codec_string.h"
 #include "umbra/codec/flac.h"
 #include "umbra/codec/hevc.h"
 #include "umbra/codec/opus.h"
+#include "umbra/codec/pcm.h"
 #include "umbra/codec/reader_util.h"
 #include "umbra/codec/video_geometry.h"
 #include "umbra/codec/vp9.h"
@@ -47,7 +50,12 @@ constexpr uint8_t kStreamDependenceFlag = 0x80;
 constexpr uint8_t kUrlFlag = 0x40;
 constexpr uint8_t kOcrStreamFlag = 0x20;
 constexpr size_t kQuickTimeSoundV1Extra = 16;
-constexpr size_t kQuickTimeSoundV2Extra = 36;
+constexpr double kMaxSoundSampleRate = 768000.0;
+constexpr uint32_t kLpcmFlagFloat = 1;
+constexpr uint32_t kLpcmFlagBigEndian = 2;
+constexpr uint32_t kLpcmFlagSigned = 4;
+constexpr uint8_t kPcmConfigLittleEndian = 1;
+constexpr uint16_t kLittleEndianMarker = 1;
 
 constexpr uint32_t kAvc1 = FourCc('a', 'v', 'c', '1');
 constexpr uint32_t kAvc3 = FourCc('a', 'v', 'c', '3');
@@ -66,6 +74,19 @@ constexpr uint32_t kOpus = FourCc('O', 'p', 'u', 's');
 constexpr uint32_t kAc3 = FourCc('a', 'c', '-', '3');
 constexpr uint32_t kEc3 = FourCc('e', 'c', '-', '3');
 constexpr uint32_t kFlac = FourCc('f', 'L', 'a', 'C');
+constexpr uint32_t kAlac = FourCc('a', 'l', 'a', 'c');
+constexpr uint32_t kSowt = FourCc('s', 'o', 'w', 't');
+constexpr uint32_t kTwos = FourCc('t', 'w', 'o', 's');
+constexpr uint32_t kRaw = FourCc('r', 'a', 'w', ' ');
+constexpr uint32_t kIn24 = FourCc('i', 'n', '2', '4');
+constexpr uint32_t kIn32 = FourCc('i', 'n', '3', '2');
+constexpr uint32_t kFl32 = FourCc('f', 'l', '3', '2');
+constexpr uint32_t kFl64 = FourCc('f', 'l', '6', '4');
+constexpr uint32_t kLpcm = FourCc('l', 'p', 'c', 'm');
+constexpr uint32_t kIpcm = FourCc('i', 'p', 'c', 'm');
+constexpr uint32_t kFpcm = FourCc('f', 'p', 'c', 'm');
+constexpr uint32_t kEnda = FourCc('e', 'n', 'd', 'a');
+constexpr uint32_t kPcmC = FourCc('p', 'c', 'm', 'C');
 constexpr uint32_t kAvcC = FourCc('a', 'v', 'c', 'C');
 constexpr uint32_t kHvcC = FourCc('h', 'v', 'c', 'C');
 constexpr uint32_t kVpcC = FourCc('v', 'p', 'c', 'C');
@@ -104,6 +125,11 @@ struct VisualEntry {
 struct AudioEntry {
   int32_t channels = 0;
   int32_t sample_rate = 0;
+  uint16_t version = 0;
+  uint32_t bits_per_sample = 0;
+  uint32_t lpcm_flags = 0;
+  uint32_t bytes_per_packet = 0;
+  bool extended_fields_valid = true;
   std::vector<ChildBox> children;
 };
 
@@ -132,12 +158,28 @@ absl::StatusOr<VisualEntry> ReadVisualEntry(std::span<const uint8_t> payload) {
   return entry;
 }
 
-absl::Status SkipSoundExtras(codec::RecordReader& reader, uint16_t version) {
-  if (version == 1) {
+absl::Status ReadSoundExtras(codec::RecordReader& reader, AudioEntry& entry) {
+  if (entry.version == 1) {
     return reader.Skip(kQuickTimeSoundV1Extra);
   }
-  if (version == 2) {
-    return reader.Skip(kQuickTimeSoundV2Extra);
+  if (entry.version != 2) {
+    return absl::OkStatus();
+  }
+  LUX_RETURN_IF_ERROR(reader.Skip(4));
+  LUX_ASSIGN_OR_RETURN(const uint64_t rate_bits, reader.Unsigned(8));
+  LUX_ASSIGN_OR_RETURN(const uint32_t channels, reader.U32());
+  LUX_RETURN_IF_ERROR(reader.Skip(4));
+  LUX_ASSIGN_OR_RETURN(entry.bits_per_sample, reader.U32());
+  LUX_ASSIGN_OR_RETURN(entry.lpcm_flags, reader.U32());
+  LUX_ASSIGN_OR_RETURN(entry.bytes_per_packet, reader.U32());
+  LUX_RETURN_IF_ERROR(reader.Skip(4));
+  const auto rate = std::bit_cast<double>(rate_bits);
+  entry.extended_fields_valid =
+      rate >= 1.0 && rate <= kMaxSoundSampleRate && channels >= 1 &&
+      channels <= static_cast<uint32_t>(codec::kMaxPcmChannels);
+  if (entry.extended_fields_valid) {
+    entry.sample_rate = static_cast<int32_t>(rate);
+    entry.channels = static_cast<int32_t>(channels);
   }
   return absl::OkStatus();
 }
@@ -145,15 +187,17 @@ absl::Status SkipSoundExtras(codec::RecordReader& reader, uint16_t version) {
 absl::StatusOr<AudioEntry> ReadAudioEntry(std::span<const uint8_t> payload) {
   codec::RecordReader reader(payload, "audio sample entry");
   LUX_RETURN_IF_ERROR(reader.Skip(8));
-  LUX_ASSIGN_OR_RETURN(const uint16_t version, reader.U16());
-  LUX_RETURN_IF_ERROR(reader.Skip(6));
   AudioEntry entry;
-  LUX_ASSIGN_OR_RETURN(const uint16_t channels, reader.U16());
+  LUX_ASSIGN_OR_RETURN(entry.version, reader.U16());
   LUX_RETURN_IF_ERROR(reader.Skip(6));
+  LUX_ASSIGN_OR_RETURN(const uint16_t channels, reader.U16());
+  LUX_ASSIGN_OR_RETURN(const uint16_t bits, reader.U16());
+  LUX_RETURN_IF_ERROR(reader.Skip(4));
   LUX_ASSIGN_OR_RETURN(const uint32_t rate, reader.U32());
   entry.channels = channels;
+  entry.bits_per_sample = bits;
   entry.sample_rate = static_cast<int32_t>(rate >> 16);
-  LUX_RETURN_IF_ERROR(SkipSoundExtras(reader, version));
+  LUX_RETURN_IF_ERROR(ReadSoundExtras(reader, entry));
   LUX_ASSIGN_OR_RETURN(const std::span<const uint8_t> rest,
                        reader.Take(reader.remaining()));
   LUX_ASSIGN_OR_RETURN(entry.children, SplitChildren(rest, kSampleEntryDepth));
@@ -546,6 +590,126 @@ absl::StatusOr<SampleEntryInfo> BuildFlac(const AudioEntry& audio,
                    codec::ToAudioInfo(info));
 }
 
+absl::StatusOr<SampleEntryInfo> BuildAlac(const AudioEntry& audio,
+                                          const SampleEntryContext& context) {
+  const ChildBox* box = FindChild(audio.children, kAlac);
+  if (box == nullptr) {
+    return codec::Corrupt("alac sample entry has no alac box");
+  }
+  LUX_ASSIGN_OR_RETURN(const codec::AlacConfig config,
+                       codec::ParseAlacBox(box->payload));
+  return MakeEntry(context, codec::ToCodec(config), box->payload,
+                   codec::ToAudioInfo(config));
+}
+
+bool DeclaresLittleEndian(const AudioEntry& audio) {
+  const ChildBox* enda = FindChild(audio.children, kEnda);
+  if (enda == nullptr) {
+    return false;
+  }
+  codec::RecordReader reader(enda->payload, "enda");
+  const absl::StatusOr<uint16_t> marker = reader.U16();
+  return marker.ok() && *marker == kLittleEndianMarker;
+}
+
+absl::StatusOr<codec::PcmLayout> IsoPcmLayout(uint32_t fourcc,
+                                              const AudioEntry& audio) {
+  const ChildBox* box = FindChild(audio.children, kPcmC);
+  if (box == nullptr) {
+    return codec::Corrupt("PCM sample entry has no pcmC box");
+  }
+  codec::RecordReader reader(box->payload, "pcmC");
+  LUX_RETURN_IF_ERROR(reader.Skip(4));
+  LUX_ASSIGN_OR_RETURN(const uint8_t flags, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const uint8_t bits, reader.U8());
+  return codec::PcmLayout{.bits_per_sample = bits,
+                          .big_endian = (flags & kPcmConfigLittleEndian) == 0,
+                          .floating_point = fourcc == kFpcm,
+                          .is_signed = true};
+}
+
+absl::StatusOr<codec::PcmLayout> QuickTimePcmLayout(uint32_t fourcc,
+                                                    const AudioEntry& audio) {
+  if (audio.bits_per_sample > 64) {
+    return codec::Unsupported("PCM sample size");
+  }
+  const auto bits = static_cast<uint8_t>(audio.bits_per_sample);
+  if (fourcc == kLpcm) {
+    if (audio.version != 2) {
+      return codec::Unsupported("lpcm sample entry version");
+    }
+    const bool floating = (audio.lpcm_flags & kLpcmFlagFloat) != 0;
+    return codec::PcmLayout{
+        .bits_per_sample = bits,
+        .big_endian = (audio.lpcm_flags & kLpcmFlagBigEndian) != 0,
+        .floating_point = floating,
+        .is_signed = floating || (audio.lpcm_flags & kLpcmFlagSigned) != 0};
+  }
+  if (fourcc == kFl32 || fourcc == kFl64) {
+    return codec::PcmLayout{
+        .bits_per_sample = static_cast<uint8_t>(fourcc == kFl32 ? 32 : 64),
+        .big_endian = !DeclaresLittleEndian(audio),
+        .floating_point = true,
+        .is_signed = true};
+  }
+  if (fourcc == kIn24 || fourcc == kIn32) {
+    return codec::PcmLayout{
+        .bits_per_sample = static_cast<uint8_t>(fourcc == kIn24 ? 24 : 32),
+        .big_endian = !DeclaresLittleEndian(audio),
+        .floating_point = false,
+        .is_signed = true};
+  }
+  if (fourcc == kRaw) {
+    return codec::PcmLayout{.bits_per_sample = bits,
+                            .big_endian = true,
+                            .floating_point = false,
+                            .is_signed = bits != 8};
+  }
+  return codec::PcmLayout{.bits_per_sample = bits,
+                          .big_endian = fourcc == kTwos,
+                          .floating_point = false,
+                          .is_signed = true};
+}
+
+int32_t PcmSampleRate(const AudioEntry& audio,
+                      const SampleEntryContext& context) {
+  if (audio.sample_rate > 0) {
+    return audio.sample_rate;
+  }
+  const int64_t timescale = context.time_base.denominator();
+  if (context.time_base.is_positive() && context.time_base.numerator() == 1 &&
+      timescale <= static_cast<int64_t>(kMaxSoundSampleRate)) {
+    return static_cast<int32_t>(timescale);
+  }
+  return 0;
+}
+
+absl::StatusOr<SampleEntryInfo> BuildPcm(uint32_t fourcc,
+                                         const AudioEntry& audio,
+                                         const SampleEntryContext& context) {
+  LUX_ASSIGN_OR_RETURN(const codec::PcmLayout layout,
+                       fourcc == kIpcm || fourcc == kFpcm
+                           ? IsoPcmLayout(fourcc, audio)
+                           : QuickTimePcmLayout(fourcc, audio));
+  LUX_RETURN_IF_ERROR(codec::ValidatePcmLayout(layout));
+  const int32_t rate = PcmSampleRate(audio, context);
+  if (!audio.extended_fields_valid || audio.channels < 1 ||
+      audio.channels > codec::kMaxPcmChannels || rate <= 0) {
+    return codec::Unsupported("PCM channel count or sample rate");
+  }
+  const auto frame_bytes = static_cast<uint32_t>(
+      static_cast<size_t>(audio.channels) * codec::PcmBytesPerSample(layout));
+  if (audio.version == 2 && audio.bytes_per_packet != 0 &&
+      audio.bytes_per_packet != frame_bytes) {
+    return codec::Unsupported("PCM samples stored in wider containers");
+  }
+  SampleEntryInfo entry =
+      MakeEntry(context, codec::ToCodec(layout), {},
+                codec::ToAudioInfo(layout, rate, audio.channels));
+  entry.pcm = PcmEntry{.layout = layout, .frame_bytes = frame_bytes};
+  return entry;
+}
+
 absl::StatusOr<SampleEntryInfo> ParseVisual(uint32_t fourcc,
                                             std::span<const uint8_t> payload,
                                             const SampleEntryContext& context) {
@@ -585,6 +749,36 @@ absl::StatusOr<SampleEntryInfo> ParseAudio(uint32_t fourcc,
   return BuildFlac(audio, context);
 }
 
+bool IsPcmFourCc(uint32_t fourcc) {
+  return fourcc == kSowt || fourcc == kTwos || fourcc == kRaw ||
+         fourcc == kIn24 || fourcc == kIn32 || fourcc == kFl32 ||
+         fourcc == kFl64 || fourcc == kLpcm || fourcc == kIpcm ||
+         fourcc == kFpcm;
+}
+
+absl::Status Unplayable(const absl::Status& status) {
+  if (status.code() == absl::StatusCode::kUnimplemented) {
+    return status;
+  }
+  return absl::UnimplementedError(status.message());
+}
+
+absl::StatusOr<SampleEntryInfo> ParseLosslessAudio(
+    uint32_t fourcc, std::span<const uint8_t> payload,
+    const SampleEntryContext& context) {
+  const absl::StatusOr<AudioEntry> audio = ReadAudioEntry(payload);
+  if (!audio.ok()) {
+    return Unplayable(audio.status());
+  }
+  absl::StatusOr<SampleEntryInfo> entry =
+      fourcc == kAlac ? BuildAlac(*audio, context)
+                      : BuildPcm(fourcc, *audio, context);
+  if (!entry.ok()) {
+    return Unplayable(entry.status());
+  }
+  return entry;
+}
+
 bool IsVisualFourCc(uint32_t fourcc) {
   return fourcc == kAvc1 || fourcc == kAvc3 || fourcc == kHvc1 ||
          fourcc == kHev1 || fourcc == kDvh1 || fourcc == kDvhe ||
@@ -593,7 +787,7 @@ bool IsVisualFourCc(uint32_t fourcc) {
 
 bool IsAudioFourCc(uint32_t fourcc) {
   return fourcc == kMp4a || fourcc == kQuickTimeMp3 || fourcc == kOpus ||
-         fourcc == kAc3 || fourcc == kEc3 || fourcc == kFlac;
+         fourcc == kAc3 || fourcc == kEc3 || fourcc == kFlac || fourcc == kAlac;
 }
 
 absl::StatusOr<std::vector<ChildBox>> ProtectedEntryChildren(
@@ -631,6 +825,12 @@ absl::StatusOr<SampleEntryInfo> ParseProtected(
       (fourcc == kEnca) != IsAudioFourCc(original)) {
     return absl::UnimplementedError(absl::StrCat(
         "unsupported protected sample entry format ", FourCcString(original)));
+  }
+  if (original == kAlac) {
+    LUX_ASSIGN_OR_RETURN(SampleEntryInfo lossless,
+                         ParseLosslessAudio(original, payload, context));
+    lossless.protection = std::move(*protection);
+    return lossless;
   }
   LUX_ASSIGN_OR_RETURN(SampleEntryInfo entry,
                        fourcc == kEncv
@@ -721,6 +921,9 @@ absl::StatusOr<SampleEntryInfo> ParseSampleEntry(
   }
   if (IsVisualFourCc(fourcc)) {
     return ParseVisual(fourcc, payload, context);
+  }
+  if (fourcc == kAlac || IsPcmFourCc(fourcc)) {
+    return ParseLosslessAudio(fourcc, payload, context);
   }
   if (IsAudioFourCc(fourcc)) {
     return ParseAudio(fourcc, payload, context);

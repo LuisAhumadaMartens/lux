@@ -11,6 +11,11 @@ decoder mp3float
 decoder ac3 patent
 decoder eac3 patent
 decoder flac
+decoder alac
+decoder pcm_u8
+decoder pcm_s16le
+decoder pcm_s32le
+decoder pcm_f32le
 parser h264 patent
 parser hevc patent
 parser vp8

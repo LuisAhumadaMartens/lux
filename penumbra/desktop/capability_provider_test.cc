@@ -26,6 +26,7 @@ extern "C" {
 #include "dav1d/dav1d.h"
 #include "libavcodec/avcodec.h"
 #include "libavcodec/codec.h"
+#include "libavutil/channel_layout.h"
 }
 
 #include "penumbra/desktop/software_decoder_probe.h"
@@ -129,6 +130,8 @@ TEST(CapabilityProviderTest, EveryM1CodecIsSupported) {
       {CodecId::kEac3, "ec-3"},
       {CodecId::kFlac, "flac"},
       {CodecId::kMp3, "mp4a.6B"},
+      {CodecId::kPcm, "pcm-s16"},
+      {CodecId::kAlac, "alac"},
   });
   for (const auto& [codec, codec_string] : audio_codecs) {
     EXPECT_TRUE(Query(provider, Audio(codec, codec_string)).supported)
@@ -710,11 +713,15 @@ void ExpectDecoderOpens(std::string_view decoder_name) {
   const std::string name(decoder_name);
   const AVCodec* codec = avcodec_find_decoder_by_name(name.c_str());
   ASSERT_NE(codec, nullptr) << name;
-  if (name == "theora" || name == "vorbis") {
+  if (name == "theora" || name == "vorbis" || name == "alac") {
     return;
   }
   AVCodecContext* context = avcodec_alloc_context3(codec);
   ASSERT_NE(context, nullptr);
+  if (name.starts_with("pcm_")) {
+    context->sample_rate = 48000;
+    av_channel_layout_default(&context->ch_layout, 2);
+  }
   EXPECT_EQ(avcodec_open2(context, codec, nullptr), 0) << name;
   avcodec_free_context(&context);
 }

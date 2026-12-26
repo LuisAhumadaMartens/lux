@@ -329,6 +329,8 @@ std::optional<std::string> WebCodecsCodecString(const StreamInfo& info) {
     case CodecId::kAc3:
     case CodecId::kEac3:
     case CodecId::kTheora:
+    case CodecId::kPcm:
+    case CodecId::kAlac:
       return std::nullopt;
   }
   return std::nullopt;

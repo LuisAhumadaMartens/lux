@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "umbra/codec/aac.h"
 #include "umbra/codec/ac3.h"
+#include "umbra/codec/alac.h"
 #include "umbra/codec/av1.h"
 #include "umbra/codec/avc.h"
 #include "umbra/codec/codec_string.h"
@@ -19,6 +21,7 @@
 #include "umbra/codec/hevc.h"
 #include "umbra/codec/nal_unit.h"
 #include "umbra/codec/opus.h"
+#include "umbra/codec/pcm.h"
 #include "umbra/codec/reader_util.h"
 #include "umbra/codec/vp9.h"
 
@@ -26,7 +29,7 @@ namespace {
 
 using Bytes = umbra::codec::Bytes;
 
-constexpr int kTargetCount = 19;
+constexpr int kTargetCount = 21;
 
 void Check(bool condition) {
   if (!condition) {
@@ -268,6 +271,82 @@ bool Contains(Bytes outer, Bytes inner) {
          inner_begin - outer_begin + inner.size() <= outer.size();
 }
 
+void CheckAlac(const absl::StatusOr<umbra::codec::AlacConfig>& config) {
+  if (!Succeeded(config)) {
+    return;
+  }
+  Check(config->frame_length > 0 && config->sample_rate > 0 &&
+        config->channel_count >= 1 && config->channel_count <= 8);
+  CheckCodecStringRoundTrip(umbra::codec::ToCodec(*config));
+  const penumbra::AudioInfo info = umbra::codec::ToAudioInfo(*config);
+  Check(info.sample_rate > 0 &&
+        info.channel_count == int{config->channel_count});
+  Check(info.sample_format == penumbra::SampleFormat::kS16 ||
+        info.sample_format == penumbra::SampleFormat::kS32);
+}
+
+void FuzzAlac(Bytes data) {
+  CheckAlac(umbra::codec::ParseAlacSpecificConfig(data));
+  const absl::StatusOr<umbra::codec::AlacConfig> box =
+      umbra::codec::ParseAlacBox(data);
+  CheckAlac(box);
+  const absl::StatusOr<Bytes> record =
+      umbra::codec::FindAlacSpecificConfig(data);
+  Check(Succeeded(record) == box.ok());
+  if (!record.ok()) {
+    return;
+  }
+  Check(record->size() == umbra::codec::kAlacSpecificConfigSize &&
+        Contains(data, *record));
+  const absl::StatusOr<umbra::codec::AlacConfig> again =
+      umbra::codec::ParseAlacSpecificConfig(*record);
+  Check(again.ok() && *again == *box);
+}
+
+std::size_t CanonicalPcmBytes(penumbra::SampleFormat format) {
+  if (format == penumbra::SampleFormat::kU8) {
+    return 1;
+  }
+  return format == penumbra::SampleFormat::kS16 ? 2 : 4;
+}
+
+void FuzzPcm(Bytes data) {
+  if (data.empty()) {
+    return;
+  }
+  constexpr std::array<std::uint8_t, 8> kBits{8, 16, 24, 32, 64, 0, 12, 20};
+  const std::uint8_t selector = data.front();
+  const umbra::codec::PcmLayout layout{
+      .bits_per_sample = kBits.at(selector & 7U),
+      .big_endian = (selector & 8U) != 0,
+      .floating_point = (selector & 16U) != 0,
+      .is_signed = (selector & 32U) != 0,
+  };
+  const Bytes samples = data.subspan(1);
+  const absl::Status valid = umbra::codec::ValidatePcmLayout(layout);
+  if (!valid.ok()) {
+    CheckError(valid);
+    Check(umbra::codec::ToCanonicalPcm(layout, samples).empty());
+    return;
+  }
+  const std::size_t width = umbra::codec::PcmBytesPerSample(layout);
+  Check(width > 0);
+  const penumbra::SampleFormat format =
+      umbra::codec::CanonicalPcmFormat(layout);
+  const std::size_t count = samples.size() / width;
+  const std::vector<std::uint8_t> converted =
+      umbra::codec::ToCanonicalPcm(layout, samples);
+  Check(converted.size() == count * CanonicalPcmBytes(format));
+  if (umbra::codec::IsCanonicalPcm(layout)) {
+    Check(std::ranges::equal(converted, samples.first(count * width)));
+  }
+  CheckCodecStringRoundTrip(umbra::codec::ToCodec(layout));
+  const std::int32_t channels = 1 + (selector >> 6U);
+  const penumbra::AudioInfo info =
+      umbra::codec::ToAudioInfo(layout, 48000, channels);
+  Check(info.sample_format == format && info.channel_count == channels);
+}
+
 void FuzzNalFraming(Bytes data) {
   const absl::StatusOr<std::vector<Bytes>> units =
       umbra::codec::SplitAnnexB(data);
@@ -403,8 +482,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     case 17:
       FuzzCodecString(payload);
       break;
-    default:
+    case 18:
       FuzzCodecList(payload);
+      break;
+    case 19:
+      FuzzAlac(payload);
+      break;
+    default:
+      FuzzPcm(payload);
       break;
   }
   return 0;

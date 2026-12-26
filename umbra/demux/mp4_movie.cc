@@ -31,6 +31,7 @@ constexpr uint32_t kTkhd = FourCc('t', 'k', 'h', 'd');
 constexpr uint32_t kElst = FourCc('e', 'l', 's', 't');
 constexpr uint32_t kMdhd = FourCc('m', 'd', 'h', 'd');
 constexpr uint32_t kHdlr = FourCc('h', 'd', 'l', 'r');
+constexpr uint32_t kQuickTimeDataHandler = FourCc('d', 'h', 'l', 'r');
 constexpr uint32_t kStsd = FourCc('s', 't', 's', 'd');
 constexpr uint32_t kStts = FourCc('s', 't', 't', 's');
 constexpr uint32_t kCtts = FourCc('c', 't', 't', 's');
@@ -287,8 +288,11 @@ class MovieParser {
   absl::Status ParseHdlr(std::span<const uint8_t> payload) {
     codec::RecordReader reader(payload, "hdlr");
     LUX_RETURN_IF_ERROR(ReadFullBox(reader).status());
-    LUX_RETURN_IF_ERROR(reader.Skip(4));
-    LUX_ASSIGN_OR_RETURN(Track().handler, reader.U32());
+    LUX_ASSIGN_OR_RETURN(const uint32_t component_type, reader.U32());
+    LUX_ASSIGN_OR_RETURN(const uint32_t handler, reader.U32());
+    if (component_type != kQuickTimeDataHandler) {
+      Track().handler = handler;
+    }
     return absl::OkStatus();
   }
 
@@ -318,8 +322,13 @@ class MovieParser {
           parsed.status().code() != absl::StatusCode::kUnimplemented) {
         return parsed.status();
       }
-      Track().entries.push_back(parsed.ok() ? std::move(*parsed)
-                                            : SampleEntryInfo{});
+      SampleEntryInfo info =
+          parsed.ok() ? std::move(*parsed) : SampleEntryInfo{};
+      info.format = entry.type;
+      if (!parsed.ok()) {
+        info.skip_reason = std::string(parsed.status().message());
+      }
+      Track().entries.push_back(std::move(info));
     }
     return absl::OkStatus();
   }

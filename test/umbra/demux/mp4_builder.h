@@ -37,6 +37,11 @@ Bytes FullBox(std::string_view type, uint8_t version, uint32_t flags,
               const Bytes& payload);
 Bytes Concat(const std::vector<Bytes>& parts);
 Bytes FromHex(std::string_view hex);
+Bytes SoundSampleEntryPayload(uint16_t channels, uint16_t bits,
+                              uint32_t sample_rate,
+                              const std::vector<Bytes>& boxes);
+Bytes LpcmSampleEntryPayload(uint32_t channels, uint32_t bits, uint32_t flags,
+                             double sample_rate);
 
 enum class TestCodec : uint8_t {
   kAvc,
@@ -85,6 +90,14 @@ struct TrackSpec {
   bool stz2 = false;
   std::map<size_t, Bytes> data_override;
   std::vector<Bytes> extra_video_boxes;
+  Bytes sample_entry;
+  uint32_t constant_sample_size = 0;
+  bool quicktime_data_handler = false;
+  std::vector<Bytes> more_sample_entries;
+  uint32_t description_index = 1;
+  std::vector<uint32_t> chunk_descriptions;
+  uint32_t trex_description = 1;
+  std::optional<uint32_t> tfhd_description;
 };
 
 struct ExpectedSample {
@@ -143,6 +156,7 @@ struct FragmentedFile {
 
 Bytes SampleBytes(uint32_t track_id, size_t index, uint32_t size);
 Bytes AvcSampleEntryPayload();
+Bytes AacSampleEntryPayload();
 Bytes QuickTimeSampleEntryPayload(const std::vector<Bytes>& wave_boxes);
 Bytes QuickTimeAacSampleEntryPayload();
 Bytes Ftyp();

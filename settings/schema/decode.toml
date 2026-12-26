@@ -150,6 +150,8 @@ values = [
   { value = "eac3", description = "E-AC-3 audio." },
   { value = "flac", description = "FLAC audio." },
   { value = "mp3", description = "MP3 audio." },
+  { value = "pcm", description = "Linear PCM audio." },
+  { value = "alac", description = "Apple Lossless audio." },
 ]
 unit = ""
 platforms = ["linux", "macos", "windows"]

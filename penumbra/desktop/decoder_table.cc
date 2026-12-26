@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
 
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/stream_info.h"
@@ -55,7 +57,7 @@ bool AcceptsAny(const reference_player::ParsedCodec& parsed) {
   return parsed.profile >= -1;
 }
 
-constexpr std::array<DecoderEntry, 13> kTable = {{
+constexpr std::array<DecoderEntry, 15> kTable = {{
     {.codec = CodecId::kH264,
      .settings_name = "h264",
      .decoder_name = "h264",
@@ -121,6 +123,16 @@ constexpr std::array<DecoderEntry, 13> kTable = {{
      .decoder_name = "mp3float",
      .smooth_luma_samples_per_second = 0,
      .accepts = AcceptsAny},
+    {.codec = CodecId::kPcm,
+     .settings_name = "pcm",
+     .decoder_name = "pcm_s16le",
+     .smooth_luma_samples_per_second = 0,
+     .accepts = AcceptsAny},
+    {.codec = CodecId::kAlac,
+     .settings_name = "alac",
+     .decoder_name = "alac",
+     .smooth_luma_samples_per_second = 0,
+     .accepts = AcceptsAny},
 }};
 
 }
@@ -136,10 +148,40 @@ const DecoderEntry* FindDecoderEntry(CodecId codec) {
   return nullptr;
 }
 
+std::string_view SoftwareDecoderName(const DecoderEntry& entry,
+                                     const StreamInfo& info) {
+  if (entry.codec != CodecId::kPcm) {
+    return entry.decoder_name;
+  }
+  const auto* audio = std::get_if<AudioInfo>(&info.format);
+  if (audio == nullptr) {
+    return {};
+  }
+  switch (audio->sample_format) {
+    case SampleFormat::kU8:
+      return "pcm_u8";
+    case SampleFormat::kS16:
+      return "pcm_s16le";
+    case SampleFormat::kS32:
+      return "pcm_s32le";
+    case SampleFormat::kF32:
+      return "pcm_f32le";
+    case SampleFormat::kUnknown:
+    case SampleFormat::kU8Planar:
+    case SampleFormat::kS16Planar:
+    case SampleFormat::kS32Planar:
+    case SampleFormat::kF32Planar:
+      break;
+  }
+  return {};
+}
+
 DecoderCandidate SoftwareCandidate(const DecoderEntry& entry) {
   std::string name;
   if (entry.codec == CodecId::kAv1) {
     name = kDav1dDecoderName;
+  } else if (entry.codec == CodecId::kPcm) {
+    name = std::string(kFfmpegDecoderPrefix) + std::string(entry.settings_name);
   } else {
     name = std::string(kFfmpegDecoderPrefix) + std::string(entry.decoder_name);
   }

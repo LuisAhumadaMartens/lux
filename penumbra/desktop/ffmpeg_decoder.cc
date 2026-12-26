@@ -264,6 +264,16 @@ absl::Status FfmpegDecoder::CheckConfigChange(const StreamInfo& from,
     return absl::UnimplementedError(
         "a codec change needs a new decoder instance");
   }
+  const auto* audio_from = std::get_if<AudioInfo>(&from.format);
+  const auto* audio_to = std::get_if<AudioInfo>(&to.format);
+  if (to.codec == CodecId::kPcm && audio_from != nullptr &&
+      audio_to != nullptr &&
+      (audio_from->sample_format != audio_to->sample_format ||
+       audio_from->sample_rate != audio_to->sample_rate ||
+       audio_from->channel_count != audio_to->channel_count)) {
+    return absl::UnimplementedError(
+        "a PCM layout change needs a new decoder instance");
+  }
   const auto before = FfmpegConfig(from, max_video_pixels_);
   const auto after = FfmpegConfig(to, max_video_pixels_);
   if (!after.ok()) {
