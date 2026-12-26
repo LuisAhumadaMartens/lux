@@ -38,14 +38,6 @@ struct PlayerScreen: View {
         }
         .navigationTitle(entry.title)
         .toolbar {
-            if let session, session.offersPictureInPicture {
-                ToolbarItem(placement: pictureInPicturePlacement) {
-                    Button("Picture in Picture", systemImage: "pip.enter") {
-                        session.model.send(.togglePictureInPicture)
-                    }
-                    .accessibilityIdentifier("sample.pip")
-                }
-            }
             ToolbarItem {
                 LuxRoutePickerView()
                     .frame(width: 44, height: 44)
@@ -67,14 +59,6 @@ struct PlayerScreen: View {
             showsStatistics.toggle()
         }
         .accessibilityIdentifier("sample.statistics")
-    }
-
-    private var pictureInPicturePlacement: ToolbarItemPlacement {
-        #if os(iOS)
-        .topBarLeading
-        #else
-        .automatic
-        #endif
     }
 
     private func reportLabel(_ session: PlaybackSession) -> some View {

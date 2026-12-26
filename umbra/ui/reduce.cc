@@ -111,6 +111,8 @@ std::optional<Input> ActivateControl(const ControlView& control) {
       return Input{Intent{ToggleFullscreen{}}};
     case ControlId::kSettings:
       return Input{Intent{OpenMenu{}}};
+    case ControlId::kPictureInPicture:
+      return Input{Intent{TogglePip{}}};
     case ControlId::kSkipAd:
       return Input{Intent{SkipAd{}}};
     case ControlId::kLive:
@@ -124,14 +126,6 @@ std::optional<Input> ActivateControl(const ControlView& control) {
       break;
   }
   return Input{Intent{ActivateCustom{.id = control.id}}};
-}
-
-std::optional<Input> ResolveActivate(const View& view, ControlId id) {
-  const ControlView* control = FindControl(*view.controls, id);
-  if (control == nullptr || !control->visible || !control->enabled) {
-    return std::nullopt;
-  }
-  return ActivateControl(*control);
 }
 
 std::optional<Input> ResolveFocused(const UiConfig& config, ControlId target,
@@ -231,6 +225,17 @@ std::optional<Input> NormalizePip(const UiState& prev, const UiConfig& config,
   return held != nullptr && held->automatic
              ? std::optional<Input>(Input{intent})
              : std::nullopt;
+}
+
+std::optional<Input> ResolveActivate(const View& view, ControlId id) {
+  const ControlView* control = FindControl(*view.controls, id);
+  if (control == nullptr || !control->visible || !control->enabled) {
+    return std::nullopt;
+  }
+  if (id == ControlId::kPictureInPicture) {
+    return NormalizePip(*view.prev, *view.config, Intent{TogglePip{}});
+  }
+  return ActivateControl(*control);
 }
 
 std::optional<Input> NormalizeIntent(const View& view, const Intent& intent) {
@@ -1372,6 +1377,18 @@ void AnnounceChanges(const UiState& prev, UiState& next) {
   }
 }
 
+void ReducePresentationAvailability(UiState& next, const Input& input) {
+  const auto* changed = As<PresentationAvailabilityChanged>(input);
+  if (changed == nullptr) {
+    return;
+  }
+  if (changed->mode == PresentationMode::kFullscreen) {
+    next.fullscreen_available = changed->available;
+  } else if (changed->mode == PresentationMode::kPictureInPicture) {
+    next.pip_available = changed->available;
+  }
+}
+
 void ReducePicture(UiState& next, const Input& input) {
   if (As<LoadStarted>(input) != nullptr ||
       As<SourceCleared>(input) != nullptr) {
@@ -1472,6 +1489,7 @@ Step Reduce(const UiState& previous, const UiConfig& config, Micros now_us,
   next.playback = ReducePlayback(previous.playback, view, in, fx);
   next.ad = ReduceAd(previous.ad, in);
   ReducePicture(next, in);
+  ReducePresentationAvailability(next, in);
   next.scrub = ReduceScrub(previous.scrub, view, in, fx);
   next.menu =
       ReduceMenu(FollowMenuItems(previous.menu, previous, next), view, in, fx);

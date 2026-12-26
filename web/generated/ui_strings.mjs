@@ -89,6 +89,12 @@ export const uiStrings = {
     "en-XA": "[Páúsé ~~~]",
     "ru": "Пауза"
   },
+  "control.pip": {
+    "ar-XB": "[Picture in picture]",
+    "en": "Picture in picture",
+    "en-XA": "[Píçtúré íñ píçtúré ~~~]",
+    "ru": "Картинка в картинке"
+  },
   "control.play": {
     "ar-XB": "[Play]",
     "en": "Play",

@@ -71,10 +71,6 @@ final class PlaybackSession {
         model.send(.focusChrome)
     }
 
-    var offersPictureInPicture: Bool {
-        LuxPictureInPicture.isSupported && (try? player.setting(for: LuxSettings.uiPipEnabled)) != false
-    }
-
     func close() {
         events?.cancel()
         loading?.cancel()

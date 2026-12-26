@@ -18,6 +18,7 @@ internal object UiStringCatalogue {
     "control.live" to mapOf("en" to "LIVE", "ru" to "В ЭФИРЕ", "en-XA" to "[LÍVÉ ~~~]", "ar-XB" to "[LIVE]"),
     "control.mute" to mapOf("en" to "Mute", "ru" to "Выключить звук", "en-XA" to "[Múté ~~~]", "ar-XB" to "[Mute]"),
     "control.pause" to mapOf("en" to "Pause", "ru" to "Пауза", "en-XA" to "[Páúsé ~~~]", "ar-XB" to "[Pause]"),
+    "control.pip" to mapOf("en" to "Picture in picture", "ru" to "Картинка в картинке", "en-XA" to "[Píçtúré íñ píçtúré ~~~]", "ar-XB" to "[Picture in picture]"),
     "control.play" to mapOf("en" to "Play", "ru" to "Воспроизвести", "en-XA" to "[Pláý ~~~]", "ar-XB" to "[Play]"),
     "control.seek" to mapOf("en" to "Seek", "ru" to "Перемотка", "en-XA" to "[Séék ~~~]", "ar-XB" to "[Seek]"),
     "control.settings" to mapOf("en" to "Settings", "ru" to "Настройки", "en-XA" to "[Séttíñgs ~~~]", "ar-XB" to "[Settings]"),

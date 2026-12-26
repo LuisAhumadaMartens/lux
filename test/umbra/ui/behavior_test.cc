@@ -1311,7 +1311,7 @@ TEST(CustomControls, ABuiltInNameIsNotRegistered) {
   harness.Prepare(true);
   const auto snapshot = harness.Snapshot();
   EXPECT_EQ(Find(*snapshot, ControlId::kFirstCustom), nullptr);
-  EXPECT_EQ(snapshot->controls.controls.size(), 9U);
+  EXPECT_EQ(snapshot->controls.controls.size(), 10U);
 }
 
 TEST(CustomControls, RegistrationStopsAtTheLimit) {
@@ -1324,7 +1324,7 @@ TEST(CustomControls, RegistrationStopsAtTheLimit) {
   }
   harness.Prepare(true);
   const auto snapshot = harness.Snapshot();
-  EXPECT_EQ(snapshot->controls.controls.size(), 9U + kMaxCustomControls);
+  EXPECT_EQ(snapshot->controls.controls.size(), 10U + kMaxCustomControls);
   const auto last = static_cast<ControlId>(
       static_cast<std::uint16_t>(ControlId::kFirstCustom) + kMaxCustomControls -
       1U);
@@ -1354,7 +1354,7 @@ TEST(CustomControls, JoinTheModelAndEmitCustomActions) {
   EXPECT_EQ(cast->kind, ControlKind::kCustom);
   EXPECT_EQ(cast->label_key, "app.cast");
   EXPECT_TRUE(cast->focusable);
-  EXPECT_EQ(snapshot->controls.controls.size(), 10U);
+  EXPECT_EQ(snapshot->controls.controls.size(), 11U);
   harness.Send(Activate{.id = ControlId::kFirstCustom});
   ASSERT_EQ(Count<CustomAction>(harness), 1U);
   EXPECT_EQ(LastOf<CustomAction>(harness)->name, "cast");
@@ -1532,6 +1532,152 @@ TEST(Pip, EntryIsRequestedAndConfirmedByTheEngine) {
   EnterPictureInPicture(harness);
   EXPECT_EQ(harness.Snapshot()->modes.presentation,
             PresentationMode::kPictureInPicture);
+}
+
+bool PipShown(Harness& harness) {
+  const std::shared_ptr<const ViewModel> snapshot = harness.Snapshot();
+  const ControlView* pip = Find(*snapshot, ControlId::kPictureInPicture);
+  return pip != nullptr && pip->visible;
+}
+
+void OfferPictureInPicture(Harness& harness, bool available = true) {
+  harness.Send(PresentationAvailabilityChanged{
+      .mode = PresentationMode::kPictureInPicture, .available = available});
+}
+
+TEST(PipControl, ShowsOnlyWhileTheHostSaysItIsAvailable) {
+  Harness harness;
+  harness.Prepare(true);
+  EXPECT_FALSE(PipShown(harness));
+  OfferPictureInPicture(harness);
+  EXPECT_TRUE(PipShown(harness));
+  const std::shared_ptr<const ViewModel> snapshot = harness.Snapshot();
+  const ControlView* pip = Find(*snapshot, ControlId::kPictureInPicture);
+  ASSERT_NE(pip, nullptr);
+  EXPECT_EQ(pip->name, "pip");
+  EXPECT_EQ(pip->label_key, "control.pip");
+  EXPECT_EQ(pip->icon_token, "icon.pip");
+  EXPECT_EQ(pip->slot, Slot::kTrailing);
+  EXPECT_TRUE(pip->enabled);
+  EXPECT_TRUE(pip->focusable);
+  EXPECT_EQ(pip->pressed, false);
+  OfferPictureInPicture(harness, false);
+  EXPECT_FALSE(PipShown(harness));
+}
+
+TEST(PipControl, StaysHiddenWhenTheSettingIsOff) {
+  UiConfig config;
+  config.pip_enabled = false;
+  Harness harness(config);
+  harness.Prepare(true);
+  OfferPictureInPicture(harness);
+  EXPECT_FALSE(PipShown(harness));
+  harness.SetConfig(UiConfig{});
+  OfferPictureInPicture(harness);
+  EXPECT_TRUE(PipShown(harness));
+}
+
+TEST(PipControl, ActivatingRequestsPictureInPicture) {
+  Harness harness;
+  harness.Prepare(true);
+  OfferPictureInPicture(harness);
+  harness.ClearEffects();
+  harness.Send(Activate{.id = ControlId::kPictureInPicture});
+  ASSERT_EQ(PipRequests(harness), 1U);
+  EnterPictureInPicture(harness);
+  EXPECT_EQ(harness.Snapshot()->modes.presentation,
+            PresentationMode::kPictureInPicture);
+}
+
+TEST(PipControl, ActivatingDoesNothingWhileTheControlIsHidden) {
+  Harness harness;
+  harness.Prepare(true);
+  harness.ClearEffects();
+  harness.Send(Activate{.id = ControlId::kPictureInPicture});
+  EXPECT_EQ(PipRequests(harness), 0U);
+}
+
+TEST(PipControl, IsDisabledBeforePlaybackIsAvailable) {
+  Harness harness;
+  OfferPictureInPicture(harness);
+  const std::shared_ptr<const ViewModel> snapshot = harness.Snapshot();
+  const ControlView* pip = Find(*snapshot, ControlId::kPictureInPicture);
+  ASSERT_NE(pip, nullptr);
+  EXPECT_FALSE(pip->enabled);
+  harness.Send(Activate{.id = ControlId::kPictureInPicture});
+  EXPECT_EQ(PipRequests(harness), 0U);
+}
+
+TEST(PipControl, HidesDuringAnAdBreak) {
+  Harness harness;
+  harness.Prepare(true);
+  OfferPictureInPicture(harness);
+  harness.Send(AdBreakStarted{.owner = AdInputOwner::kUi, .skippable = false});
+  EXPECT_FALSE(PipShown(harness));
+  harness.Send(AdBreakEnded{});
+  EXPECT_TRUE(PipShown(harness));
+}
+
+TEST(PipControl, AvailabilityOutlivesTheSource) {
+  Harness harness;
+  OfferPictureInPicture(harness);
+  harness.Send(SourceCleared{});
+  harness.Send(LoadStarted{});
+  harness.Prepare(true);
+  EXPECT_TRUE(PipShown(harness));
+}
+
+bool FullscreenShown(Harness& harness) {
+  const std::shared_ptr<const ViewModel> snapshot = harness.Snapshot();
+  const ControlView* fullscreen = Find(*snapshot, ControlId::kFullscreen);
+  return fullscreen != nullptr && fullscreen->visible && fullscreen->enabled;
+}
+
+void OfferFullscreen(Harness& harness, bool available) {
+  harness.Send(PresentationAvailabilityChanged{
+      .mode = PresentationMode::kFullscreen, .available = available});
+}
+
+TEST(FullscreenControl, ShowsUntilTheHostSaysFullscreenIsUnavailable) {
+  Harness harness;
+  harness.Prepare(true);
+  EXPECT_TRUE(FullscreenShown(harness));
+  OfferFullscreen(harness, false);
+  EXPECT_FALSE(FullscreenShown(harness));
+  harness.ClearEffects();
+  harness.Send(Activate{.id = ControlId::kFullscreen});
+  EXPECT_EQ(Count<RequestPresentation>(harness), 0U);
+  OfferFullscreen(harness, true);
+  EXPECT_TRUE(FullscreenShown(harness));
+}
+
+TEST(FullscreenControl, StaysWhileInFullscreenSoItCanBeLeft) {
+  Harness harness;
+  harness.Prepare(true);
+  harness.Send(PresentationChanged{.mode = PresentationMode::kFullscreen});
+  OfferFullscreen(harness, false);
+  EXPECT_TRUE(FullscreenShown(harness));
+  harness.ClearEffects();
+  harness.Send(Activate{.id = ControlId::kFullscreen});
+  ASSERT_EQ(Count<RequestPresentation>(harness), 1U);
+  EXPECT_EQ(LastOf<RequestPresentation>(harness)->mode,
+            PresentationMode::kInline);
+  harness.Send(PresentationChanged{.mode = PresentationMode::kInline});
+  EXPECT_FALSE(FullscreenShown(harness));
+}
+
+TEST(PresentationAvailability, OneModeDoesNotChangeTheOther) {
+  Harness harness;
+  harness.Prepare(true);
+  OfferFullscreen(harness, false);
+  EXPECT_FALSE(PipShown(harness));
+  OfferPictureInPicture(harness);
+  EXPECT_FALSE(FullscreenShown(harness));
+  EXPECT_TRUE(PipShown(harness));
+  harness.Send(PresentationAvailabilityChanged{
+      .mode = PresentationMode::kInline, .available = false});
+  EXPECT_FALSE(FullscreenShown(harness));
+  EXPECT_TRUE(PipShown(harness));
 }
 
 TEST(Pip, NothingIsRequestedWithoutPlayback) {

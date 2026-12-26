@@ -177,6 +177,14 @@ int RunCUiConsumer(lux_handle player) {
   if (lux_ui_report_ad_event(ui, &ad_event) != LUX_STATUS_OK) {
     return 24;
   }
+  if (lux_ui_report_presentation_available(
+          ui, LUX_UI_PRESENTATION_PICTURE_IN_PICTURE, 1) != LUX_STATUS_OK ||
+      lux_ui_report_presentation_available(ui, LUX_UI_PRESENTATION_FULLSCREEN,
+                                           0) != LUX_STATUS_OK ||
+      lux_ui_report_presentation_available(ui, LUX_UI_PRESENTATION_INLINE, 1) !=
+          LUX_STATUS_INVALID_ARGUMENT) {
+    return 26;
+  }
   if (lux_ui_report_gamut(ui, LUX_UI_GAMUT_DISPLAY_P3) != LUX_STATUS_OK ||
       lux_ui_report_gamut(ui, LUX_UI_GAMUT_REC2020 + 1) !=
           LUX_STATUS_INVALID_ARGUMENT) {

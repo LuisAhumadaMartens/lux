@@ -846,7 +846,7 @@
       "uniqueItems": true,
       "items": { "$ref": "#/$defs/controlName" }
     },
-    "controlName": { "enum": ["play_pause", "mute", "volume", "settings", "fullscreen", "live"] },
+    "controlName": { "enum": ["play_pause", "mute", "volume", "settings", "pip", "fullscreen", "live"] },
     "region": {
       "type": "object",
       "additionalProperties": false,

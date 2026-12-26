@@ -5,6 +5,14 @@ import UIKit
 
 extension LuxUIModel {
     public func connect(_ pictureInPicture: LuxPictureInPicture) {
+        bindPictureInPicture(pictureInPicture)
+        reportPresentationAvailable(.pictureInPicture, pictureInPicture.isAvailable)
+    }
+
+    func bindPictureInPicture(_ pictureInPicture: LuxPictureInPicture) {
+        pictureInPicture.availabilityDidChange = { [weak self] available in
+            self?.reportPresentationAvailable(.pictureInPicture, available)
+        }
         pictureInPicture.activeDidChange = { [weak self] active in
             guard let self else { return }
             if active {

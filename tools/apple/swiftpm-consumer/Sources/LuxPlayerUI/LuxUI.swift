@@ -364,6 +364,11 @@ public final class LuxUI {
         deliverFrame()
     }
 
+    public func reportPresentationAvailable(_ presentation: LuxUIPresentation, _ available: Bool) throws {
+        try Self.check(lux_ui_report_presentation_available(handle, presentation.rawValue, available ? 1 : 0))
+        deliverFrame()
+    }
+
     public func reportGamut(_ gamut: LuxUIGamut) throws {
         try Self.check(lux_ui_report_gamut(handle, gamut.rawValue))
         deliverFrame()

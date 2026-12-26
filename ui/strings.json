@@ -146,6 +146,15 @@
       }
     },
     {
+      "key": "control.pip",
+      "description": "Accessible label for the picture-in-picture control.",
+      "arguments": {},
+      "locales": {
+        "en": "Picture in picture",
+        "ru": "Картинка в картинке"
+      }
+    },
+    {
       "key": "control.play",
       "description": "Accessible label for the play control.",
       "arguments": {},
