@@ -163,4 +163,23 @@ absl::StatusOr<Style> StyleOf(const umbra::theme::ThemeFeed& feed,
   return StyleOf(*tokens, palette);
 }
 
+Style WithColoursOf(Style geometry, const Style& colours) {
+  geometry.scrim = colours.scrim;
+  geometry.elevated = colours.elevated;
+  geometry.border = colours.border;
+  geometry.text_primary = colours.text_primary;
+  geometry.text_secondary = colours.text_secondary;
+  geometry.accent = colours.accent;
+  geometry.focus_ring = colours.focus_ring;
+  geometry.track = colours.track;
+  geometry.played = colours.played;
+  geometry.buffered = colours.buffered;
+  geometry.idle = colours.idle;
+  geometry.hover = colours.hover;
+  geometry.pressed = colours.pressed;
+  geometry.focus = colours.focus;
+  geometry.disabled = colours.disabled;
+  return geometry;
+}
+
 }

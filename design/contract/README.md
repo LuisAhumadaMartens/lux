@@ -45,6 +45,11 @@ Each entry in `contrastPairs` names its foreground, background, optional backdro
 4.5 to 1, graphics require 3 to 1 and disabled controls are exempt. A `large_text` pair names the `fontSize`
 and `fontWeight` tokens that determine whether it qualifies for 3 to 1 under ADR-0069.
 
+A `media_text` pair is text on a translucent surface over the video. It takes no backdrop: the background is
+composited over a black picture and over a white one, and the text needs 4.5 to 1 on both. Renderers draw
+everything over the video with the dark scheme's colours, whichever scheme the viewer uses, so these pairs are
+checked in the dark scheme only. A theme without a dark scheme is checked in each scheme it has.
+
 ## Checks
 
 `python3 tools/design/check_theme_contract.py` runs in the design-token job whenever `design/`, `tools/design/`

@@ -412,6 +412,21 @@ class ScrimContrastTest(unittest.TestCase):
             check_contrast(
                 self.resolved(0.1), {"scheme": "dark", "contrast": "high"}, {}, pairs)
 
+    def test_media_text_is_checked_over_black_and_white_pictures(self):
+        pairs = [{"foreground": "text", "background": "scrim", "role": "media_text"}]
+        dark = {"scheme": "dark", "contrast": "normal"}
+        measured = {}
+        check_contrast(self.resolved(0.72), dark, measured, pairs)
+        self.assertAlmostEqual(next(iter(measured.values())), 9.23, places=2)
+        with self.assertRaisesRegex(ValueError, r"text on scrim is 1\.\d+:1, below the 4\.5:1"):
+            check_contrast(self.resolved(0.1), dark, {}, pairs)
+
+    def test_media_text_follows_the_dark_scheme_only(self):
+        pairs = [{"foreground": "text", "background": "scrim", "role": "media_text"}]
+        measured = {}
+        check_contrast(self.resolved(0.1), {"scheme": "light", "contrast": "normal"}, measured, pairs)
+        self.assertEqual(measured, {})
+
 
 if __name__ == "__main__":
     unittest.main()

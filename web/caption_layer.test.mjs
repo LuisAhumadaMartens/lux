@@ -441,7 +441,7 @@ test("an opacity preference alone keeps the author's colour", () => {
   const span = cueNodes(layer)[0].children[0].children[0];
   assert.equal(
     span.style.getPropertyValue("color"),
-    "color-mix(in srgb, var(--lux-player-captions-text) 40%, transparent)");
+    "color-mix(in srgb, var(--lux-on-media-player-captions-text, var(--lux-player-captions-text)) 40%, transparent)");
 });
 
 test("font family and edge style preferences reach the element", () => {

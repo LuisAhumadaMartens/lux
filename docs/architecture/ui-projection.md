@@ -642,6 +642,14 @@ and types and no value. The value has one plain form for each type.
 
 An alias has been resolved by then, and a colour is never in the form that the theme was authored in.
 
+### `media`
+
+The picture behind the controls can be any colour, so what is drawn over the video takes the values of the dark scheme.
+When the resolved scheme is light and the theme also has a dark one, `theme_tokens` and `theme_surfaces` each carry a
+`media` member next to `tokens` and `surfaces`. It has the same shape and holds only the entries whose dark value differs,
+resolved with the other contexts unchanged. It is absent in the dark scheme, for a theme without one and when nothing
+differs.
+
 ### `theme_icons`
 
 `icons` maps the name of each replaceable icon to `{view_box, nodes}`. A theme that does not supply an icon gets the

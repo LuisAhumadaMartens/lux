@@ -1491,6 +1491,8 @@ class Painter {
   explicit Painter(const FrameInput& input)
       : input_(input),
         style_(*input.style),
+        panel_style_(input.panel_style == nullptr ? *input.style
+                                                  : *input.panel_style),
         view_model_(input.view_model),
         layout_(input.layout),
         list_(input.caption_fonts == nullptr
@@ -1519,7 +1521,7 @@ class Painter {
         list_.PopClip();
       }
       if (layout_->menu.has_value()) {
-        PaintMenu(list_, *layout_->menu, style_, input_.interaction,
+        PaintMenu(list_, *layout_->menu, panel_style_, input_.interaction,
                   input_.chrome_alpha);
       }
     } else {
@@ -1997,25 +1999,28 @@ class Painter {
   }
 
   void PaintErrorPanel(const ErrorLayout& error) {
-    list_.FillAndStrokeRoundedRect(error.panel, style_.radius_large,
-                                   style_.elevated, 1, style_.border);
+    list_.FillAndStrokeRoundedRect(error.panel, panel_style_.radius_large,
+                                   panel_style_.elevated, 1,
+                                   panel_style_.border);
     list_.PushClip(error.panel);
-    PaintIcon(error.icon, IconId::kError, style_.text_primary, 1,
+    PaintIcon(error.icon, IconId::kError, panel_style_.text_primary, 1,
               input_.animator == nullptr
                   ? std::nullopt
                   : input_.animator->Error(input_.now_us));
     for (const TextBlock& line : error.title) {
-      PaintText(line.shaped, line.origin, line.font_size, style_.text_primary);
+      PaintText(line.shaped, line.origin, line.font_size,
+                panel_style_.text_primary);
     }
     for (const TextBlock& line : error.message) {
       PaintText(line.shaped, line.origin, line.font_size,
-                style_.text_secondary);
+                panel_style_.text_secondary);
     }
     list_.PopClip();
   }
 
   FrameInput input_;
   Style style_;
+  Style panel_style_;
   const umbra::ui::ViewModel* view_model_;
   const Layout* layout_;
   DrawList list_;

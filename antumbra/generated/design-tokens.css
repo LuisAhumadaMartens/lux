@@ -160,6 +160,18 @@
   --lux-player-seekbar-played: var(--lux-color-accent-played);
   --lux-player-seekbar-track: var(--lux-color-border-subtle);
   --lux-player-video-backdrop: var(--lux-color-surface-backdrop);
+  --lux-media-scheme-color-text-primary: var(--lux-color-neutral-50);
+  --lux-media-scheme-color-text-secondary: var(--lux-color-neutral-300);
+  --lux-media-scheme-player-button-foreground: var(--lux-color-neutral-0);
+  --lux-media-scheme-player-captions-text: var(--lux-color-neutral-50);
+  --lux-media-scheme-player-focus-ring: var(--lux-color-blue-500);
+  --lux-media-scheme-player-seekbar-track: var(--lux-color-neutral-500);
+  --lux-on-media-color-text-primary: initial;
+  --lux-on-media-color-text-secondary: initial;
+  --lux-on-media-player-button-foreground: initial;
+  --lux-on-media-player-captions-text: initial;
+  --lux-on-media-player-focus-ring: initial;
+  --lux-on-media-player-seekbar-track: initial;
 }
 
 @supports (color: oklch(0 0 0)) {
@@ -221,6 +233,12 @@
     --lux-color-scheme-normal-surface_overlay: var(--lux-color-neutral-100);
     --lux-color-scheme-normal-text_primary: var(--lux-color-neutral-900);
     --lux-color-scheme-normal-text_secondary: var(--lux-color-neutral-700);
+    --lux-on-media-color-text-primary: var(--lux-media-scheme-color-text-primary);
+    --lux-on-media-color-text-secondary: var(--lux-media-scheme-color-text-secondary);
+    --lux-on-media-player-button-foreground: var(--lux-media-scheme-player-button-foreground);
+    --lux-on-media-player-captions-text: var(--lux-media-scheme-player-captions-text);
+    --lux-on-media-player-focus-ring: var(--lux-media-scheme-player-focus-ring);
+    --lux-on-media-player-seekbar-track: var(--lux-media-scheme-player-seekbar-track);
   }
 }
 
@@ -252,6 +270,12 @@
   --lux-color-scheme-normal-surface_overlay: var(--lux-color-neutral-100);
   --lux-color-scheme-normal-text_primary: var(--lux-color-neutral-900);
   --lux-color-scheme-normal-text_secondary: var(--lux-color-neutral-700);
+  --lux-on-media-color-text-primary: var(--lux-media-scheme-color-text-primary);
+  --lux-on-media-color-text-secondary: var(--lux-media-scheme-color-text-secondary);
+  --lux-on-media-player-button-foreground: var(--lux-media-scheme-player-button-foreground);
+  --lux-on-media-player-captions-text: var(--lux-media-scheme-player-captions-text);
+  --lux-on-media-player-focus-ring: var(--lux-media-scheme-player-focus-ring);
+  --lux-on-media-player-seekbar-track: var(--lux-media-scheme-player-seekbar-track);
 }
 
 @media (prefers-contrast: more) {
@@ -269,6 +293,20 @@
     --lux-color-surface-overlay: var(--lux-color-scheme-high-surface_overlay);
     --lux-color-text-primary: var(--lux-color-scheme-high-text_primary);
     --lux-color-text-secondary: var(--lux-color-scheme-high-text_secondary);
+    --lux-media-scheme-color-text-primary: var(--lux-color-neutral-0);
+    --lux-media-scheme-color-text-secondary: var(--lux-color-neutral-0);
+    --lux-media-scheme-player-captions-text: var(--lux-color-neutral-0);
+    --lux-media-scheme-player-focus-ring: rgb(99.978% 99.993% 0.01%);
+    --lux-media-scheme-player-seekbar-track: var(--lux-color-neutral-0);
+  }
+}
+
+@media (prefers-contrast: more) {
+  @supports (color: oklch(0 0 0)) {
+    :root:not([data-lux-contrast]),
+    :host(:not([data-lux-contrast])) {
+      --lux-media-scheme-player-focus-ring: oklch(96.79% 0.211 109.78);
+    }
   }
 }
 
@@ -286,6 +324,18 @@
   --lux-color-surface-overlay: var(--lux-color-scheme-high-surface_overlay);
   --lux-color-text-primary: var(--lux-color-scheme-high-text_primary);
   --lux-color-text-secondary: var(--lux-color-scheme-high-text_secondary);
+  --lux-media-scheme-color-text-primary: var(--lux-color-neutral-0);
+  --lux-media-scheme-color-text-secondary: var(--lux-color-neutral-0);
+  --lux-media-scheme-player-captions-text: var(--lux-color-neutral-0);
+  --lux-media-scheme-player-focus-ring: rgb(99.978% 99.993% 0.01%);
+  --lux-media-scheme-player-seekbar-track: var(--lux-color-neutral-0);
+}
+
+@supports (color: oklch(0 0 0)) {
+  :root[data-lux-contrast="high"],
+  :host([data-lux-contrast="high"]) {
+    --lux-media-scheme-player-focus-ring: oklch(96.79% 0.211 109.78);
+  }
 }
 
 :root[data-lux-density="phone"],

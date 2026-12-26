@@ -2765,3 +2765,175 @@ test("on the tv layout an unfocused page hands focus to the ad and ArrowUp asks 
     assert.deepEqual(await keys(page), []);
   });
 });
+
+for (const [colorScheme, contrast] of [["light", "no-preference"], ["dark", "no-preference"], ["light", "more"], ["dark", "more"]]) {
+  test(`the off-edge live label is readable on its button fill in the ${colorScheme} scheme with ${contrast} contrast`, async (context) => {
+    if (contrast === "more" && browserName !== "chromium") {
+      context.skip("only Chromium emulates a contrast preference");
+      return;
+    }
+    const sections = { live: true, atLiveEdge: false, position: 95_000_000, duration: 100_000_000 };
+    await withPlayer({ colorScheme, contrast }, { settings: defaults, state: { duration: Number.POSITIVE_INFINITY }, sections }, async (page) => {
+      const badge = page.getByRole("button", { name: "Go to live" });
+      const measure = () => badge.evaluate((node) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const painter = canvas.getContext("2d", { willReadFrequently: true });
+        const stacked = (colours) => {
+          painter.clearRect(0, 0, 1, 1);
+          for (const colour of colours) {
+            painter.fillStyle = colour;
+            painter.fillRect(0, 0, 1, 1);
+          }
+          return Array.from(painter.getImageData(0, 0, 1, 1).data.slice(0, 3), (channel) => channel / 255);
+        };
+        const luminance = (rgb) => {
+          const [red, green, blue] = rgb.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+          return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+        };
+        const root = node.getRootNode();
+        const scrim = getComputedStyle(root.querySelector("[part=controls]")).backgroundColor;
+        const { color, backgroundColor } = getComputedStyle(node);
+        return Math.min(...["#000000", "#ffffff"].map((picture) => {
+          const under = [picture, scrim, backgroundColor];
+          const [first, second] = [stacked([...under, color]), stacked(under)].map(luminance);
+          return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+        }));
+      });
+      const drawn = { resting: await measure() };
+      await badge.hover();
+      drawn.hovered = await measure();
+      await page.mouse.down();
+      drawn.pressed = await measure();
+      await page.mouse.up();
+      await page.mouse.move(0, 0);
+      await badge.focus();
+      drawn.focused = await measure();
+      const unreadable = Object.entries(drawn).filter(([, ratio]) => ratio < 4.5)
+        .map(([state, ratio]) => `${state} ${ratio.toFixed(2)}:1`);
+      assert.deepEqual(unreadable, []);
+    });
+  });
+}
+
+for (const [colorScheme, contrast] of [["light", "no-preference"], ["dark", "no-preference"], ["light", "more"], ["dark", "more"]]) {
+  test(`what the element draws over the video is readable in the ${colorScheme} scheme with ${contrast} contrast`, async (context) => {
+    if (contrast === "more" && browserName !== "chromium") {
+      context.skip("only Chromium emulates a contrast preference");
+      return;
+    }
+    const sections = { position: 25_000_000, buffered: [[35_000_000, 65_000_000]] };
+    await withPlayer({ colorScheme, contrast }, { sections }, async (page) => {
+      await page.locator("lux-player [part=seekbar-buffered]").waitFor({ state: "attached" });
+      const drawn = await page.evaluate(() => {
+        const shadow = document.getElementById("p").shadowRoot;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const painter = canvas.getContext("2d", { willReadFrequently: true });
+        const stacked = (colours) => {
+          painter.clearRect(0, 0, 1, 1);
+          for (const colour of colours) {
+            painter.fillStyle = colour;
+            painter.fillRect(0, 0, 1, 1);
+          }
+          return Array.from(painter.getImageData(0, 0, 1, 1).data.slice(0, 3), (channel) => channel / 255);
+        };
+        const luminance = (rgb) => {
+          const [red, green, blue] = rgb.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+          return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+        };
+        const scrim = getComputedStyle(shadow.querySelector("[part=controls]")).backgroundColor;
+        const worst = (colour) => Math.min(...["#000000", "#ffffff"].map((picture) => {
+          const [first, second] = [stacked([picture, scrim, colour]), stacked([picture, scrim])].map(luminance);
+          return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+        }));
+        const between = (first, second) => {
+          const [one, other] = [first, second].map((colour) => luminance(stacked([colour])));
+          return (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
+        };
+        const probe = document.createElement("span");
+        probe.style.color = "var(--lux-on-media-player-captions-text, var(--lux-player-captions-text))";
+        shadow.querySelector("[part=captions]").append(probe);
+        const colourOf = (selector, property) => getComputedStyle(shadow.querySelector(selector))[property];
+        return {
+          time: worst(colourOf("[part=time]", "color")),
+          adBand: worst(colourOf("[part=ad-band]", "color")),
+          error: between(colourOf("[part=error]", "color"), colourOf("[part=error]", "backgroundColor")),
+          statistics: worst(colourOf("[part=stats]", "color")),
+          captions: worst(getComputedStyle(probe).color),
+          buffered: worst(colourOf("[part=seekbar-buffered]", "backgroundColor")),
+          menu: luminance(stacked([colourOf("[part=menu]", "color")])),
+        };
+      });
+      for (const name of ["time", "adBand", "error", "statistics", "captions"]) {
+        assert.ok(drawn[name] >= 4.5, `${name} is ${drawn[name].toFixed(2)}:1`);
+      }
+      assert.ok(drawn.buffered >= 3, `the buffered range is ${drawn.buffered.toFixed(2)}:1`);
+      assert.equal(drawn.menu < 0.5, colorScheme === "light", "the menu follows the scheme");
+    });
+  });
+}
+
+function solid(red, green, blue) {
+  return { type: "color", value: { space: "srgb", red: red / 255, green: green / 255, blue: blue / 255, alpha: 1 } };
+}
+
+for (const stylesheet of [false, true]) {
+  test(`a custom theme's dark values are drawn over the video in the light scheme ${stylesheet ? "with" : "without"} the token style sheet`, async () => {
+    await withPlayer({ colorScheme: "light" }, {}, async (page) => {
+      const selected = {
+        "color.text.primary": solid(10, 20, 90),
+        "color.text.secondary": solid(30, 40, 100),
+        "player.focus.ring": solid(0, 60, 120),
+        "player.captions.text": solid(50, 0, 50),
+        "spacing.small": { type: "dimension", value: 8 },
+      };
+      const dark = {
+        "color.text.primary": solid(255, 220, 0),
+        "color.text.secondary": solid(200, 255, 120),
+        "player.focus.ring": solid(255, 0, 200),
+        "player.captions.text": solid(0, 255, 255),
+        "spacing.small": { type: "dimension", value: 24 },
+      };
+      const drawn = await page.evaluate(async ({ tokens, media, linked }) => {
+        const { LuxUiThemeSection } = await import("/web/lux_ui.mjs");
+        if (!linked) {
+          document.querySelector("link[rel=stylesheet]").remove();
+        }
+        const { ui } = globalThis.fixture;
+        ui.sections.theme_tokens = { version: 1, palette: "srgb", tokens, media };
+        ui.pendingChanged |= 1 << LuxUiThemeSection.THEME_TOKENS;
+        ui.emitFrame();
+        await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
+        const shadow = globalThis.fixture.element.shadowRoot;
+        const colourOf = (selector) => getComputedStyle(shadow.querySelector(selector)).color;
+        const captions = getComputedStyle(shadow.querySelector("[part=captions]"));
+        return {
+          time: colourOf("[part=time]"),
+          controls: colourOf("[part=controls]"),
+          adBand: colourOf("[part=ad-band]"),
+          error: colourOf("[part=error]"),
+          statistics: colourOf("[part=stats]"),
+          captions: colourOf("[part=captions]"),
+          captionText: captions.getPropertyValue("--lux-player-captions-text").trim(),
+          focusRing: captions.getPropertyValue("--lux-player-focus-ring").trim(),
+          menu: colourOf("[part=menu]"),
+          spacing: captions.getPropertyValue("--lux-spacing-small").trim(),
+        };
+      }, { tokens: selected, media: dark, linked: stylesheet });
+      const primary = "rgb(255, 220, 0)";
+      assert.deepEqual(drawn, {
+        time: "rgb(200, 255, 120)",
+        controls: primary,
+        adBand: primary,
+        error: "rgb(10, 20, 90)",
+        statistics: primary,
+        captions: primary,
+        captionText: "rgb(0% 100% 100%)",
+        focusRing: "rgb(100% 0% 78.43137%)",
+        menu: "rgb(10, 20, 90)",
+        spacing: "8px",
+      });
+    });
+  });
+}

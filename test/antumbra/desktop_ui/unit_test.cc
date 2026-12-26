@@ -894,6 +894,26 @@ TEST(AnimationTest, ReducedMotionTurnsFadesAndSpinnersOff) {
   EXPECT_FLOAT_EQ(SpinnerPhase(123456, style.spinner_period_us), 0.0F);
 }
 
+TEST(StyleTest, TakingMediaColoursKeepsTheSelectedGeometryAndMotion) {
+  Style selected = testing::ThemeStyle();
+  selected.medium += 1;
+  selected.radius_large += 1;
+  selected.font_body += 1;
+  selected.fade_us += 1;
+  Style media = testing::ThemeStyle();
+  media.text_primary = Rgba(0.25F, 0.5F, 0.75F, 1.0F);
+  media.hover.foreground = media.text_primary;
+
+  const Style style = WithColoursOf(selected, media);
+
+  EXPECT_EQ(style.medium, selected.medium);
+  EXPECT_EQ(style.radius_large, selected.radius_large);
+  EXPECT_EQ(style.font_body, selected.font_body);
+  EXPECT_EQ(style.fade_us, selected.fade_us);
+  EXPECT_EQ(style.text_primary.blue, 0.75F);
+  EXPECT_EQ(style.hover.foreground.blue, 0.75F);
+}
+
 TEST(MotionTest, TheSettingDecidesUnlessItFollowsThePlatform) {
   using umbra::settings::UiMotionReduce;
   EXPECT_TRUE(ReducesMotion(UiMotionReduce::kAlways, false));

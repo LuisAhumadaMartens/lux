@@ -57,6 +57,10 @@ KOTLIN_TYPES = {
     "number": "Double", "fontWeight": "Double", "fontFamily": "List<String>",
     "cubicBezier": "CubicBezier", "shadow": "List<ShadowLayer>",
 }
+ON_MEDIA = (
+    "color.text.primary", "color.text.secondary", "player.button.foreground",
+    "player.captions.text", "player.focus.ring", "player.seekbar.track",
+)
 COLUMNS = 80
 
 
@@ -453,6 +457,33 @@ class CssWriter:
             result.append((token, raw, self.deprecated(token, self.value(token, raw))))
         return result
 
+    def varies_by_scheme(self, token, contexts):
+        catalogue = self.catalogue
+        raw = token.raw[catalogue.selection_index(contexts)]
+        if any(token.raw[catalogue.selection_index({**contexts, "scheme": context})] != raw
+               for item in catalogue.modifiers if item.name == "scheme"
+               for context in item.contexts):
+            return True
+        return bool(source.alias(raw)) and self.varies_by_scheme(
+            catalogue.by_path[alias_path(raw)], contexts)
+
+    def outside_scheme(self, token, contexts):
+        selection = self.catalogue.selection_index(contexts)
+        raw = token.raw[selection]
+        while source.alias(raw):
+            target = self.catalogue.by_path[alias_path(raw)]
+            if not self.varies_by_scheme(target, contexts):
+                break
+            token, raw = target, target.raw[selection]
+        return token, raw
+
+    def media_values(self, contexts, paths):
+        tokens = [self.catalogue.by_path[path] for path in paths]
+        return {
+            token.css: self.outside_scheme(token, contexts)
+            for token in tokens if token.name in ON_MEDIA
+        }
+
     def deprecated(self, token, value):
         for item in reversed(self.catalogue.deprecations):
             if item.replacement == token.name:
@@ -467,19 +498,30 @@ class CssWriter:
                 catalogue.tokens,
                 key=lambda item: (TIERS.index(item.tier), natural_key(item.segments)))
         ]
-        blocks = [((), (":root", ":host"), self.declarations(default, paths))]
+        defaults = {item.name: item.default for item in catalogue.modifiers}
+        media_default = self.media_values(defaults, paths)
+        blocks = [((), (":root", ":host"), self.declarations(default, paths),
+                   [(media_scheme_name(css), *value) for css, value in media_default.items()]
+                   + [(on_media_name(css), None, "initial") for css in media_default])]
         for modifier in catalogue.modifiers:
             for context in modifier.contexts:
                 if context == modifier.default:
                     continue
-                contexts = {item.name: item.default for item in catalogue.modifiers}
-                contexts[modifier.name] = context
+                contexts = {**defaults, modifier.name: context}
                 selection = catalogue.selection_index(contexts)
                 changed = [
                     path for path in paths
                     if catalogue.by_path[path].raw[selection] != catalogue.by_path[path].raw[default]
                 ]
                 declarations = self.declarations(selection, changed)
+                extra = []
+                if modifier.name == "scheme" and context == "light":
+                    extra = [(on_media_name(css), None, f"var({media_scheme_name(css)})")
+                             for css in media_default]
+                elif modifier.name == "contrast":
+                    extra = [(media_scheme_name(css), token, raw)
+                             for css, (token, raw) in self.media_values(contexts, paths).items()
+                             if self.value(token, raw) != self.value(*media_default[css])]
                 attribute = f"data-lux-{modifier.name}"
                 media = MEDIA.get((modifier.name, context))
                 missing = f"[{attribute}]"
@@ -489,20 +531,24 @@ class CssWriter:
                     explicit.append(f':where([data-lux-theme="{context}"]):not([{attribute}])')
                 if media:
                     fallback = f":not({missing})"
-                    blocks.append(((media,), (f":root{fallback}", f":host({fallback})"), declarations))
+                    blocks.append(((media,), (f":root{fallback}", f":host({fallback})"), declarations, extra))
                 selectors = [
                     selector for condition in explicit
                     for selector in (f":root{condition}", f":host({condition})")
                 ]
-                blocks.append(((), selectors, declarations))
+                blocks.append(((), selectors, declarations, extra))
         output = []
-        for media, selectors, declarations in blocks:
-            if not declarations:
+        for media, selectors, declarations, extra in blocks:
+            if not declarations and not extra:
                 continue
             body = [f"  {token.css}: {value};" for token, _, value in declarations]
+            body += [f"  {css}: {raw if token is None else self.value(token, raw)};"
+                     for css, token, raw in extra]
             output.append(nest(list(media), [], selectors, body))
             enhanced = {}
-            for token, raw, _ in declarations:
+            varying = [(token.css, token, raw) for token, raw, _ in declarations]
+            varying += [item for item in extra if item[1] is not None]
+            for css, token, raw in varying:
                 shown = self.value(token, raw)
                 for display, query in DISPLAYS.items():
                     syntaxes = set()
@@ -511,8 +557,8 @@ class CssWriter:
                         continue
                     shown = text
                     key = (query, tuple(name for name in SUPPORTS if name in syntaxes))
-                    enhanced.setdefault(key, []).append(
-                        f"  {token.css}: {self.deprecated(token, text)};")
+                    value = self.deprecated(token, text) if css == token.css else text
+                    enhanced.setdefault(key, []).append(f"  {css}: {value};")
             for query in DISPLAYS.values():
                 for (block_query, syntaxes), body in enhanced.items():
                     if block_query == query:
@@ -520,6 +566,14 @@ class CssWriter:
                             list(media) + ([] if query is None else [query]),
                             [SUPPORTS[name] for name in syntaxes], selectors, body))
         return "\n".join(output)
+
+
+def on_media_name(css):
+    return css.replace("--lux-", "--lux-on-media-", 1)
+
+
+def media_scheme_name(css):
+    return css.replace("--lux-", "--lux-media-scheme-", 1)
 
 
 def nest(media, supports, selectors, body):

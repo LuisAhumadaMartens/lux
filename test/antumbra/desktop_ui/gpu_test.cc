@@ -56,7 +56,9 @@
 #include "umbra/player/settings_access.h"
 #include "umbra/player/text_track.h"
 #include "umbra/theme/colour.h"
+#include "umbra/theme/feed.h"
 #include "umbra/theme/resolver.h"
+#include "umbra/theme/theme_files.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
@@ -75,6 +77,12 @@ using testing::RigOptions;
 using testing::UiGpuTest;
 
 RigOptions Options() { return RigOptions{}; }
+
+RigOptions LightScheme() {
+  RigOptions options;
+  options.ui.contexts.scheme = "light";
+  return options;
+}
 
 std::vector<std::uint8_t> Pixel(const RgbaImage& image, int x, int y) {
   const std::size_t offset = ((static_cast<std::size_t>(y) *
@@ -455,6 +463,37 @@ TEST_P(DesktopUiGoldenTest, PlayingWithControls) {
 
 TEST_P(DesktopUiGoldenTest, Paused) { RunGolden("paused", testing::Paused); }
 
+TEST_P(DesktopUiGoldenTest, LightSchemeKeepsPlayingControlsDark) {
+  RunGolden("playing", testing::Playing, LightScheme());
+}
+
+TEST_P(DesktopUiGoldenTest, LightSchemeKeepsTheAdBandDark) {
+  RunGolden("ad_learn_more_focused", testing::AdLearnMoreFocused,
+            LightScheme());
+}
+
+TEST_P(DesktopUiGoldenTest, LightSchemeDrawsALightMenuOverDarkControls) {
+  RunGolden("menu_light", testing::MenuOpened, LightScheme());
+}
+
+TEST_P(DesktopUiGoldenTest, LightSchemeKeepsCaptionsLight) {
+  std::unique_ptr<Rig> dark = MakeRig(Options());
+  std::unique_ptr<Rig> light = MakeRig(LightScheme());
+  if (dark == nullptr || light == nullptr) {
+    return;
+  }
+  for (Rig* rig : {dark.get(), light.get()}) {
+    testing::Playing(rig->harness);
+    rig->ui->SetCaptionCues({CaptionCue("Captions over video")}, 500000);
+  }
+  const RgbaImage expected = dark->Render();
+  const testing::Comparison comparison =
+      testing::Compare(light->Render(), expected, 0);
+  EXPECT_EQ(comparison.exceeding_fraction, 0);
+  EXPECT_LT(light->ui->CurrentStyle().text_primary.red,
+            dark->ui->CurrentStyle().text_primary.red);
+}
+
 RigOptions WithLayout(std::string_view theme, std::string_view layout) {
   RigOptions options;
   options.config.theme_layout = testing::ExampleLayout(theme, layout);
@@ -576,69 +615,80 @@ TEST_P(DesktopUiGoldenTest, TokenOverrideChangesTheImageWithoutCodeChanges) {
 
 TEST_P(DesktopUiGoldenTest, DrawsThePaletteOfTheGamutTheTargetOffers) {
   using penumbra::desktop::OverlayGamut;
-  RigOptions options;
-  options.display_gamut = OverlayGamut::kDisplayP3;
-  umbra::theme::Selection selection;
-  selection.token_overrides["player.seekbar.played"] =
-      R"({"colorSpace":"display-p3","components":[1,0.5,0]})";
-  options.ui.theme = testing::LoadedTheme(selection);
-  std::unique_ptr<Rig> rig = MakeRig(options);
-  if (rig == nullptr) {
-    return;
-  }
-  testing::Playing(rig->harness);
-  EXPECT_EQ(rig->ui->ThemePalette(), umbra::theme::Palette::kSrgb);
-  const Rgba mapped = rig->ui->CurrentStyle().played;
-  rig->ui->Frame(rig->harness.NowMicros());
-  penumbra::desktop::PresentRequest request;
-  request.frame = &rig->backdrop.Frame();
-  ASSERT_TRUE(rig->presenter->Get().Present(request).ok());
-  const ControlLayout* seek =
-      rig->ui->GetLayout().Find(umbra::ui::ControlId::kSeekBar);
-  ASSERT_NE(seek, nullptr);
-  const int x = static_cast<int>(seek->track.x + (seek->track.width / 10));
-  const int y = static_cast<int>(seek->track.Centre().y);
-  const OverlayGamut offered =
-      rig->presenter->Get().Capabilities().overlay_gamut;
-  if (offered == OverlayGamut::kSrgb) {
+  for (const std::string_view scheme :
+       {std::string_view("dark"), std::string_view("light")}) {
+    SCOPED_TRACE(scheme);
+    RigOptions options;
+    options.ui.contexts.scheme = std::string(scheme);
+    options.display_gamut = OverlayGamut::kDisplayP3;
+    umbra::theme::Selection selection;
+    selection.token_overrides["player.seekbar.played"] =
+        R"({"colorSpace":"display-p3","components":[1,0.5,0]})";
+    options.ui.theme = testing::LoadedTheme(selection);
+    std::unique_ptr<Rig> rig = MakeRig(options);
+    if (rig == nullptr) {
+      return;
+    }
+    testing::Playing(rig->harness);
     EXPECT_EQ(rig->ui->ThemePalette(), umbra::theme::Palette::kSrgb);
-    EXPECT_EQ(rig->ui->CurrentStyle().played, mapped);
-    const absl::StatusOr<RgbaImage> image = rig->presenter->ReadbackTarget();
+    const Rgba mapped = rig->ui->CurrentStyle().played;
+    rig->ui->Frame(rig->harness.NowMicros());
+    penumbra::desktop::PresentRequest request;
+    request.frame = &rig->backdrop.Frame();
+    ASSERT_TRUE(rig->presenter->Get().Present(request).ok());
+    const ControlLayout* seek =
+        rig->ui->GetLayout().Find(umbra::ui::ControlId::kSeekBar);
+    ASSERT_NE(seek, nullptr);
+    const int x = static_cast<int>(seek->track.x + (seek->track.width / 10));
+    const int y = static_cast<int>(seek->track.Centre().y);
+    const OverlayGamut offered =
+        rig->presenter->Get().Capabilities().overlay_gamut;
+    if (offered == OverlayGamut::kSrgb) {
+      EXPECT_EQ(rig->ui->ThemePalette(), umbra::theme::Palette::kSrgb);
+      EXPECT_EQ(rig->ui->CurrentStyle().played, mapped);
+      const absl::StatusOr<RgbaImage> image = rig->presenter->ReadbackTarget();
+      ASSERT_TRUE(image.ok()) << image.status();
+      const std::vector<std::uint8_t> pixel = Pixel(*image, x, y);
+      EXPECT_NEAR(pixel.at(0), Channel(mapped.red), 2);
+      EXPECT_NEAR(pixel.at(1), Channel(mapped.green), 2);
+      EXPECT_NEAR(pixel.at(2), Channel(mapped.blue), 2);
+      continue;
+    }
+    ASSERT_EQ(offered, OverlayGamut::kDisplayP3);
+    EXPECT_EQ(rig->ui->ThemePalette(), umbra::theme::Palette::kDisplayP3);
+    const std::shared_ptr<umbra::theme::ThemeFeed> reference =
+        testing::LoadedTheme(selection);
+    std::vector<umbra::theme::Diagnostic> diagnostics;
+    ASSERT_TRUE(reference->Select(umbra::theme::Palette::kDisplayP3,
+                                  options.ui.contexts, diagnostics));
+    EXPECT_EQ(options.ui.theme->Bodies(), reference->Bodies());
+    const umbra::theme::Rgba expected = umbra::theme::ToExtendedSrgb(
+        umbra::theme::Rgba{.red = 1, .green = 0.5, .blue = 0, .alpha = 1},
+        umbra::theme::Palette::kDisplayP3);
+    const Rgba played = rig->ui->CurrentStyle().played;
+    EXPECT_NEAR(played.red, expected.red, 1e-4);
+    EXPECT_NEAR(played.blue, expected.blue, 1e-4);
+    const absl::StatusOr<penumbra::desktop::testing::ExtendedPixels> image =
+        rig->presenter->ReadbackExtendedTarget();
     ASSERT_TRUE(image.ok()) << image.status();
-    const std::vector<std::uint8_t> pixel = Pixel(*image, x, y);
-    EXPECT_NEAR(pixel.at(0), Channel(mapped.red), 2);
-    EXPECT_NEAR(pixel.at(1), Channel(mapped.green), 2);
-    EXPECT_NEAR(pixel.at(2), Channel(mapped.blue), 2);
-    return;
+    const std::size_t offset = ((static_cast<std::size_t>(y) *
+                                 static_cast<std::size_t>(image->size.width)) +
+                                static_cast<std::size_t>(x)) *
+                               4;
+    constexpr double kTolerance = 2.0 / 510.0;
+    EXPECT_NEAR(image->rgba.at(offset), expected.red, kTolerance);
+    EXPECT_NEAR(image->rgba.at(offset + 1), expected.green, kTolerance);
+    EXPECT_NEAR(image->rgba.at(offset + 2), expected.blue, kTolerance);
+    EXPECT_GT(image->rgba.at(offset), 1.0F);
+    EXPECT_LT(image->rgba.at(offset + 2), 0.0F);
+    ASSERT_TRUE(
+        rig->ui->SetTheme(testing::LoadedTheme(selection), rig->ui->Contexts())
+            .ok());
+    EXPECT_EQ(rig->ui->ThemePalette(), umbra::theme::Palette::kDisplayP3);
+    const Rgba switched = rig->ui->CurrentStyle().played;
+    EXPECT_NEAR(switched.red, expected.red, 1e-4);
+    EXPECT_NEAR(switched.blue, expected.blue, 1e-4);
   }
-  ASSERT_EQ(offered, OverlayGamut::kDisplayP3);
-  EXPECT_EQ(rig->ui->ThemePalette(), umbra::theme::Palette::kDisplayP3);
-  const umbra::theme::Rgba expected = umbra::theme::ToExtendedSrgb(
-      umbra::theme::Rgba{.red = 1, .green = 0.5, .blue = 0, .alpha = 1},
-      umbra::theme::Palette::kDisplayP3);
-  const Rgba played = rig->ui->CurrentStyle().played;
-  EXPECT_NEAR(played.red, expected.red, 1e-4);
-  EXPECT_NEAR(played.blue, expected.blue, 1e-4);
-  const absl::StatusOr<penumbra::desktop::testing::ExtendedPixels> image =
-      rig->presenter->ReadbackExtendedTarget();
-  ASSERT_TRUE(image.ok()) << image.status();
-  const std::size_t offset = ((static_cast<std::size_t>(y) *
-                               static_cast<std::size_t>(image->size.width)) +
-                              static_cast<std::size_t>(x)) *
-                             4;
-  constexpr double kTolerance = 2.0 / 510.0;
-  EXPECT_NEAR(image->rgba.at(offset), expected.red, kTolerance);
-  EXPECT_NEAR(image->rgba.at(offset + 1), expected.green, kTolerance);
-  EXPECT_NEAR(image->rgba.at(offset + 2), expected.blue, kTolerance);
-  EXPECT_GT(image->rgba.at(offset), 1.0F);
-  EXPECT_LT(image->rgba.at(offset + 2), 0.0F);
-  ASSERT_TRUE(
-      rig->ui->SetTheme(testing::LoadedTheme(selection), rig->ui->Contexts())
-          .ok());
-  EXPECT_EQ(rig->ui->ThemePalette(), umbra::theme::Palette::kDisplayP3);
-  const Rgba switched = rig->ui->CurrentStyle().played;
-  EXPECT_NEAR(switched.red, expected.red, 1e-4);
-  EXPECT_NEAR(switched.blue, expected.blue, 1e-4);
 }
 
 TEST_P(DesktopUiGoldenTest, ReducedMotionKeepsTheSpinnerStill) {

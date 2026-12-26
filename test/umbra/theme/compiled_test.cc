@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "gtest/gtest.h"
 #include "manifest_test_support.h"
@@ -132,6 +133,10 @@ void Variants(Blob& blob, std::uint32_t count, std::uint32_t text) {
     blob.Number(text);
   }
 }
+
+constexpr std::string_view kLighterSchemeTokens =
+    R"({"color":{"surface":{"elevated":{"$type":"color","$value":"#2a2a2a"}},)"
+    R"("text":{"secondary":{"$type":"color","$value":"#e6e6e6"}}}})";
 
 class CompiledThemeTest : public testing::Test {
  protected:
@@ -294,6 +299,35 @@ TEST_F(CompiledThemeTest, EveryContextMatchesTheResolver) {
             << scheme << " " << density << " " << flags;
       }
     }
+  }
+}
+
+TEST_F(CompiledThemeTest,
+       ALightSelectionCarriesTheSameDarkValuesAsTheResolver) {
+  ThemeFiles files =
+      FilesFor(Serialise(manifest_), EmbeddedContract(), PassingColours());
+  files["tokens/scheme-light.tokens.json"] = kLighterSchemeTokens;
+  std::unique_ptr<ThemeResolver> resolver =
+      ThemeResolver::Create(std::move(files), EmbeddedContract(), diagnostics_);
+  ASSERT_NE(resolver, nullptr) << Describe(diagnostics_);
+  const std::optional<std::string> data = CompileTheme(*resolver, diagnostics_);
+  ASSERT_TRUE(data.has_value()) << Describe(diagnostics_);
+  const std::unique_ptr<ThemeFeed> compiled = Open(*data, {});
+  const std::unique_ptr<ThemeFeed> resolved =
+      MakeThemeFeed(std::move(resolver), Selection{}, diagnostics_);
+  ASSERT_NE(compiled, nullptr) << Describe(diagnostics_);
+  ASSERT_NE(resolved, nullptr) << Describe(diagnostics_);
+
+  Contexts light;
+  light.scheme = "light";
+  for (const Palette palette : kPalettes) {
+    ASSERT_TRUE(compiled->Select(palette, light, diagnostics_));
+    ASSERT_TRUE(resolved->Select(palette, light, diagnostics_));
+    EXPECT_EQ(compiled->Bodies(), resolved->Bodies())
+        << PaletteIdentifier(palette);
+    EXPECT_TRUE(absl::StrContains(
+        compiled->Bodies().at(static_cast<size_t>(ThemeSection::kTokens)),
+        R"("media":{)"));
   }
 }
 

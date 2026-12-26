@@ -20,6 +20,7 @@
 #include "umbra/base/json.h"
 #include "umbra/theme/animation.h"
 #include "umbra/theme/colour.h"
+#include "umbra/theme/contexts.h"
 #include "umbra/theme/feed.h"
 #include "umbra/theme/layout.h"
 #include "umbra/theme/resolver.h"
@@ -527,6 +528,7 @@ class ResolverFeed final : public ThemeFeed {
     const std::shared_ptr<const ResolvedTheme> current = resolver_->Current();
     bodies_ = ProjectTheme(*current);
     bodies_.at(static_cast<size_t>(ThemeSection::kFonts)) = fonts_;
+    AddMediaValues(current->contexts.scheme);
     settings_ = ProjectThemeSettings(*current);
     const ResolvedTheme& srgb = standard == nullptr ? *current : *standard;
     colours_ = SrgbColoursOf(srgb);
@@ -560,6 +562,32 @@ class ResolverFeed final : public ThemeFeed {
   }
 
  private:
+  void AddMediaValues(std::string_view shown_scheme) {
+    if (shown_scheme == kMediaScheme ||
+        std::ranges::find(resolver_->Schemes(), kMediaScheme) ==
+            resolver_->Schemes().end()) {
+      return;
+    }
+    Selection media = selection_;
+    media.contexts.scheme = kMediaScheme;
+    std::vector<Diagnostic> ignored;
+    const std::shared_ptr<const ResolvedTheme> theme =
+        resolver_->Resolve(media, ignored);
+    if (theme == nullptr) {
+      return;
+    }
+    std::string& tokens =
+        bodies_.at(static_cast<size_t>(ThemeSection::kTokens));
+    tokens = WithMediaValues(std::move(tokens),
+                             ProjectSection(*theme, ThemeSection::kTokens),
+                             "tokens");
+    std::string& surfaces =
+        bodies_.at(static_cast<size_t>(ThemeSection::kSurfaces));
+    surfaces = WithMediaValues(std::move(surfaces),
+                               ProjectSection(*theme, ThemeSection::kSurfaces),
+                               "surfaces");
+  }
+
   std::unique_ptr<ThemeResolver> resolver_;
   Selection selection_;
   Contexts defaults_;

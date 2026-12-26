@@ -530,6 +530,21 @@
       "foreground": "player.button.foreground.disabled",
       "background": "player.button.background.disabled",
       "role": "exempt"
+    },
+    {
+      "foreground": "color.text.primary",
+      "background": "color.surface.scrim",
+      "role": "media_text"
+    },
+    {
+      "foreground": "color.text.secondary",
+      "background": "color.surface.scrim",
+      "role": "media_text"
+    },
+    {
+      "foreground": "player.captions.text",
+      "background": "player.captions.window",
+      "role": "media_text"
     }
   ],
   "icons": {

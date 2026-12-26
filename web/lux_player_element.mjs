@@ -150,6 +150,9 @@ const SCRUB_THRESHOLD_PX = 3;
 const ACTIVITY_INTERVAL_MS = 100;
 const SEEK_PAGE_STEPS = 6;
 
+const OVER_MEDIA_TYPES = new Set(["color", "shadow"]);
+const OVER_MEDIA = ".controls, .region-host, .captions, .spinner, .ad-band, .stats, .rotate-hint";
+
 const STYLE = `
 :host {
   display: block;
@@ -205,6 +208,7 @@ const STYLE = `
   padding: var(--lux-spacing-small) var(--lux-spacing-medium);
   border-radius: var(--lux-radius-medium);
   background: var(--lux-color-surface-scrim);
+  color: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
   text-align: center;
   z-index: var(--lux-layer-controls);
   pointer-events: none;
@@ -220,7 +224,7 @@ const STYLE = `
   touch-action: manipulation;
 }
 .root:focus-visible {
-  outline: var(--lux-spacing-tight) solid var(--lux-player-focus-ring);
+  outline: var(--lux-spacing-tight) solid var(--lux-on-media-player-focus-ring, var(--lux-player-focus-ring));
   outline-offset: calc(var(--lux-spacing-tight) * -1);
 }
 .root:is([data-layout="mobile"], [data-layout="tv"])[data-presentation="inline"] {
@@ -284,6 +288,7 @@ video, canvas, .poster {
   position: absolute;
   inset: 0;
   z-index: var(--lux-layer-captions);
+  color: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
   pointer-events: none;
 }
 .overlay {
@@ -302,7 +307,7 @@ video, canvas, .poster {
   width: var(--lux-spacing-extra_large);
   height: var(--lux-spacing-extra_large);
   margin: calc(var(--lux-spacing-large) * -1) 0 0 calc(var(--lux-spacing-large) * -1);
-  background: var(--lux-player-button-foreground);
+  background: var(--lux-on-media-player-button-foreground, var(--lux-player-button-foreground));
   mask: var(--lux-icon) center / contain no-repeat;
   z-index: var(--lux-layer-controls);
 }
@@ -341,6 +346,7 @@ video, canvas, .poster {
   flex-direction: column;
   gap: var(--lux-spacing-small);
   padding: var(--lux-spacing-medium);
+  color: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
   background: var(--lux-color-surface-scrim);
   opacity: 1;
   visibility: visible;
@@ -392,6 +398,9 @@ video, canvas, .poster {
 .spacer {
   flex: 1;
 }
+.region-host {
+  color: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
+}
 .controls[data-themed] {
   gap: 0;
   padding: 0;
@@ -411,6 +420,7 @@ video, canvas, .poster {
   right: 0;
   z-index: var(--lux-layer-controls);
   padding: var(--lux-spacing-medium);
+  color: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
   pointer-events: none;
   opacity: 1;
   visibility: visible;
@@ -488,7 +498,7 @@ ${GLASS_STYLE}
 .spinner[data-drawn] {
   background: transparent;
   mask: none;
-  color: var(--lux-player-button-foreground);
+  color: var(--lux-on-media-player-button-foreground, var(--lux-player-button-foreground));
 }
 .icon svg, .spinner svg {
   display: block;
@@ -517,6 +527,15 @@ ${GLASS_STYLE}
 .region:not([data-glass]) > .region-backdrop {
   background-color: var(--region-surface-colour);
 }
+.region[data-panel] {
+  --lux-on-media-color-text-primary: initial;
+  --lux-on-media-color-text-secondary: initial;
+  --lux-on-media-player-button-foreground: initial;
+  --lux-on-media-player-captions-text: initial;
+  --lux-on-media-player-focus-ring: initial;
+  --lux-on-media-player-seekbar-track: initial;
+  color: var(--lux-color-text-primary);
+}
 .seek-feedback {
   position: absolute;
   top: 50%;
@@ -524,7 +543,7 @@ ${GLASS_STYLE}
   width: var(--lux-spacing-extra_large);
   height: var(--lux-spacing-extra_large);
   margin: calc(var(--lux-spacing-large) * -1) 0 0 calc(var(--lux-spacing-large) * -1);
-  color: var(--lux-player-button-foreground);
+  color: var(--lux-on-media-player-button-foreground, var(--lux-player-button-foreground));
   z-index: var(--lux-layer-controls);
   pointer-events: none;
 }
@@ -590,6 +609,7 @@ ${GLASS_STYLE}
   gap: var(--lux-spacing-medium);
   padding: var(--lux-spacing-small) var(--lux-spacing-medium);
   border-radius: var(--lux-radius-medium);
+  color: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
   background: var(--lux-color-surface-scrim);
   pointer-events: none;
 }
@@ -639,6 +659,9 @@ button:focus-visible, input:focus-visible {
   outline: var(--lux-spacing-tight) solid var(--lux-player-focus-ring);
   outline-offset: var(--lux-spacing-tight);
 }
+.controls :focus-visible, .ad-band :focus-visible {
+  outline-color: var(--lux-on-media-player-focus-ring, var(--lux-player-focus-ring));
+}
 .icon {
   display: inline-block;
   width: var(--lux-spacing-large);
@@ -648,6 +671,8 @@ button:focus-visible, input:focus-visible {
 }
 button[data-control="live"] {
   padding: 0 var(--lux-spacing-medium);
+}
+button[data-control="live"]:not(:hover, :active) {
   color: var(--lux-color-text-secondary);
 }
 button[data-control="live"][data-live-edge="true"] {
@@ -659,7 +684,7 @@ button[data-control="live"][data-live-edge="true"] .icon {
 .time {
   min-width: calc(var(--lux-target-minimum) * 2);
   font-variant-numeric: tabular-nums;
-  color: var(--lux-color-text-secondary);
+  color: var(--lux-on-media-color-text-secondary, var(--lux-color-text-secondary));
 }
 .time .digit {
   display: inline-block;
@@ -696,7 +721,7 @@ button[data-control="live"][data-live-edge="true"] .icon {
   right: 0;
   height: var(--lux-spacing-small);
   border-radius: var(--lux-radius-pill);
-  background: var(--lux-player-seekbar-track);
+  background: var(--lux-on-media-player-seekbar-track, var(--lux-player-seekbar-track));
   overflow: hidden;
 }
 .buffered, .played, .marker {
@@ -705,7 +730,7 @@ button[data-control="live"][data-live-edge="true"] .icon {
   bottom: 0;
 }
 .buffered {
-  background: var(--lux-color-text-disabled);
+  background: var(--lux-on-media-color-text-secondary, var(--lux-color-text-secondary));
 }
 .played {
   inset-inline-start: 0;
@@ -713,14 +738,14 @@ button[data-control="live"][data-live-edge="true"] .icon {
 }
 .marker {
   width: var(--lux-spacing-tight);
-  background: var(--lux-color-text-primary);
+  background: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
 }
 .ad-marker {
   position: absolute;
   top: 0;
   bottom: 0;
   min-width: var(--lux-spacing-tight);
-  background: var(--lux-color-text-primary);
+  background: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
 }
 .ad-marker[data-played] {
   background: var(--lux-color-text-disabled);
@@ -746,10 +771,10 @@ input[type="range"]::-moz-range-track {
   width: calc(var(--lux-target-minimum) * 2);
 }
 input.volume {
-  background: linear-gradient(to right, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-player-seekbar-track) var(--lux-volume-level, 0%)) center / 100% var(--lux-spacing-small) no-repeat;
+  background: linear-gradient(to right, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-on-media-player-seekbar-track, var(--lux-player-seekbar-track)) var(--lux-volume-level, 0%)) center / 100% var(--lux-spacing-small) no-repeat;
 }
 :is(.controls, .region-host)[dir="rtl"] input.volume {
-  background-image: linear-gradient(to left, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-player-seekbar-track) var(--lux-volume-level, 0%));
+  background-image: linear-gradient(to left, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-on-media-player-seekbar-track, var(--lux-player-seekbar-track)) var(--lux-volume-level, 0%));
 }
 .root[data-layout="mobile"] :is(.bar:not(.row), .leading, .trailing),
 .root[data-layout="tv"] .bar:not(.row) {
@@ -879,12 +904,13 @@ input.volume {
   grid-template-columns: auto auto;
   gap: var(--lux-spacing-tight) var(--lux-spacing-medium);
   border-radius: var(--lux-radius-medium);
+  color: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
   background: var(--lux-color-surface-scrim);
   font-size: var(--lux-typography-font_size-caption);
   pointer-events: none;
 }
 .stats dt {
-  color: var(--lux-color-text-secondary);
+  color: var(--lux-on-media-color-text-secondary, var(--lux-color-text-secondary));
 }
 .stats dd {
   margin: 0;
@@ -919,6 +945,10 @@ function element(tag, properties = {}, children = []) {
 
 function iconNode() {
   return element("span", { class: "icon", "aria-hidden": "true" });
+}
+
+function onMediaName(name) {
+  return name.replace("--lux-", "--lux-on-media-");
 }
 
 function adoptedSheet(document, text) {
@@ -1538,7 +1568,7 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   #adoptStyles() {
-    this.#themeSheet = adoptedSheet(this.ownerDocument, ":host {}");
+    this.#themeSheet = adoptedSheet(this.ownerDocument, `:host {}\n${OVER_MEDIA} {}\n.region[data-panel] {}`);
     this.#sizeSheet = adoptedSheet(this.ownerDocument, this.#sizeRule);
     this.shadowRoot.adoptedStyleSheets = [
       adoptedSheet(this.ownerDocument, STYLE), this.#themeSheet, this.#sizeSheet,
@@ -1554,8 +1584,10 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   #applyThemeTokens() {
-    const style = this.#themeSheet.cssRules[0].style;
-    style.cssText = "";
+    const [host, overMedia, panel] = [...this.#themeSheet.cssRules].map((rule) => rule.style);
+    host.cssText = "";
+    overMedia.cssText = "";
+    panel.cssText = "";
     const families = this.#themeFonts.families;
     const themed = !this.hasAttribute("page-tokens");
     this.#root.toggleAttribute("data-lux-fonts", themed && families.size > 0);
@@ -1566,8 +1598,17 @@ export class LuxPlayerElement extends HTMLElement {
     this.#inheritedFont = families.size > 0 && this.isConnected
       ? this.ownerDocument.defaultView?.getComputedStyle(this).fontFamily ?? "" : "";
     const fontOptions = { families, inherited: this.#inheritedFont };
-    for (const [name, value] of tokenProperties(this.#sections.theme_tokens?.tokens, fontOptions)) {
-      style.setProperty(name, value);
+    const section = this.#sections.theme_tokens;
+    const overMediaTokens = Object.entries(section?.media ?? {}).filter(([, token]) => OVER_MEDIA_TYPES.has(token.type));
+    const media = new Map(tokenProperties(Object.fromEntries(overMediaTokens)));
+    for (const [name, value] of tokenProperties(section?.tokens, fontOptions)) {
+      host.setProperty(name, value);
+      host.setProperty(onMediaName(name), media.get(name) ?? "initial");
+      if (media.has(name)) {
+        overMedia.setProperty(name, `var(${onMediaName(name)})`);
+        panel.setProperty(name, value);
+        panel.setProperty(onMediaName(name), "initial");
+      }
     }
   }
 
@@ -1603,7 +1644,7 @@ export class LuxPlayerElement extends HTMLElement {
       this.#glass.show([]);
       return;
     }
-    const surfaces = this.#sections.theme_surfaces?.surfaces ?? {};
+    const section = this.#sections.theme_surfaces;
     const pageTokens = this.hasAttribute("page-tokens");
     const glass = [];
     for (const { region, surface } of layout.regions) {
@@ -1611,8 +1652,10 @@ export class LuxPlayerElement extends HTMLElement {
       if (node === null) {
         continue;
       }
-      this.#decorateRegion(node, surface === null ? undefined : surfaces[surface]?.decoration);
-      let colour = surface === null ? null : surfaceColor(surfaces[surface]);
+      const selected = surface === null ? undefined : section?.surfaces?.[surface];
+      const drawn = selected?.kind === "scrim" ? section.media?.[surface] ?? selected : selected;
+      this.#decorateRegion(node, drawn?.decoration);
+      let colour = surfaceColor(drawn);
       if (colour !== null && pageTokens) {
         colour = "var(--lux-color-surface-scrim)";
       }
@@ -1623,8 +1666,9 @@ export class LuxPlayerElement extends HTMLElement {
         node.style.setProperty("background-color", colour);
         node.style.setProperty("--region-surface-colour", colour);
       }
-      const recipe = surface === null || pageTokens
-        ? null : glassRecipe(surfaces[surface], this.#sections.theme_surfaces?.filters);
+      node.toggleAttribute("data-panel", colour !== null && !pageTokens && drawn.kind !== "scrim");
+      const recipe = drawn === undefined || pageTokens
+        ? null : glassRecipe(drawn, section.filters);
       if (recipe !== null) {
         glass.push({ node, recipe, fallback: colour });
       }

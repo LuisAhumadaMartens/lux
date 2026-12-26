@@ -325,6 +325,13 @@ sRGB, and a target that stores values outside 0 to 1 can show more than sRGB.
 
 `lux-cli --evidence` writes a `palette` line at the end of a windowed run that names the palette of the last frame.
 
+The picture behind the controls can be any colour, so everything drawn over the video takes its colours from the
+dark scheme, whichever scheme is selected: captions, the control bar and its buttons, the time, the ad band and the
+focus ring. The settings menu and the error panel are opaque surfaces of their own and follow the selected scheme. The
+dark scheme is also what the SwiftUI player draws over the video. A theme without a dark scheme is drawn in the scheme it
+has. The theme check holds the colours to this: a
+[`media_text` pair](../../design/contract/README.md) must pass over a black picture and over a white one.
+
 `DesktopWindow` also installs the theme's settings as the player's
 [theme layer](theme-bundle.md#theme-layer-settings) whenever it opens a theme, so integrator and user values still
 outrank them, and clears the layer when the window is destroyed. A theme whose settings the store refuses is drawn

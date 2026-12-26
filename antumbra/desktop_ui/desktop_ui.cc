@@ -49,6 +49,32 @@
 namespace lux::desktop_ui {
 namespace {
 
+absl::StatusOr<Style> MediaStyleOf(umbra::theme::ThemeFeed& theme,
+                                   umbra::theme::Palette palette,
+                                   const umbra::theme::Contexts& contexts,
+                                   const Style& selected) {
+  umbra::theme::Contexts media = contexts;
+  media.scheme = umbra::theme::kMediaScheme;
+  std::vector<umbra::theme::Diagnostic> diagnostics;
+  if (media == contexts) {
+    return selected;
+  }
+  if (!theme.Select(palette, media, diagnostics)) {
+    return absl::InvalidArgumentError(
+        diagnostics.empty()
+            ? std::string("The media colours cannot be resolved")
+            : diagnostics.front().message);
+  }
+  const absl::StatusOr<Style> colours = StyleOf(theme, palette);
+  if (!theme.Select(palette, contexts, diagnostics)) {
+    return absl::InternalError("The theme cannot be resolved again");
+  }
+  if (!colours.ok()) {
+    return colours.status();
+  }
+  return WithColoursOf(selected, *colours);
+}
+
 umbra::theme::Palette PaletteFor(penumbra::desktop::OverlayGamut gamut) {
   switch (gamut) {
     case penumbra::desktop::OverlayGamut::kDisplayP3:
@@ -199,6 +225,11 @@ absl::Status DesktopUi::SetTheme(std::shared_ptr<umbra::theme::ThemeFeed> theme,
   if (!style.ok()) {
     return style.status();
   }
+  const absl::StatusOr<Style> media_style =
+      MediaStyleOf(*theme, palette_, contexts, *style);
+  if (!media_style.ok()) {
+    return media_style.status();
+  }
   absl::StatusOr<umbra::theme::AnimationMap> animations = AnimationsOf(*theme);
   if (!animations.ok()) {
     return animations.status();
@@ -227,6 +258,7 @@ absl::Status DesktopUi::SetTheme(std::shared_ptr<umbra::theme::ThemeFeed> theme,
   options_.contexts = contexts;
   theme_id_ = *std::move(id);
   style_ = *style;
+  media_style_ = *media_style;
   animator_.SetTheme(*std::move(sources));
   animated_slots_ = current | other;
   reduced_animation_slots_ = contexts.reduced_motion ? current : other;
@@ -446,7 +478,8 @@ bool DesktopUi::ComposeFrame(const PresentationGeometry& geometry) {
   FrameInput input;
   input.view_model = snapshot_.get();
   input.layout = &layout_;
-  input.style = &style_;
+  input.style = &media_style_;
+  input.panel_style = &style_;
   input.shaper = shaper_.get();
   input.catalogue = &catalogue_;
   input.now_us = frame_time_us_;

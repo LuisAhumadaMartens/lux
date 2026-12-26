@@ -436,6 +436,27 @@ class FixtureTest(unittest.TestCase):
             "oklch(76% 0.27 60), sRGB fallback #ff8c00, Display P3 color(display-p3 1 0.54579 0)",
             outputs[token_model.DOCS_PATH])
 
+    def test_media_colors_follow_aliases_that_vary_by_scheme_only_in_high_contrast(self):
+        def primitives(data):
+            data["color"]["probe"] = {
+                "ink": documented(color("srgb", [1, 1, 1]), "color"),
+                "level": documented(color("srgb", [1, 1, 1]), "color"),
+            }
+
+        def light(data):
+            data["color"]["probe"] = {"ink": documented(color("srgb", [0, 0, 0]), "color")}
+
+        def high(data):
+            data["color"]["probe"] = {"level": documented("{color.probe.ink}", "color")}
+            data["color"]["text"]["primary"]["$value"] = "{color.probe.level}"
+
+        self.fixture.edit("primitives.tokens.json", primitives)
+        self.fixture.edit("scheme-light.tokens.json", light)
+        self.fixture.edit("contrast-high.tokens.json", high)
+        catalogue = self.fixture.load()
+        css = generate_tokens.render(catalogue)[token_model.CSS_PATH]
+        self.assertEqual(golden_tokens.check_css(catalogue, css), [])
+
     def test_units_convert_for_platforms_and_stay_authored_in_css(self):
         def primitives(data):
             data["space"]["20"] = documented({"value": 1.5, "unit": "rem"})

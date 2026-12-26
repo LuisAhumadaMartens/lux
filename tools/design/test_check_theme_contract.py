@@ -400,6 +400,9 @@ class TokenAndIconTest(unittest.TestCase):
         for suffix in ["", ".hover", ".focus", ".pressed", ".disabled"]:
             expected["player.button.foreground" + suffix, "player.button.background" + suffix] = (
                 "exempt" if suffix == ".disabled" else "text")
+        for text_token in ["color.text.primary", "color.text.secondary"]:
+            expected[text_token, "color.surface.scrim"] = "media_text"
+        expected["player.captions.text", "player.captions.window"] = "media_text"
         self.assertEqual(pairs, expected)
 
     def test_dimension_ranges_cover_each_density_with_ordered_bounds(self):

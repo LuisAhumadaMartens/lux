@@ -50,14 +50,21 @@ function contrastThreshold(pair, value) {
   return 4.5;
 }
 
+const MEDIA_PICTURES = [[0, 0, 0, 1], [1, 1, 1, 1]];
+
 function showContrast(context, computed, rows) {
   const value = (name) => computed.getPropertyValue(propertyName(name)).trim();
   const colour = (name) => readColour(context, value(name));
   for (const { pair, ratioCell, resultCell } of rows) {
     const minimum = contrastThreshold(pair, value);
-    const foreground = colour(pair.foreground);
-    let background = colour(pair.background);
-    if (background[3] < 1) {
+    const media = pair.role === "media_text";
+    const drawn = (name) => {
+      const onMedia = computed.getPropertyValue(propertyName(name).replace("--lux-", "--lux-on-media-")).trim();
+      return media && onMedia !== "" ? readColour(context, onMedia) : colour(name);
+    };
+    const foreground = drawn(pair.foreground);
+    let background = drawn(pair.background);
+    if (background[3] < 1 && !media) {
       const backdrop = pair.backdrop === undefined ? null : colour(pair.backdrop);
       if (backdrop === null || backdrop[3] < 1) {
         ratioCell.textContent = "—";
@@ -66,7 +73,9 @@ function showContrast(context, computed, rows) {
       }
       background = compositeOver(background, backdrop);
     }
-    const ratio = contrastRatio(foreground, background);
+    const ratio = media
+      ? Math.min(...MEDIA_PICTURES.map((picture) => contrastRatio(foreground, compositeOver(background, picture))))
+      : contrastRatio(foreground, background);
     ratioCell.textContent = `${ratio.toFixed(2)}:1`;
     resultCell.textContent = `${ratio < minimum ? "Below" : "Meets"} ${minimum}:1 in preview`;
   }

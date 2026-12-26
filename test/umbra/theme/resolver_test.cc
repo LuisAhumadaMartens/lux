@@ -818,6 +818,67 @@ TEST_F(ResolverTest, ATranslucentBackgroundNeedsAnOpaqueBackdrop) {
       << Describe(diagnostics);
 }
 
+TEST_F(ResolverTest, TextOverMediaMustPassOverAWhitePicture) {
+  colours_["color.surface.scrim"] =
+      R"({"colorSpace":"srgb","components":[0,0,0],"alpha":0.3})";
+  std::vector<Diagnostic> diagnostics;
+  EXPECT_EQ(Create(diagnostics), nullptr);
+  EXPECT_TRUE(HasMessage(diagnostics, "theme.contrast.error",
+                         "color.text.primary on color.surface.scrim over a "
+                         "white picture"))
+      << Describe(diagnostics);
+  EXPECT_FALSE(
+      HasMessage(diagnostics, "theme.contrast.error", "over a black picture"))
+      << Describe(diagnostics);
+}
+
+TEST_F(ResolverTest, TextOverMediaMustPassOverABlackPicture) {
+  colours_["color.surface.base"] = Quote("#ffffff");
+  colours_["color.surface.elevated"] = Quote("#ffffff");
+  colours_["color.text.primary"] = Quote("#101010");
+  colours_["color.text.secondary"] = Quote("#202020");
+  colours_["color.focus.ring"] = Quote("#1d4ed8");
+  colours_["color.surface.scrim"] =
+      R"({"colorSpace":"srgb","components":[1,1,1],"alpha":0.3})";
+  std::vector<Diagnostic> diagnostics;
+  EXPECT_EQ(Create(diagnostics), nullptr);
+  EXPECT_TRUE(HasMessage(diagnostics, "theme.contrast.error",
+                         "color.text.secondary on color.surface.scrim over a "
+                         "black picture"))
+      << Describe(diagnostics);
+}
+
+TEST_F(ResolverTest, OnlyTheDarkSchemeIsCheckedOverMedia) {
+  colours_["color.surface.scrim"] =
+      R"({"colorSpace":"srgb","components":[0,0,0],"alpha":0.72})";
+  overlays_["tokens/scheme-light.tokens.json"] = {
+      {"color.surface.base", Quote("#ffffff")},
+      {"color.surface.elevated", Quote("#ffffff")},
+      {"color.text.primary", Quote("#101010")},
+      {"color.text.secondary", Quote("#303030")},
+      {"color.focus.ring", Quote("#1d4ed8")}};
+  std::vector<Diagnostic> diagnostics;
+  EXPECT_NE(Create(diagnostics), nullptr) << Describe(diagnostics);
+  EXPECT_FALSE(HasErrors(diagnostics)) << Describe(diagnostics);
+}
+
+TEST_F(ResolverTest, ALightOnlyThemeIsCheckedOverMediaInItsOwnScheme) {
+  Edit(manifest_, "set", "/schemes", Parse(R"(["light"])"));
+  colours_["color.surface.base"] = Quote("#ffffff");
+  colours_["color.surface.elevated"] = Quote("#ffffff");
+  colours_["color.text.primary"] = Quote("#101010");
+  colours_["color.text.secondary"] = Quote("#303030");
+  colours_["color.focus.ring"] = Quote("#1d4ed8");
+  colours_["color.surface.scrim"] =
+      R"({"colorSpace":"srgb","components":[0,0,0],"alpha":0.72})";
+  std::vector<Diagnostic> diagnostics;
+  EXPECT_EQ(Create(diagnostics), nullptr);
+  EXPECT_TRUE(HasMessage(diagnostics, "theme.contrast.error",
+                         "color.text.primary on color.surface.scrim over a "
+                         "black picture"))
+      << Describe(diagnostics);
+}
+
 TEST_F(ResolverTest, ExemptPairsAreNeverChecked) {
   colours_["color.text.disabled"] = Quote("#202020");
   colours_["color.control.disabled"] = Quote("#202020");

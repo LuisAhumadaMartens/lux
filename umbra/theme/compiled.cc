@@ -390,6 +390,7 @@ class CompiledFeed final : public ThemeFeed {
       std::string& body = bodies_.at(stored + 1);
       body = Assemble(variant.at(stored));
     }
+    AddMediaValues(palette, shown);
     const std::optional<size_t> srgb =
         CompiledVariantIndex(theme_, chosen_, Palette::kSrgb, contexts);
     colours_ = srgb.has_value()
@@ -431,6 +432,30 @@ class CompiledFeed final : public ThemeFeed {
   }
 
  private:
+  void AddMediaValues(Palette palette, const Contexts& shown) {
+    if (shown.scheme == kMediaScheme ||
+        std::ranges::find(theme_.schemes, kMediaScheme) ==
+            theme_.schemes.end()) {
+      return;
+    }
+    Contexts media = shown;
+    media.scheme = kMediaScheme;
+    const std::optional<size_t> index =
+        CompiledVariantIndex(theme_, chosen_, palette, media);
+    if (!index.has_value()) {
+      return;
+    }
+    const auto& variant = theme_.variants.at(*index);
+    constexpr auto kTokens = static_cast<size_t>(ThemeSection::kTokens);
+    constexpr auto kSurfaces = static_cast<size_t>(ThemeSection::kSurfaces);
+    bodies_.at(kTokens) =
+        WithMediaValues(std::move(bodies_.at(kTokens)),
+                        Assemble(variant.at(kTokens - 1)), "tokens");
+    bodies_.at(kSurfaces) =
+        WithMediaValues(std::move(bodies_.at(kSurfaces)),
+                        Assemble(variant.at(kSurfaces - 1)), "surfaces");
+  }
+
   [[nodiscard]] std::string Assemble(std::uint32_t body) const {
     std::string text;
     for (const std::uint32_t chunk : theme_.bodies.at(body)) {

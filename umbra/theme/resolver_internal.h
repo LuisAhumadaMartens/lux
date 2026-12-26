@@ -91,7 +91,7 @@ bool ResolveAnimations(const ThemeData& data,
 
 bool CheckContrast(const Contract& contract,
                    const std::map<std::string, Candidate>& tokens,
-                   const std::string& selection_description,
+                   const std::string& selection_description, bool draws_media,
                    std::vector<Diagnostic>& diagnostics);
 
 bool CheckRouteContrast(const std::map<std::string, Candidate>& tokens,

@@ -403,6 +403,7 @@ export interface LuxUiThemePaletteSection extends LuxUiThemeDocument {
 export interface LuxUiThemeTokensSection extends LuxUiThemeDocument {
   readonly palette: LuxUiThemeColour["space"];
   readonly tokens: Readonly<Record<string, { readonly type: string; readonly value: unknown }>>;
+  readonly media?: Readonly<Record<string, { readonly type: string; readonly value: unknown }>>;
 }
 
 export interface LuxUiThemeDrawing {
@@ -437,6 +438,7 @@ export interface LuxUiThemeSurface {
 export interface LuxUiThemeSurfacesSection extends LuxUiThemeDocument {
   readonly palette: LuxUiThemeColour["space"];
   readonly surfaces: Readonly<Record<string, LuxUiThemeSurface>>;
+  readonly media?: Readonly<Record<string, LuxUiThemeSurface>>;
   readonly filters: Readonly<Record<string, unknown>>;
 }
 

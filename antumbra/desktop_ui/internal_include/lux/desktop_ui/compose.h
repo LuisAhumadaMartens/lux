@@ -40,6 +40,7 @@ struct FrameInput {
   const umbra::ui::ViewModel* view_model = nullptr;
   const Layout* layout = nullptr;
   const Style* style = nullptr;
+  const Style* panel_style = nullptr;
   const TextShaper* shaper = nullptr;
   const StringCatalogue* catalogue = nullptr;
   std::int64_t now_us = 0;

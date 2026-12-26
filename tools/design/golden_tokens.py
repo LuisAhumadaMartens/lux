@@ -10,7 +10,9 @@ import sys
 from token_languages import override_chain
 from token_model import CSS_FAMILIES
 from color_gamut import gamut_map, narrowest_gamut, oklch_endpoint, rounded_oklch, to_xyz
-from token_model import CSS_PATH, MEDIA, REM_PIXELS, ROOT, SUPPORTS, alias_path, load
+from token_model import (
+    CSS_PATH, MEDIA, ON_MEDIA, REM_PIXELS, ROOT, SUPPORTS, alias_path, load, media_scheme_name,
+    on_media_name)
 
 SENTINELS = {
     "color.control.background": (0.25, 0.5, 0.75, 1.0),
@@ -433,6 +435,38 @@ def environments(catalogue, index):
                         }
 
 
+def check_on_media(catalogue, index, environment, properties, where):
+    contexts = {
+        modifier.name: context
+        for modifier, context in zip(catalogue.modifiers, context_key(catalogue, index).split("/"))
+    }
+    dark = catalogue.selection_index({
+        **contexts,
+        **{modifier.name: modifier.default for modifier in catalogue.modifiers if modifier.name == "scheme"},
+    })
+    problems = []
+    for token in catalogue.tokens:
+        if token.name not in ON_MEDIA:
+            continue
+        name = on_media_name(token.css)
+        if dark == index:
+            if properties.get(name, "initial") != "initial":
+                problems.append(f"{where}: {name} is declared in the dark scheme")
+            continue
+        if name not in properties:
+            problems.append(f"{where}: missing {name}")
+            continue
+        try:
+            actual = css_value(token.kind, substitute(properties[name], properties))
+        except ValueError as error:
+            problems.append(f"{where}: {name}: {error}")
+            continue
+        expected = expected_css(token, dark, catalogue, environment)
+        if actual != expected:
+            problems.append(f"{where}: {name} is {actual!r}, expected {expected!r}")
+    return problems
+
+
 def check_css(catalogue, text):
     problems = []
     rules = parse_css(text)
@@ -441,8 +475,11 @@ def check_css(catalogue, text):
     }
     deprecated = {token.css for token in catalogue.tokens if token.replacement is not None}
     declared = {name for rule in rules for name, _ in rule["declarations"]}
-    if declared - set(expected_names):
-        problems.append(f"unexpected custom properties {sorted(declared - set(expected_names))[:5]}")
+    on_media = [css for css, token in expected_names.items() if token.name in ON_MEDIA]
+    derived = {rename(css) for css in on_media for rename in (on_media_name, media_scheme_name)}
+    unexpected = declared - set(expected_names) - derived
+    if unexpected:
+        problems.append(f"unexpected custom properties {sorted(unexpected)[:5]}")
     if declared & deprecated:
         problems.append(f"deprecated aliases are declared: {sorted(declared & deprecated)}")
     for index in range(len(catalogue.selections)):
@@ -466,6 +503,7 @@ def check_css(catalogue, text):
                 expected = expected_css(token, index, catalogue, environment)
                 if actual != expected:
                     problems.append(f"{where}: {name} is {actual!r}, expected {expected!r}")
+            problems += check_on_media(catalogue, index, environment, properties, where)
     return problems
 
 

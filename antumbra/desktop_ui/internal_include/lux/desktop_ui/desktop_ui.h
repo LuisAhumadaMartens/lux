@@ -117,6 +117,7 @@ class DesktopUi {
       penumbra::desktop::OverlayGamut::kSrgb;
   std::string icons_body_;
   Style style_;
+  Style media_style_;
   ThemeAnimator animator_;
   std::uint16_t animated_slots_ = 0;
   std::uint16_t reduced_animation_slots_ = 0;

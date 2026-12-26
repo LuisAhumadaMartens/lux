@@ -59,6 +59,8 @@ struct Style {
     const umbra::theme::ThemeFeed& feed,
     umbra::theme::Palette palette = umbra::theme::Palette::kSrgb);
 
+[[nodiscard]] Style WithColoursOf(Style geometry, const Style& colours);
+
 }
 
 #endif

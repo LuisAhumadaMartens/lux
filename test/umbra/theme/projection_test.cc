@@ -94,6 +94,22 @@ const Json::Array& ArrayOf(const Json* value) {
   return array == nullptr ? kNone : *array;
 }
 
+constexpr std::string_view kLighterSchemeTokens =
+    R"({"color":{"surface":{"elevated":{"$type":"color","$value":"#2a2a2a"}},)"
+    R"("text":{"secondary":{"$type":"color","$value":"#e6e6e6"}}}})";
+
+std::vector<std::string> KeysOf(const Json* object) {
+  std::vector<std::string> keys;
+  const auto* members =
+      object == nullptr ? nullptr : std::get_if<Json::Object>(&object->value);
+  if (members != nullptr) {
+    for (const base::JsonMember& member : *members) {
+      keys.push_back(member.key);
+    }
+  }
+  return keys;
+}
+
 class ProjectionTest : public testing::Test {
  protected:
   void SetUp() override {
@@ -706,6 +722,72 @@ TEST_F(ProjectionTest, TheFeedKeepsItsDefaultContexts) {
   contexts.scheme = "dark";
   ASSERT_TRUE(feed->Select(Palette::kSrgb, contexts, diagnostics));
   EXPECT_EQ(feed->DefaultContexts(), selection.contexts);
+}
+
+TEST_F(ProjectionTest, ALightSelectionCarriesTheDarkValuesThatDiffer) {
+  ThemeFiles files = Files();
+  ASSERT_TRUE(files.contains("tokens/scheme-light.tokens.json")) << "fixture";
+  files["tokens/scheme-light.tokens.json"] = kLighterSchemeTokens;
+  std::vector<Diagnostic> diagnostics;
+  std::unique_ptr<ThemeFeed> feed = MakeThemeFeed(
+      ThemeResolver::Create(std::move(files), contract_, diagnostics),
+      Selection{}, diagnostics);
+  ASSERT_NE(feed, nullptr) << Describe(diagnostics);
+  const auto tokens = static_cast<size_t>(ThemeSection::kTokens);
+  const auto surfaces = static_cast<size_t>(ThemeSection::kSurfaces);
+  const SectionBodies dark = feed->Bodies();
+  EXPECT_EQ(Parsed(dark.at(tokens)).Find("media"), nullptr);
+  EXPECT_EQ(Parsed(dark.at(surfaces)).Find("media"), nullptr);
+
+  Contexts light = feed->DefaultContexts();
+  light.scheme = "light";
+  ASSERT_TRUE(feed->Select(Palette::kSrgb, light, diagnostics));
+  const Json shown = Parsed(feed->Bodies().at(tokens));
+  EXPECT_EQ(KeysOf(shown.Find("media")),
+            (std::vector<std::string>{"color.surface.elevated",
+                                      "color.text.secondary",
+                                      "player.ad.band.background"}));
+  const Json dark_tokens = Parsed(dark.at(tokens));
+  for (const std::string& name : KeysOf(shown.Find("media"))) {
+    EXPECT_EQ(
+        base::SerializeCanonicalJson(*shown.Find("media")->Find(name))
+            .value_or("media"),
+        base::SerializeCanonicalJson(*dark_tokens.Find("tokens")->Find(name))
+            .value_or("dark"))
+        << name;
+  }
+  const Json shown_surfaces = Parsed(feed->Bodies().at(surfaces));
+  EXPECT_EQ(KeysOf(shown_surfaces.Find("media")),
+            std::vector<std::string>{"dock"});
+
+  ASSERT_TRUE(
+      feed->Select(Palette::kSrgb, feed->DefaultContexts(), diagnostics));
+  EXPECT_EQ(feed->Bodies(), dark);
+}
+
+TEST_F(ProjectionTest, AThemeWithoutADarkSchemeCarriesNoDarkValues) {
+  Set("/schemes", R"(["light"])");
+  Selection selection;
+  selection.contexts.scheme = "light";
+  std::vector<Diagnostic> diagnostics;
+  std::unique_ptr<ThemeFeed> feed =
+      MakeThemeFeed(Create(), selection, diagnostics);
+  ASSERT_NE(feed, nullptr) << Describe(diagnostics);
+  EXPECT_EQ(
+      Parsed(feed->Bodies().at(static_cast<size_t>(ThemeSection::kTokens)))
+          .Find("media"),
+      nullptr);
+}
+
+TEST_F(ProjectionTest, ASectionThatCannotBeReadGainsNoDarkValues) {
+  const std::string body = R"({"tokens":{"a":1}})";
+  EXPECT_EQ(WithMediaValues(body, "{", "tokens"), body);
+  EXPECT_EQ(WithMediaValues("[", body, "tokens"), "[");
+  EXPECT_EQ(WithMediaValues("[]", body, "tokens"), "[]");
+  EXPECT_EQ(WithMediaValues(body, R"({"tokens":[]})", "tokens"), body);
+  EXPECT_EQ(WithMediaValues(body, body, "tokens"), body);
+  EXPECT_EQ(WithMediaValues(body, R"({"tokens":{"a":2}})", "tokens"),
+            R"({"media":{"a":2},"tokens":{"a":1}})");
 }
 
 TEST_F(ProjectionTest, TheFeedRefusesAMissingResolver) {
