@@ -362,8 +362,8 @@ TEST_F(CompiledThemeTest, BothFeedsKeepTheSrgbPaletteUnderAWiderOne) {
   const Rgba authored = wide->tokens.at("color.focus.ring").colours.front();
   ASSERT_LT(ToExtendedSrgb(authored, Palette::kDisplayP3).red, 0.0);
 
-  const std::unique_ptr<ThemeFeed> compiled =
-      Open(Compiled(), {}, selection.palette);
+  const std::string data = Compiled();
+  const std::unique_ptr<ThemeFeed> compiled = Open(data, {}, selection.palette);
   const std::unique_ptr<ThemeFeed> runtime =
       MakeThemeFeed(Resolver(), selection, diagnostics_);
   ASSERT_NE(compiled, nullptr) << Describe(diagnostics_);
@@ -464,7 +464,8 @@ ThemeFonts OneFamily() {
 }
 
 TEST_F(CompiledThemeTest, AThemeWithoutFontsPublishesAnEmptyFontSection) {
-  const std::unique_ptr<ThemeFeed> feed = Open(Compiled(), {});
+  const std::string data = Compiled();
+  const std::unique_ptr<ThemeFeed> feed = Open(data, {});
   ASSERT_NE(feed, nullptr) << Describe(diagnostics_);
   EXPECT_EQ(feed->Bodies().at(static_cast<size_t>(ThemeSection::kFonts)),
             kNoFonts);
