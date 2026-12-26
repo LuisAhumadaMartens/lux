@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #include "penumbra/android/platform_probe.h"
 #include "penumbra/interface/stream_info.h"
@@ -85,6 +86,37 @@ TEST(MediaCodecProfilesTest, AcceptsADecoderThatListsNoProfiles) {
   ASSERT_TRUE(parsed.has_value());
   EXPECT_TRUE(DecoderListsCodec(
       decoder, parsed.value_or(reference_player::ParsedCodec())));
+}
+
+TEST(MediaCodecProfilesTest, NamesTheListedProfilesThatReachTheLevel) {
+  DecoderDescription decoder;
+  decoder.profile_levels = {{.profile = 0x01, .level = 0x100},
+                            {.profile = 0x10000, .level = 0x4000},
+                            {.profile = 0x10000, .level = 0x800},
+                            {.profile = 0x08, .level = 0x4000}};
+  const auto listed = [&decoder](std::string_view codec_string) {
+    const auto parsed = reference_player::ParseCodecString(codec_string);
+    EXPECT_TRUE(parsed.has_value()) << codec_string;
+    return ListedProfilesFor(decoder,
+                             parsed.value_or(reference_player::ParsedCodec()));
+  };
+
+  const std::optional<ListedProfiles> low = listed("avc1.42E01E");
+  ASSERT_TRUE(low.has_value());
+  EXPECT_EQ(low.value_or(ListedProfiles()).profiles,
+            (std::vector<int32_t>{0x01, 0x10000}));
+  EXPECT_EQ(low.value_or(ListedProfiles()).level, 0x100);
+  const std::optional<ListedProfiles> high = listed("avc1.42E028");
+  ASSERT_TRUE(high.has_value());
+  EXPECT_EQ(high.value_or(ListedProfiles()).profiles,
+            (std::vector<int32_t>{0x10000}));
+  EXPECT_EQ(high.value_or(ListedProfiles()).level, 0x800);
+  EXPECT_FALSE(listed("avc1.42E033").has_value());
+  EXPECT_FALSE(listed("avc1.4D401E").has_value());
+  const std::optional<ListedProfiles> bare = listed("avc1");
+  ASSERT_TRUE(bare.has_value());
+  EXPECT_TRUE(bare.value_or(ListedProfiles()).profiles.empty());
+  EXPECT_EQ(bare.value_or(ListedProfiles()).level, 0);
 }
 
 TEST(MediaCodecProfilesTest, RejectsProfilesAndLevelsItDoesNotKnow) {

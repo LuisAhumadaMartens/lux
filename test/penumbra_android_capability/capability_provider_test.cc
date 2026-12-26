@@ -2,9 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -27,7 +29,10 @@ namespace {
 
 constexpr int32_t kBaseline = 0x01;
 constexpr int32_t kHigh = 0x08;
+constexpr int32_t kConstrainedBaseline = 0x10000;
+constexpr int32_t kAvcLevel3 = 0x100;
 constexpr int32_t kAvcLevel4 = 0x800;
+constexpr int32_t kAvcLevel5 = 0x4000;
 constexpr int32_t kHevcMain10 = 0x02;
 constexpr int32_t kHevcLevel51 = 0x10000;
 
@@ -57,7 +62,7 @@ class FakeProbe : public PlatformProbe {
       return support_status;
     }
     VideoSupport answer = support;
-    if (query.width > maximum_width) {
+    if (query.width > MaximumWidthFor(query)) {
       answer.size_supported = false;
     }
     return answer;
@@ -84,6 +89,20 @@ class FakeProbe : public PlatformProbe {
 
   bool Listening() const { return static_cast<bool>(listener_); }
 
+  int32_t MaximumWidthFor(const VideoFormatQuery& query) const {
+    if (query.profiles.empty() || profile_widths.empty()) {
+      return maximum_width;
+    }
+    int32_t widest = 0;
+    for (const int32_t profile : query.profiles) {
+      const auto found = profile_widths.find(profile);
+      widest = std::max(widest, found == profile_widths.end()
+                                    ? maximum_width
+                                    : std::min(maximum_width, found->second));
+    }
+    return widest;
+  }
+
   std::vector<DecoderDescription> decoders;
   VideoSupport support = {.size_supported = true,
                           .rate_supported = true,
@@ -100,6 +119,7 @@ class FakeProbe : public PlatformProbe {
                           .gpu_device = "",
                           .driver_version = ""};
   int32_t maximum_width = 4096;
+  std::map<int32_t, int32_t> profile_widths;
   mutable int list_calls = 0;
   mutable int support_calls = 0;
   mutable int display_calls = 0;
@@ -130,11 +150,13 @@ CapabilityRequest Video(std::string codec_string, int32_t width, int32_t height,
   return request;
 }
 
-CapabilityRequest Audio(std::string codec_string, int32_t channels) {
+CapabilityRequest Audio(std::string codec_string, int32_t channels,
+                        int32_t sample_rate = 48000) {
   CapabilityRequest request;
   request.stream.codec_string = std::move(codec_string);
   AudioInfo audio;
   audio.channel_count = channels;
+  audio.sample_rate = sample_rate;
   request.stream.format = audio;
   return request;
 }
@@ -268,6 +290,56 @@ TEST_F(AndroidCapabilityProviderTest, RejectsSizesTheDecoderCannotDecode) {
   EXPECT_FALSE(Query(provider, Video("avc1", 3840, 2160, 30)).supported);
 }
 
+TEST_F(AndroidCapabilityProviderTest, AppliesTheSizeLimitOfTheStreamsProfile) {
+  DecoderDescription avc = Decoder("c2.vendor.avc.decoder", "video/avc", true);
+  avc.profile_levels = {{.profile = kBaseline, .level = kAvcLevel3},
+                        {.profile = kHigh, .level = kAvcLevel5}};
+  probe_->decoders = {avc};
+  probe_->profile_widths = {{kBaseline, 720}, {kHigh, 4096}};
+  const AndroidCapabilityProvider provider = Make();
+
+  EXPECT_TRUE(Query(provider, Video("avc1.42E01E", 720, 576, 25)).supported);
+  EXPECT_EQ(probe_->last_query.profiles, (std::vector<int32_t>{kBaseline}));
+  EXPECT_EQ(probe_->last_query.level, kAvcLevel3);
+  EXPECT_FALSE(Query(provider, Video("avc1.42E01E", 1920, 1088, 30)).supported);
+  EXPECT_TRUE(Query(provider, Video("avc1.640028", 1920, 1088, 30)).supported);
+  EXPECT_EQ(probe_->last_query.profiles, (std::vector<int32_t>{kHigh}));
+  EXPECT_EQ(probe_->last_query.level, kAvcLevel4);
+  EXPECT_TRUE(Query(provider, Video("avc1", 1920, 1088, 30)).supported);
+  EXPECT_TRUE(probe_->last_query.profiles.empty());
+  EXPECT_EQ(probe_->last_query.level, 0);
+}
+
+TEST_F(AndroidCapabilityProviderTest, AsksAboutEveryListedProfileOfTheStream) {
+  DecoderDescription avc = Decoder("c2.vendor.avc.decoder", "video/avc", true);
+  avc.profile_levels = {{.profile = kBaseline, .level = kAvcLevel3},
+                        {.profile = kConstrainedBaseline, .level = kAvcLevel5},
+                        {.profile = kConstrainedBaseline, .level = kAvcLevel4},
+                        {.profile = kHigh, .level = kAvcLevel5}};
+  probe_->decoders = {avc};
+  probe_->profile_widths = {{kBaseline, 720}, {kConstrainedBaseline, 4096}};
+  const AndroidCapabilityProvider provider = Make();
+
+  EXPECT_TRUE(Query(provider, Video("avc1.42E01E", 1920, 1088, 30)).supported);
+  EXPECT_EQ(probe_->last_query.profiles,
+            (std::vector<int32_t>{kBaseline, kConstrainedBaseline}));
+  EXPECT_TRUE(Query(provider, Video("avc1.42E028", 1920, 1088, 30)).supported);
+  EXPECT_EQ(probe_->last_query.profiles,
+            (std::vector<int32_t>{kConstrainedBaseline}));
+  EXPECT_FALSE(Query(provider, Video("avc1.42001E", 1920, 1088, 30)).supported);
+  EXPECT_EQ(probe_->last_query.profiles, (std::vector<int32_t>{kBaseline}));
+}
+
+TEST_F(AndroidCapabilityProviderTest, LeavesTheProfileOutWhenNoneIsListed) {
+  probe_->decoders = {Decoder("c2.vendor.avc.decoder", "video/avc", true)};
+  probe_->profile_widths = {{kHigh, 720}};
+  const AndroidCapabilityProvider provider = Make();
+
+  EXPECT_TRUE(Query(provider, Video("avc1.640028", 1920, 1088, 30)).supported);
+  EXPECT_TRUE(probe_->last_query.profiles.empty());
+  EXPECT_EQ(probe_->last_query.level, 0);
+}
+
 TEST_F(AndroidCapabilityProviderTest, ReportsSlowRatesAsNotSmooth) {
   probe_->decoders = {Decoder("c2.vendor.avc.decoder", "video/avc", true)};
   probe_->support.rate_supported = false;
@@ -347,7 +419,7 @@ TEST_F(AndroidCapabilityProviderTest, RejectsNegativeValues) {
 TEST_F(AndroidCapabilityProviderTest, FiltersAudioByChannelCount) {
   DecoderDescription aac =
       Decoder("c2.android.aac.decoder", "audio/mp4a-latm", false);
-  aac.maximum_input_channels = 8;
+  aac.input_channels = {{.minimum = 1, .maximum = 8}};
   probe_->decoders = {aac};
   const AndroidCapabilityProvider provider = Make();
 
@@ -358,6 +430,62 @@ TEST_F(AndroidCapabilityProviderTest, FiltersAudioByChannelCount) {
   EXPECT_EQ(capability.preferred_output_mode, OutputMode::kTexture);
   EXPECT_FALSE(capability.output_modes.punch_out);
   EXPECT_FALSE(Query(provider, Audio("mp4a.40.2", 16)).supported);
+}
+
+TEST_F(AndroidCapabilityProviderTest, FiltersAudioByChannelRanges) {
+  DecoderDescription surround =
+      Decoder("c2.vendor.eac3.decoder", "audio/eac3", true);
+  surround.input_channels = {{.minimum = 2, .maximum = 6}};
+  DecoderDescription gapped =
+      Decoder("c2.vendor.opus.decoder", "audio/opus", true);
+  gapped.input_channels = {{.minimum = 1, .maximum = 2},
+                           {.minimum = 6, .maximum = 8}};
+  probe_->decoders = {surround, gapped,
+                      Decoder("c2.android.flac.decoder", "audio/flac", false)};
+  const AndroidCapabilityProvider provider = Make();
+
+  EXPECT_FALSE(Query(provider, Audio("ec-3", 1)).supported);
+  EXPECT_TRUE(Query(provider, Audio("ec-3", 2)).supported);
+  EXPECT_TRUE(Query(provider, Audio("ec-3", 4)).supported);
+  EXPECT_TRUE(Query(provider, Audio("ec-3", 6)).supported);
+  EXPECT_FALSE(Query(provider, Audio("ec-3", 8)).supported);
+  EXPECT_TRUE(Query(provider, Audio("opus", 1)).supported);
+  EXPECT_TRUE(Query(provider, Audio("opus", 2)).supported);
+  EXPECT_FALSE(Query(provider, Audio("opus", 4)).supported);
+  EXPECT_TRUE(Query(provider, Audio("opus", 7)).supported);
+  EXPECT_FALSE(Query(provider, Audio("opus", 9)).supported);
+  EXPECT_TRUE(Query(provider, Audio("opus", 0)).supported);
+  EXPECT_TRUE(Query(provider, Audio("flac", 32)).supported);
+}
+
+TEST_F(AndroidCapabilityProviderTest, RejectsANegativeChannelCount) {
+  const AndroidCapabilityProvider provider = Make();
+
+  EXPECT_EQ(provider.QueryDecoding(Audio("mp3", -1)).status().code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
+TEST_F(AndroidCapabilityProviderTest, FiltersAudioBySampleRate) {
+  DecoderDescription mp3 =
+      Decoder("c2.android.mp3.decoder", "audio/mpeg", false);
+  mp3.sample_rates = {{.minimum_hz = 8000, .maximum_hz = 12000},
+                      {.minimum_hz = 48000, .maximum_hz = 48000}};
+  probe_->decoders = {mp3};
+  const AndroidCapabilityProvider provider = Make();
+
+  EXPECT_TRUE(Query(provider, Audio("mp3", 2, 8000)).supported);
+  EXPECT_TRUE(Query(provider, Audio("mp3", 2, 12000)).supported);
+  EXPECT_FALSE(Query(provider, Audio("mp3", 2, 44100)).supported);
+  EXPECT_TRUE(Query(provider, Audio("mp3", 2, 48000)).supported);
+  EXPECT_FALSE(Query(provider, Audio("mp3", 2, 96000)).supported);
+  EXPECT_TRUE(Query(provider, Audio("mp3", 2, 0)).supported);
+}
+
+TEST_F(AndroidCapabilityProviderTest, RejectsANegativeSampleRate) {
+  const AndroidCapabilityProvider provider = Make();
+
+  EXPECT_EQ(provider.QueryDecoding(Audio("mp3", 2, -1)).status().code(),
+            absl::StatusCode::kInvalidArgument);
 }
 
 TEST_F(AndroidCapabilityProviderTest, NeedsAnHdrDisplayForHdrStreams) {
@@ -499,7 +627,7 @@ TEST_F(AndroidCapabilityProviderTest, ChangesAacOnlyWithTheSameConfiguration) {
   EXPECT_EQ(provider.CanChangeType(from, different),
             absl::StatusOr<bool>(false));
   StreamConfig other_rate = from;
-  std::get<AudioInfo>(other_rate.info.format).sample_rate = 48000;
+  std::get<AudioInfo>(other_rate.info.format).sample_rate = 44100;
   EXPECT_EQ(provider.CanChangeType(from, other_rate),
             absl::StatusOr<bool>(false));
   StreamConfig other_channels = from;

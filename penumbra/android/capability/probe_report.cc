@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,6 +43,22 @@ absl::Status Malformed(std::string_view what) {
                              std::string(what));
 }
 
+struct PositiveRange {
+  int32_t minimum = 0;
+  int32_t maximum = 0;
+};
+
+std::optional<PositiveRange> ParsePositiveRange(std::string_view text) {
+  const std::vector<std::string_view> parts = absl::StrSplit(text, ':');
+  PositiveRange range;
+  if (parts.size() != 2 || !absl::SimpleAtoi(parts[0], &range.minimum) ||
+      !absl::SimpleAtoi(parts[1], &range.maximum) || range.minimum <= 0 ||
+      range.maximum < range.minimum) {
+    return std::nullopt;
+  }
+  return range;
+}
+
 }
 
 absl::StatusOr<std::vector<DecoderDescription>> ParseDecoderReport(
@@ -50,14 +67,13 @@ absl::StatusOr<std::vector<DecoderDescription>> ParseDecoderReport(
   for (const std::string_view line :
        absl::StrSplit(report, '\n', absl::SkipEmpty())) {
     const std::vector<std::string_view> fields = absl::StrSplit(line, '\t');
-    if (fields.size() != 5 || fields[0].empty() || fields[1].empty()) {
+    if (fields.size() != 6 || fields[0].empty() || fields[1].empty()) {
       return Malformed("decoder line");
     }
     int32_t flags = 0;
     DecoderDescription decoder;
-    if (!absl::SimpleAtoi(fields[2], &flags) ||
-        !absl::SimpleAtoi(fields[3], &decoder.maximum_input_channels)) {
-      return Malformed("decoder number");
+    if (!absl::SimpleAtoi(fields[2], &flags)) {
+      return Malformed("decoder flags");
     }
     decoder.name = std::string(fields[0]);
     decoder.mime_type = std::string(fields[1]);
@@ -66,6 +82,15 @@ absl::StatusOr<std::vector<DecoderDescription>> ParseDecoderReport(
     decoder.adaptive_playback = (flags & kAdaptiveFlag) != 0;
     decoder.secure_only = (flags & kSecureFlag) != 0;
     decoder.tunneled_only = (flags & kTunneledFlag) != 0;
+    for (const std::string_view pair :
+         absl::StrSplit(fields[3], ',', absl::SkipEmpty())) {
+      const std::optional<PositiveRange> range = ParsePositiveRange(pair);
+      if (!range.has_value()) {
+        return Malformed("channel count range");
+      }
+      decoder.input_channels.push_back(
+          {.minimum = range->minimum, .maximum = range->maximum});
+    }
     for (const std::string_view pair :
          absl::StrSplit(fields[4], ',', absl::SkipEmpty())) {
       const std::vector<std::string_view> parts = absl::StrSplit(pair, ':');
@@ -76,6 +101,15 @@ absl::StatusOr<std::vector<DecoderDescription>> ParseDecoderReport(
         return Malformed("profile level");
       }
       decoder.profile_levels.push_back(profile_level);
+    }
+    for (const std::string_view pair :
+         absl::StrSplit(fields[5], ',', absl::SkipEmpty())) {
+      const std::optional<PositiveRange> range = ParsePositiveRange(pair);
+      if (!range.has_value()) {
+        return Malformed("sample rate range");
+      }
+      decoder.sample_rates.push_back(
+          {.minimum_hz = range->minimum, .maximum_hz = range->maximum});
     }
     decoders.push_back(std::move(decoder));
   }

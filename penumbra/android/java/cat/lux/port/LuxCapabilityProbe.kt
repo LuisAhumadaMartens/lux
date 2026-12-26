@@ -7,6 +7,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -59,9 +60,12 @@ public class LuxCapabilityProbe internal constructor(
                 report.append(info.name).append('\t')
                 report.append(type.lowercase()).append('\t')
                 report.append(flagsOf(info, capabilities)).append('\t')
-                report.append(capabilities.audioCapabilities?.maxInputChannelCount ?: 0)
-                report.append('\t')
+                report.append(channelRanges(capabilities.audioCapabilities)).append('\t')
                 capabilities.profileLevels.joinTo(report, ",") { "${it.profile}:${it.level}" }
+                report.append('\t')
+                capabilities.audioCapabilities
+                    ?.supportedSampleRateRanges
+                    ?.joinTo(report, ",") { "${it.lower}:${it.upper}" }
                 report.append('\n')
             }
         }
@@ -77,22 +81,27 @@ public class LuxCapabilityProbe internal constructor(
         width: Int,
         height: Int,
         frameRate: Double,
+        profiles: IntArray,
+        level: Int,
     ): Int {
         val name = decoder.toString(Charsets.UTF_8)
         val type = mime.toString(Charsets.UTF_8)
         val info = codecInfos().firstOrNull { it.name == name && !it.isEncoder } ?: return 0
-        val video =
-            runCatching { info.getCapabilitiesForType(type) }.getOrNull()?.videoCapabilities
-                ?: return 0
+        val capabilities =
+            runCatching { info.getCapabilitiesForType(type) }.getOrNull() ?: return 0
+        val video = capabilities.videoCapabilities ?: return 0
         val alignedWidth = align(width, video.widthAlignment)
         val alignedHeight = align(height, video.heightAlignment)
-        if (!video.isSizeSupported(alignedWidth, alignedHeight)) {
+        val accepts = { rate: Int ->
+            formats(type, alignedWidth, alignedHeight, rate, profiles, level).any {
+                capabilities.isFormatSupported(it)
+            }
+        }
+        if (!accepts(0)) {
             return 0
         }
         var bits = SIZE_SUPPORTED
-        if (frameRate <= 0.0 ||
-            video.areSizeAndRateSupported(alignedWidth, alignedHeight, floor(frameRate))
-        ) {
+        if (frameRate <= 0.0 || accepts(floor(frameRate).toInt())) {
             bits = bits or RATE_SUPPORTED
         }
         if (frameRate > 0.0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -228,6 +237,40 @@ public class LuxCapabilityProbe internal constructor(
 
     private fun align(value: Int, alignment: Int): Int =
         if (alignment <= 1) value else (value + alignment - 1) / alignment * alignment
+
+    private fun channelRanges(audio: MediaCodecInfo.AudioCapabilities?): String {
+        if (audio == null) {
+            return ""
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return audio.inputChannelCountRanges.joinToString(",") { "${it.lower}:${it.upper}" }
+        }
+        return "1:${audio.maxInputChannelCount.coerceAtLeast(1)}"
+    }
+
+    private fun formats(
+        type: String,
+        width: Int,
+        height: Int,
+        frameRate: Int,
+        profiles: IntArray,
+        level: Int,
+    ): List<MediaFormat> {
+        val sized = {
+            MediaFormat.createVideoFormat(type, width, height).apply {
+                if (frameRate > 0) setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+            }
+        }
+        if (profiles.isEmpty()) {
+            return listOf(sized())
+        }
+        return profiles.map { profile ->
+            sized().apply {
+                setInteger(MediaFormat.KEY_PROFILE, profile)
+                if (level != 0) setInteger(MediaFormat.KEY_LEVEL, level)
+            }
+        }
+    }
 
     private companion object {
         const val HARDWARE = 1

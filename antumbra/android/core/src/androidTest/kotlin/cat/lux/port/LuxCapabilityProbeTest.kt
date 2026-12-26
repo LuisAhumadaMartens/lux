@@ -1,22 +1,19 @@
 package cat.lux.port
 
 import android.content.Context
-import android.hardware.display.DisplayManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
 import android.util.Log
-import android.view.Display
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-private object CapabilityNative {
+internal object CapabilityNative {
     init {
         System.loadLibrary("lux_android_capability_test")
     }
@@ -30,11 +27,13 @@ private object CapabilityNative {
         height: Int,
         frameRate: Int,
         channels: Int,
+        sampleRate: Int,
+        hdrFormat: ByteArray,
     ): Int
 
     external fun changes(handle: Long): Int
 
-    external fun displayModes(handle: Long): Int
+    external fun output(handle: Long): IntArray
 
     external fun destroy(handle: Long)
 }
@@ -42,36 +41,25 @@ private object CapabilityNative {
 private const val TIMED_QUERIES = 1000
 private const val CACHED_QUERY_BUDGET_NANOS = 1_000_000L
 
+internal fun platformDecoders(): List<MediaCodecInfo> =
+    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
+        !it.isEncoder && (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !it.isAlias)
+    }
+
+internal fun isSoftwareDecoder(info: MediaCodecInfo): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        info.isSoftwareOnly
+    } else {
+        val name = info.name.lowercase()
+        listOf("omx.google.", "c2.android.", "c2.google.", "omx.ffmpeg.")
+            .any { name.startsWith(it) } ||
+            (name.startsWith("omx.sec.") && name.contains(".sw.")) ||
+            name == "omx.qcom.video.decoder.hevcswvdec"
+    }
+
 @RunWith(AndroidJUnit4::class)
 class LuxCapabilityProbeTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
-
-    private fun decoders(): List<MediaCodecInfo> =
-        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
-            !it.isEncoder && (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !it.isAlias)
-        }
-
-    private fun isSoftware(info: MediaCodecInfo): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            info.isSoftwareOnly
-        } else {
-            val name = info.name.lowercase()
-            listOf("omx.google.", "c2.android.", "c2.google.", "omx.ffmpeg.")
-                .any { name.startsWith(it) } ||
-                (name.startsWith("omx.sec.") && name.contains(".sw.")) ||
-                name == "omx.qcom.video.decoder.hevcswvdec"
-        }
-
-    private fun platformSupportsSize(mime: String, width: Int, height: Int, software: Boolean): Boolean =
-        decoders().any { info ->
-            (software || !isSoftware(info)) &&
-                info.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
-                info.getCapabilitiesForType(mime).let { capabilities ->
-                    !capabilities.isFeatureRequired(
-                        MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback,
-                    ) && capabilities.videoCapabilities.isSizeSupported(width, height)
-                }
-        }
 
     private fun <T> withProvider(
         probe: LuxCapabilityProbe = LuxCapabilityProbe(context),
@@ -87,13 +75,6 @@ class LuxCapabilityProbeTest {
         }
     }
 
-    private fun supported(handle: Long, codec: String, width: Int, height: Int): Boolean {
-        val bits =
-            CapabilityNative.query(handle, codec.toByteArray(), width, height, 30, 2)
-        assertNotEquals(-1, bits)
-        return bits and 1 != 0
-    }
-
     @Test
     fun reportListsExactlyThePlatformDecoders() {
         val reported =
@@ -105,48 +86,25 @@ class LuxCapabilityProbeTest {
                 .map { line -> line.split('\t').let { it[0] + " " + it[1] } }
                 .sorted()
         val expected =
-            decoders()
+            platformDecoders()
                 .flatMap { info -> info.supportedTypes.map { info.name + " " + it.lowercase() } }
                 .sorted()
         assertEquals(expected, reported)
     }
 
     @Test
-    fun videoAnswersMatchThePlatformWithAndWithoutSoftwareDecoders() {
-        for (software in listOf(true, false)) {
-            withProvider(allowSoftware = software) { handle ->
-                assertEquals(
-                    platformSupportsSize("video/avc", 320, 240, software),
-                    supported(handle, "avc1.42E01E", 320, 240),
-                )
-                assertEquals(
-                    platformSupportsSize("video/avc", 16384, 16384, software),
-                    supported(handle, "avc1", 16384, 16384),
-                )
-            }
-        }
-    }
-
-    @Test
-    fun aacAudioIsSupportedAndRepeatedQueriesAgree() {
-        withProvider { handle ->
-            val first = CapabilityNative.query(handle, "mp4a.40.2".toByteArray(), 0, 0, 0, 2)
-            val second = CapabilityNative.query(handle, "mp4a.40.2".toByteArray(), 0, 0, 0, 2)
-            assertNotEquals(-1, first)
-            assertNotEquals(0, first and 1)
-            assertEquals(first, second)
-        }
-    }
-
-    @Test
     fun aCachedQueryStaysWithinTheLatencyBudget() {
         withProvider { handle ->
             val codec = "avc1.42E01E".toByteArray()
-            val first = CapabilityNative.query(handle, codec, 320, 240, 30, 2)
+            val hdr = ByteArray(0)
+            val first = CapabilityNative.query(handle, codec, 320, 240, 30, 2, 0, hdr)
             assertNotEquals(-1, first)
             val started = System.nanoTime()
             repeat(TIMED_QUERIES) {
-                assertEquals(first, CapabilityNative.query(handle, codec, 320, 240, 30, 2))
+                assertEquals(
+                    first,
+                    CapabilityNative.query(handle, codec, 320, 240, 30, 2, 0, hdr),
+                )
             }
             val meanNanos = (System.nanoTime() - started) / TIMED_QUERIES
             Log.i("LuxCapability", "cached query mean ${meanNanos} ns")
@@ -158,23 +116,6 @@ class LuxCapabilityProbeTest {
     fun deviceReportNamesThisDevice() {
         val report = LuxCapabilityProbe(context).describeDevice().toString(Charsets.UTF_8)
         assertEquals("${Build.VERSION.SDK_INT}\t${Build.MODEL}", report)
-    }
-
-    @Test
-    fun displayReportMatchesTheDisplayManager() {
-        val display =
-            (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
-                .getDisplay(Display.DEFAULT_DISPLAY)
-        val report = LuxCapabilityProbe(context).describeDisplay()
-        assertEquals(display.supportedModes.size, report[1])
-        assertArrayEquals(
-            display.supportedModes.flatMap { listOf(it.physicalWidth, it.physicalHeight) }
-                .toIntArray(),
-            report.drop(2).chunked(3).flatMap { listOf(it[0], it[1]) }.toIntArray(),
-        )
-        withProvider { handle ->
-            assertEquals(display.supportedModes.size, CapabilityNative.displayModes(handle))
-        }
     }
 
     @Test

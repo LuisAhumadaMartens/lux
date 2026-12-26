@@ -20,6 +20,22 @@ struct ProfileLevel {
                                    const ProfileLevel&) = default;
 };
 
+struct SampleRateRange {
+  int32_t minimum_hz = 0;
+  int32_t maximum_hz = 0;
+
+  friend constexpr bool operator==(const SampleRateRange&,
+                                   const SampleRateRange&) = default;
+};
+
+struct ChannelCountRange {
+  int32_t minimum = 0;
+  int32_t maximum = 0;
+
+  friend constexpr bool operator==(const ChannelCountRange&,
+                                   const ChannelCountRange&) = default;
+};
+
 struct DecoderDescription {
   std::string name;
   std::string mime_type;
@@ -28,8 +44,9 @@ struct DecoderDescription {
   bool adaptive_playback = false;
   bool secure_only = false;
   bool tunneled_only = false;
-  int32_t maximum_input_channels = 0;
+  std::vector<ChannelCountRange> input_channels;
   std::vector<ProfileLevel> profile_levels;
+  std::vector<SampleRateRange> sample_rates;
 };
 
 struct VideoFormatQuery {
@@ -38,6 +55,8 @@ struct VideoFormatQuery {
   int32_t width = 0;
   int32_t height = 0;
   double frame_rate = 0;
+  std::vector<int32_t> profiles;
+  int32_t level = 0;
 };
 
 struct VideoSupport {
