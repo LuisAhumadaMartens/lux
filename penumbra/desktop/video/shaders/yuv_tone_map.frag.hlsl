@@ -13,6 +13,8 @@ cbuffer ConversionParams : register(b0, space3) {
   float4 matrix_row_blue;
   float4 chroma_transform;
   float4 layout_flags;
+  float4 source_u;
+  float4 source_v;
 };
 
 cbuffer ToneMapParams : register(b1, space3) {
@@ -96,8 +98,10 @@ float Bt2390Eetf(float nits) {
 }
 
 float4 main(PixelInput input) : SV_Target0 {
-  float2 chroma_uv = input.uv * chroma_transform.xy + chroma_transform.zw;
-  float luma = luma_plane.Sample(luma_sampler, input.uv).r;
+  float2 source_uv = float2(dot(source_u.xy, input.uv) + source_u.z,
+                            dot(source_v.xy, input.uv) + source_v.z);
+  float2 chroma_uv = source_uv * chroma_transform.xy + chroma_transform.zw;
+  float luma = luma_plane.Sample(luma_sampler, source_uv).r;
   float4 first = first_chroma_plane.Sample(first_chroma_sampler, chroma_uv);
   float4 second = second_chroma_plane.Sample(second_chroma_sampler, chroma_uv);
   float blue_difference = first.r;

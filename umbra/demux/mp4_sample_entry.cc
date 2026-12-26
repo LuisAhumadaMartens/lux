@@ -350,8 +350,9 @@ SampleEntryInfo MakeEntry(
   }
   stream.time_base = context.time_base;
   stream.language = context.language;
-  if (std::holds_alternative<penumbra::VideoInfo>(format)) {
-    stream.format = std::get<penumbra::VideoInfo>(format);
+  if (auto* video = std::get_if<penumbra::VideoInfo>(&format)) {
+    video->rotation = context.rotation;
+    stream.format = *video;
   } else {
     stream.format = std::get<penumbra::AudioInfo>(format);
   }

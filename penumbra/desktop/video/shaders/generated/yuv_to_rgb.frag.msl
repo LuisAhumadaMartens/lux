@@ -12,6 +12,8 @@ struct type_ConversionParams
     float4 matrix_row_blue;
     float4 chroma_transform;
     float4 layout_flags;
+    float4 source_u;
+    float4 source_v;
 };
 
 struct main0_out
@@ -27,10 +29,11 @@ struct main0_in
 fragment main0_out main0(main0_in in [[stage_in]], constant type_ConversionParams& ConversionParams [[buffer(0)]], texture2d<float> luma_plane [[texture(0)]], texture2d<float> first_chroma_plane [[texture(1)]], texture2d<float> second_chroma_plane [[texture(2)]], sampler luma_sampler [[sampler(0)]], sampler first_chroma_sampler [[sampler(1)]], sampler second_chroma_sampler [[sampler(2)]])
 {
     main0_out out = {};
-    float2 _48 = (in.in_var_TEXCOORD0 * ConversionParams.chroma_transform.xy) + ConversionParams.chroma_transform.zw;
-    float4 _57 = first_chroma_plane.sample(first_chroma_sampler, _48);
-    float3 _76 = (float3(luma_plane.sample(luma_sampler, in.in_var_TEXCOORD0).x, _57.x, mix(second_chroma_plane.sample(second_chroma_sampler, _48).x, _57.y, ConversionParams.layout_flags.x)) * ConversionParams.scale.xyz) + ConversionParams.bias0.xyz;
-    out.out_var_SV_Target0 = float4(fast::clamp(float3(dot(ConversionParams.matrix_row_red.xyz, _76), dot(ConversionParams.matrix_row_green.xyz, _76), dot(ConversionParams.matrix_row_blue.xyz, _76)), float3(0.0), float3(1.0)), 1.0);
+    float2 _59 = float2(dot(ConversionParams.source_u.xy, in.in_var_TEXCOORD0) + ConversionParams.source_u.z, dot(ConversionParams.source_v.xy, in.in_var_TEXCOORD0) + ConversionParams.source_v.z);
+    float2 _65 = (_59 * ConversionParams.chroma_transform.xy) + ConversionParams.chroma_transform.zw;
+    float4 _74 = first_chroma_plane.sample(first_chroma_sampler, _65);
+    float3 _93 = (float3(luma_plane.sample(luma_sampler, _59).x, _74.x, mix(second_chroma_plane.sample(second_chroma_sampler, _65).x, _74.y, ConversionParams.layout_flags.x)) * ConversionParams.scale.xyz) + ConversionParams.bias0.xyz;
+    out.out_var_SV_Target0 = float4(fast::clamp(float3(dot(ConversionParams.matrix_row_red.xyz, _93), dot(ConversionParams.matrix_row_green.xyz, _93), dot(ConversionParams.matrix_row_blue.xyz, _93)), float3(0.0), float3(1.0)), 1.0);
     return out;
 }
 

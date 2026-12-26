@@ -39,6 +39,7 @@
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/base/url_redactor.h"
+#include "umbra/demux/ebml.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state_machine.h"
 #include "umbra/pipeline/sample_source.h"
@@ -861,6 +862,20 @@ TEST_F(ProgressiveSeekResolutionTest, ALateStartingFlvCountsFromPositionZero) {
   ASSERT_TRUE(pts.has_value());
   EXPECT_GE(*pts, Millis(800));
   EXPECT_LE(*pts, Millis(1500));
+}
+
+TEST_F(ProgressiveSeekResolutionTest, ARotatedTrackListsItsUprightHeight) {
+  auto video = Video();
+  video.projection =
+      demux::test::FloatElement(demux::kIdProjectionPoseRoll, -90.0);
+  auto source =
+      OpenBytes(demux::test::BuildMkv(Webm({video, Opus()}, true)).bytes);
+  ASSERT_NE(source, nullptr);
+  ASSERT_FALSE(sink_->error.has_value());
+
+  const SourceDescription& description = *sink_->description;
+  ASSERT_EQ(description.video_tracks.size(), 1U);
+  EXPECT_EQ(description.video_tracks[0].height, 160);
 }
 
 TEST_F(ProgressiveSeekResolutionTest, ListsTheTracksAndPlaysTheFirstOfEach) {

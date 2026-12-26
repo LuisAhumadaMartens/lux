@@ -34,7 +34,7 @@ below, with compiled examples.
 | `media_time.h` | `TimeDelta`, `MediaTime`, `Timestamp`, conversions between them |
 | `shared_bytes.h` | `SharedBytes` |
 | `encryption_info.h` | `EncryptionScheme`, `SubsampleEntry`, `EncryptionPattern`, `EncryptionInfo`, `EncryptionCheck`, `ValidateEncryption` |
-| `stream_info.h` | `StreamType`, `CodecId`, `SampleFormat`, `ColorSpace`, `MasteringDisplayMetadata`, `HdrStaticMetadata`, `DolbyVisionConfig`, `VideoInfo`, `AudioInfo`, `TextInfo`, `StreamInfo` |
+| `stream_info.h` | `StreamType`, `CodecId`, `SampleFormat`, `ColorSpace`, `MasteringDisplayMetadata`, `HdrStaticMetadata`, `DolbyVisionConfig`, `VideoRotation`, `VideoInfo`, `AudioInfo`, `TextInfo`, `StreamInfo` |
 | `encoded_sample.h` | `EncodedSample` |
 | `decoded_frame.h` | `PixelFormat` (`kUnknown`, `kI420`, `kNv12`, `kP010`, `kOpaque`, `kI010`), `VideoPlane`, `DecodedVideoFrame`, `DecodedAudioBuffer` |
 
@@ -102,7 +102,9 @@ below, with compiled examples.
 configuration bytes (for example `avcC`), time base, BCP 47 language, and a `std::variant` of `VideoInfo`,
 `AudioInfo` or `TextInfo`, from which `type()` is derived.
 
-- `VideoInfo`: coded and display size, sample aspect ratio (default `1/1`), frame rate (`0/1` when unknown),
+- `VideoInfo`: coded and display size, sample aspect ratio (default `1/1`), the clockwise rotation that the
+  container asks for (`VideoRotation`, none by default; the sizes describe the picture before it, see
+  [video rotation](port-contract.md#video-rotation)), frame rate (`0/1` when unknown),
   H.273 colour code points and chroma siting, optional SMPTE ST 2086 mastering display metadata, optional MaxCLL
   and MaxFALL values, and optional Dolby Vision profile, level and base-layer compatibility ID. An absent source
   value remains unspecified rather than being inferred.

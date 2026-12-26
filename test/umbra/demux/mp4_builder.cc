@@ -390,8 +390,23 @@ Bytes Hdlr(const TrackSpec& track) {
 
 Bytes Tkhd(const TrackSpec& track) {
   Writer writer;
-  writer.U32(0).U32(0).U32(track.id).U32(0).U32(0).Zeros(60);
-  return FullBox("tkhd", 0, 3, writer.Data());
+  if (track.tkhd_version == 1) {
+    writer.U64(0).U64(0).U32(track.id).U32(0).U64(0);
+  } else {
+    writer.U32(0).U32(0).U32(track.id).U32(0).U32(0);
+  }
+  writer.Zeros(16)
+      .U32(static_cast<uint32_t>(track.display_matrix[0]))
+      .U32(static_cast<uint32_t>(track.display_matrix[1]))
+      .U32(0)
+      .U32(static_cast<uint32_t>(track.display_matrix[2]))
+      .U32(static_cast<uint32_t>(track.display_matrix[3]))
+      .U32(0)
+      .U32(0)
+      .U32(0)
+      .U32(0x40000000)
+      .Zeros(8);
+  return FullBox("tkhd", track.tkhd_version, 3, writer.Data());
 }
 
 Bytes Mvhd(uint32_t timescale, uint32_t duration) {

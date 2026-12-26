@@ -110,6 +110,24 @@ absl::StatusOr<MkvColour> ParseColour(EbmlBytes payload) {
   return colour;
 }
 
+absl::StatusOr<MkvProjection> ParseProjection(EbmlBytes payload) {
+  MkvProjection projection;
+  EbmlReader reader(payload);
+  while (!reader.AtEnd()) {
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    if (element.id == kIdProjectionType) {
+      LUX_ASSIGN_OR_RETURN(projection.type, ReadEbmlUnsigned(element.payload));
+    } else if (element.id == kIdProjectionPoseYaw) {
+      LUX_ASSIGN_OR_RETURN(projection.yaw, ReadEbmlFloat(element.payload));
+    } else if (element.id == kIdProjectionPosePitch) {
+      LUX_ASSIGN_OR_RETURN(projection.pitch, ReadEbmlFloat(element.payload));
+    } else if (element.id == kIdProjectionPoseRoll) {
+      LUX_ASSIGN_OR_RETURN(projection.roll, ReadEbmlFloat(element.payload));
+    }
+  }
+  return projection;
+}
+
 absl::StatusOr<MkvVideo> ParseVideo(EbmlBytes payload) {
   MkvVideo video;
   EbmlReader reader(payload);
@@ -117,6 +135,14 @@ absl::StatusOr<MkvVideo> ParseVideo(EbmlBytes payload) {
     LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdColour) {
       LUX_ASSIGN_OR_RETURN(video.colour, ParseColour(element.payload));
+      continue;
+    }
+    if (element.id == kIdProjection) {
+      absl::StatusOr<MkvProjection> projection =
+          ParseProjection(element.payload);
+      if (projection.ok()) {
+        video.projection = *projection;
+      }
       continue;
     }
     if (element.id != kIdPixelWidth && element.id != kIdPixelHeight &&

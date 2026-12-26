@@ -623,7 +623,8 @@ StreamConfig VideoConfig() {
                                  .frame_rate = Rational{},
                                  .color = ColorSpace{},
                                  .hdr_static_metadata = HdrStaticMetadata{},
-                                 .dolby_vision = std::nullopt};
+                                 .dolby_vision = std::nullopt,
+                                 .rotation = VideoRotation::kNone};
   return config;
 }
 

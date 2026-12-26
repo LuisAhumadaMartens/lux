@@ -39,6 +39,13 @@ struct MkvColour {
   std::optional<uint64_t> range;
 };
 
+struct MkvProjection {
+  uint64_t type = 0;
+  double yaw = 0.0;
+  double pitch = 0.0;
+  double roll = 0.0;
+};
+
 struct MkvVideo {
   uint64_t pixel_width = 0;
   uint64_t pixel_height = 0;
@@ -46,6 +53,7 @@ struct MkvVideo {
   std::optional<uint64_t> display_height;
   uint64_t display_unit = 0;
   std::optional<MkvColour> colour;
+  std::optional<MkvProjection> projection;
 };
 
 struct MkvAudio {

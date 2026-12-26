@@ -278,6 +278,74 @@ TEST(Mp4DemuxerProgressiveTest, ReadsHdrStaticMetadataAndDolbyVisionConfig) {
   EXPECT_EQ(info.dolby_vision->base_layer_compatibility_id, 4);
 }
 
+struct RotationCase {
+  std::array<int32_t, 4> matrix;
+  uint8_t tkhd_version;
+  penumbra::VideoRotation rotation;
+};
+
+class Mp4DemuxerRotationTest : public ::testing::TestWithParam<RotationCase> {};
+
+TEST_P(Mp4DemuxerRotationTest, ReportsTheRotationOfTheTrackMatrix) {
+  TrackSpec video = AvcTrack(kVideoId, 1);
+  video.display_matrix = GetParam().matrix;
+  video.tkhd_version = GetParam().tkhd_version;
+  ProgressiveSpec spec;
+  spec.tracks = {video};
+  const Parsed parsed(BuildProgressive(spec), 17);
+
+  ASSERT_TRUE(parsed.result.status.ok()) << parsed.result.status;
+  ASSERT_EQ(parsed.output.streams.size(), 1U);
+  const auto& info =
+      std::get<penumbra::VideoInfo>(parsed.output.streams.front().format);
+  EXPECT_EQ(info.rotation, GetParam().rotation);
+  ProgressiveSpec upright_spec;
+  upright_spec.tracks = {AvcTrack(kVideoId, 1)};
+  const Parsed reference(BuildProgressive(upright_spec), 17);
+  ASSERT_EQ(reference.output.streams.size(), 1U);
+  const auto& unrotated =
+      std::get<penumbra::VideoInfo>(reference.output.streams.front().format);
+  EXPECT_EQ(info.display_width, unrotated.display_width);
+  EXPECT_EQ(info.display_height, unrotated.display_height);
+  EXPECT_EQ(info.coded_width, unrotated.coded_width);
+  EXPECT_EQ(info.coded_height, unrotated.coded_height);
+}
+
+constexpr int32_t kOne = 0x00010000;
+
+INSTANTIATE_TEST_SUITE_P(
+    TrackMatrices, Mp4DemuxerRotationTest,
+    ::testing::Values(RotationCase{.matrix = {kOne, 0, 0, kOne},
+                                   .tkhd_version = 0,
+                                   .rotation = penumbra::VideoRotation::kNone},
+                      RotationCase{.matrix = {0, kOne, -kOne, 0},
+                                   .tkhd_version = 0,
+                                   .rotation = penumbra::VideoRotation::k90},
+                      RotationCase{.matrix = {-kOne, 0, 0, -kOne},
+                                   .tkhd_version = 0,
+                                   .rotation = penumbra::VideoRotation::k180},
+                      RotationCase{.matrix = {0, -kOne, kOne, 0},
+                                   .tkhd_version = 0,
+                                   .rotation = penumbra::VideoRotation::k270},
+                      RotationCase{.matrix = {0, kOne, -kOne, 0},
+                                   .tkhd_version = 1,
+                                   .rotation = penumbra::VideoRotation::k90},
+                      RotationCase{.matrix = {0, 2 * kOne, -2 * kOne, 0},
+                                   .tkhd_version = 0,
+                                   .rotation = penumbra::VideoRotation::k90},
+                      RotationCase{.matrix = {-kOne, 0, 0, kOne},
+                                   .tkhd_version = 0,
+                                   .rotation = penumbra::VideoRotation::kNone},
+                      RotationCase{.matrix = {46341, 46341, -46341, 46341},
+                                   .tkhd_version = 0,
+                                   .rotation = penumbra::VideoRotation::kNone},
+                      RotationCase{.matrix = {0, 0, 0, 0},
+                                   .tkhd_version = 0,
+                                   .rotation = penumbra::VideoRotation::kNone}),
+    [](const ::testing::TestParamInfo<RotationCase>& info) {
+      return "Matrix" + std::to_string(info.index);
+    });
+
 TEST(Mp4DemuxerProgressiveTest, ParsesDolbyVisionProfilesAndLevels) {
   const std::array<std::array<uint8_t, 3>, 3> configurations = {
       std::array<uint8_t, 3>{5, 6, 0}, std::array<uint8_t, 3>{8, 1, 1},

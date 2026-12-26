@@ -6,6 +6,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -184,6 +185,22 @@ TEST(MatroskaGoldenFixtureTest, EveryCodecIsDescribed) {
   EXPECT_GT(output.streams[1].nal_length_size, 0U);
   EXPECT_EQ(output.streams[4].aac_framing, penumbra::AacFraming::kRaw);
   EXPECT_EQ(demuxer.Stats().skipped_tracks, 0U);
+}
+
+TEST(MatroskaGoldenFixtureTest, AProjectionRollWrittenByFfmpegIsARotation) {
+  const Bytes file = ReadFile("rotated_90.mkv");
+  RecordingOutput output;
+  MatroskaDemuxer demuxer(output);
+  ASSERT_TRUE(DriveBytes(demuxer, file, 4096).status.ok());
+  ASSERT_EQ(output.streams.size(), 1U);
+  const auto* video =
+      std::get_if<penumbra::VideoInfo>(&output.streams[0].format);
+  ASSERT_NE(video, nullptr);
+  EXPECT_EQ(video->rotation, penumbra::VideoRotation::k90);
+  EXPECT_EQ(video->display_width, 160);
+  EXPECT_EQ(video->display_height, 90);
+  EXPECT_EQ(penumbra::UprightWidth(*video), 90);
+  EXPECT_EQ(penumbra::UprightHeight(*video), 160);
 }
 
 TEST(MatroskaGoldenFixtureTest, OpusCodecDelayPutsThePresentationStartAtZero) {

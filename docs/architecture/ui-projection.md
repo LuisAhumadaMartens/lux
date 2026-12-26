@@ -71,7 +71,8 @@ public API.
   `videoWidth` and `videoHeight` stay possible later, built on the same state, and are recorded in
   `pending-decisions.md`.
 - **Size.** The display size is `VideoInfo::display_width` by `display_height`, which already include the sample
-  aspect ratio. A URL player reports the size its engine gives. Each is the value of the picture the viewer sees, and
+  aspect ratio, and are exchanged when `VideoInfo::rotation` is 90 or 270 degrees
+  ([video rotation](port-contract.md#video-rotation)), so `PictureGeometry::rotation_degrees` stays zero. A URL player reports the size its engine gives. Each is the value of the picture the viewer sees, and
   the machine fires `resize` when it changes, as HTML defines for `videoWidth` and `videoHeight`.
 - **Timing.** A stream's size comes from the configuration announced on a sample. The machine notes each change with
   the sample's presentation time and applies it when the playback position reaches that time, so a rendition that is

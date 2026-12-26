@@ -51,6 +51,11 @@ constexpr penumbra::TimeDelta kReplayMargin =
 constexpr penumbra::TimeDelta kReplayedTimeJitter =
     penumbra::TimeDelta::FromMilliseconds(1);
 
+std::int32_t TrackHeight(const penumbra::VideoInfo& format) {
+  const std::int32_t upright = penumbra::UprightHeight(format);
+  return upright > 0 ? upright : format.coded_height;
+}
+
 base::ErrorDetail ErrorFor(const absl::Status& status) {
   const auto attached = base::GetErrorDetail(status);
   if (attached.ok() && attached->has_value()) {
@@ -271,8 +276,7 @@ class ProgressiveSource::Impl final
            .label = {},
            .language = std::move(language),
            .selected = first,
-           .height = format->display_height > 0 ? format->display_height
-                                                : format->coded_height,
+           .height = TrackHeight(*format),
            .bitrate_bps = 0,
            .codec = stream.codec_string});
     } else {

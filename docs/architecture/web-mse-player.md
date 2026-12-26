@@ -157,6 +157,11 @@ is already ended, so a reopening by a removal cannot end the source a second tim
 - **Not carried.** Encrypted samples (`Unimplemented`), HDR mastering and light-level boxes, Dolby Vision
   configuration and audio trimming (`trim_start`, `trim_end`). Colour is written as an `nclx` `colr` box and a
   non-square pixel aspect ratio as `pasp`.
+- **Rotation.** `VideoInfo::rotation` is written as the matrix of the track header, with the translation that keeps
+  the turned picture in view. The track header and the sample entry keep the size of the stored picture. Whether
+  the picture is then turned depends on the browser: Chromium turns it and reports the upright size as `videoWidth`
+  and `videoHeight`, while WebKit ignores the matrix under MSE and draws the picture as stored (#2306). Firefox has
+  not been measured.
 
 ## Output conditions
 

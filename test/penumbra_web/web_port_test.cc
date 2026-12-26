@@ -137,7 +137,8 @@ StreamConfig VideoConfig(uint32_t id = 1) {
                                  .frame_rate = Rational::Of(30, 1),
                                  .color = {},
                                  .hdr_static_metadata = {},
-                                 .dolby_vision = std::nullopt};
+                                 .dolby_vision = std::nullopt,
+                                 .rotation = VideoRotation::kNone};
   config.output_mode = OutputMode::kTexture;
   return config;
 }

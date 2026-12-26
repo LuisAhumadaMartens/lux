@@ -1,6 +1,7 @@
 #ifndef TEST_UMBRA_DEMUX_MP4_BUILDER_H_
 #define TEST_UMBRA_DEMUX_MP4_BUILDER_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -85,6 +86,8 @@ struct TrackSpec {
   bool stz2 = false;
   std::map<size_t, Bytes> data_override;
   std::vector<Bytes> extra_video_boxes;
+  std::array<int32_t, 4> display_matrix = {0x00010000, 0, 0, 0x00010000};
+  uint8_t tkhd_version = 0;
 };
 
 struct ExpectedSample {

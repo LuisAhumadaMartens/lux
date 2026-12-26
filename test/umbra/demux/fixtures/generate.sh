@@ -102,6 +102,10 @@ abr_audio_flags=(-movflags +empty_moov+default_base_moof -frag_duration 2000000)
   "${bitexact[@]}" -movflags +faststart "$out/video_120fps.mp4"
 
 packager="${PACKAGER:-packager}"
+"$ffmpeg" "${quiet[@]}" -display_rotation 90 -noautorotate -f lavfi \
+  -i "testsrc=size=160x90:rate=25:duration=0.4,format=yuv420p" \
+  "${x264[@]}" "${bitexact[@]}" "$out/rotated_270.mp4"
+
 protection_dir="$(mktemp -d)"
 trap 'rm -rf "$protection_dir"' EXIT
 protection_key=(--enable_raw_key_encryption

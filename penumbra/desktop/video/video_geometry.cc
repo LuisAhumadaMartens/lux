@@ -9,6 +9,7 @@
 
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
+#include "penumbra/interface/stream_info.h"
 
 namespace penumbra::desktop {
 namespace {
@@ -147,6 +148,23 @@ PixelRect FitVideoInTarget(PixelSize frame_size, PixelSize target,
   return FitInside(
       area,
       ComputeDisplayAspect(frame_size, sample_aspect_ratio).value_or(fallback));
+}
+
+PictureShape OrientPicture(PixelSize frame_size, Rational sample_aspect_ratio,
+                           VideoRotation rotation) {
+  if (!SwapsAxes(rotation)) {
+    return PictureShape{.size = frame_size,
+                        .sample_aspect_ratio = sample_aspect_ratio};
+  }
+  const Rational turned =
+      sample_aspect_ratio.is_positive()
+          ? Rational::Create(sample_aspect_ratio.denominator(),
+                             sample_aspect_ratio.numerator())
+                .value_or(sample_aspect_ratio)
+          : sample_aspect_ratio;
+  return PictureShape{
+      .size = PixelSize{.width = frame_size.height, .height = frame_size.width},
+      .sample_aspect_ratio = turned};
 }
 
 PixelSize ScaleToPixels(PixelSize logical, float pixel_density) {

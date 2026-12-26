@@ -329,6 +329,7 @@ class GpuPresenter final : public WindowPresenter {
   PlaneTextures planes_;
   std::optional<BoundFrame> current_;
   Rational sample_aspect_ratio_ = Rational::Of(1, 1);
+  VideoRotation rotation_ = VideoRotation::kNone;
   std::optional<PixelRect> bounds_;
   VideoFit fit_ = VideoFit::kContain;
   TexturePtr offscreen_target_;

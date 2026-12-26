@@ -178,6 +178,106 @@ TEST(ConversionParamsTest, RejectsFormatsWithoutPlanes) {
           .has_value());
 }
 
+std::array<float, 2> SourceOf(const ConversionParams& params, float u,
+                              float v) {
+  return {
+      (params.source_u[0] * u) + (params.source_u[1] * v) + params.source_u[2],
+      (params.source_v[0] * u) + (params.source_v[1] * v) + params.source_v[2]};
+}
+
+TEST(ConversionParamsTest, AnUnrotatedPictureSamplesWhereItDraws) {
+  const auto params =
+      ComputeConversionParams(PixelFormat::kI420, ColorSpace{}, 64, 32);
+  ASSERT_TRUE(params.has_value());
+  EXPECT_EQ(SourceOf(*params, 0.0F, 0.0F), (std::array<float, 2>{0.0F, 0.0F}));
+  EXPECT_EQ(SourceOf(*params, 0.3F, 0.7F), (std::array<float, 2>{0.3F, 0.7F}));
+  EXPECT_EQ(SourceOf(ConversionParams{}, 0.3F, 0.7F),
+            (std::array<float, 2>{0.3F, 0.7F}));
+}
+
+TEST(ConversionParamsTest, ARotationTurnsTheSourceCornersClockwise) {
+  struct Corner {
+    float u;
+    float v;
+  };
+  struct Turn {
+    VideoRotation rotation;
+    Corner top_left;
+    Corner top_right;
+    Corner bottom_left;
+  };
+  for (const Turn& turn : {Turn{.rotation = VideoRotation::kNone,
+                                .top_left = {.u = 0.0F, .v = 0.0F},
+                                .top_right = {.u = 1.0F, .v = 0.0F},
+                                .bottom_left = {.u = 0.0F, .v = 1.0F}},
+                           Turn{.rotation = VideoRotation::k90,
+                                .top_left = {.u = 0.0F, .v = 1.0F},
+                                .top_right = {.u = 0.0F, .v = 0.0F},
+                                .bottom_left = {.u = 1.0F, .v = 1.0F}},
+                           Turn{.rotation = VideoRotation::k180,
+                                .top_left = {.u = 1.0F, .v = 1.0F},
+                                .top_right = {.u = 0.0F, .v = 1.0F},
+                                .bottom_left = {.u = 1.0F, .v = 0.0F}},
+                           Turn{.rotation = VideoRotation::k270,
+                                .top_left = {.u = 1.0F, .v = 0.0F},
+                                .top_right = {.u = 1.0F, .v = 1.0F},
+                                .bottom_left = {.u = 0.0F, .v = 0.0F}}}) {
+    SCOPED_TRACE(VideoRotationDegrees(turn.rotation));
+    const auto params = ComputeConversionParams(
+        PixelFormat::kNv12, ColorSpace{}, 64, 32, turn.rotation);
+    ASSERT_TRUE(params.has_value());
+    EXPECT_EQ(SourceOf(*params, 0.0F, 0.0F),
+              (std::array<float, 2>{turn.top_left.u, turn.top_left.v}));
+    EXPECT_EQ(SourceOf(*params, 1.0F, 0.0F),
+              (std::array<float, 2>{turn.top_right.u, turn.top_right.v}));
+    EXPECT_EQ(SourceOf(*params, 0.0F, 1.0F),
+              (std::array<float, 2>{turn.bottom_left.u, turn.bottom_left.v}));
+  }
+}
+
+TEST(OrientPictureTest, AQuarterTurnSwapsTheSizeAndInvertsTheSampleAspect) {
+  for (const VideoRotation rotation :
+       {VideoRotation::kNone, VideoRotation::k180}) {
+    const PictureShape shape =
+        OrientPicture(testing::Size(720, 576), Rational::Of(16, 15), rotation);
+    EXPECT_EQ(shape.size, testing::Size(720, 576));
+    EXPECT_EQ(shape.sample_aspect_ratio, Rational::Of(16, 15));
+  }
+  for (const VideoRotation rotation :
+       {VideoRotation::k90, VideoRotation::k270}) {
+    const PictureShape shape =
+        OrientPicture(testing::Size(720, 576), Rational::Of(16, 15), rotation);
+    EXPECT_EQ(shape.size, testing::Size(576, 720));
+    EXPECT_EQ(shape.sample_aspect_ratio, Rational::Of(15, 16));
+    const auto aspect =
+        ComputeDisplayAspect(shape.size, shape.sample_aspect_ratio);
+    ASSERT_TRUE(aspect.has_value());
+    EXPECT_EQ(aspect->numerator, 3);
+    EXPECT_EQ(aspect->denominator, 4);
+  }
+}
+
+TEST(OrientPictureTest, AnInvalidSampleAspectStaysInvalid) {
+  const PictureShape shape =
+      OrientPicture(testing::Size(160, 90), Rational(), VideoRotation::k90);
+  EXPECT_EQ(shape.size, testing::Size(90, 160));
+  EXPECT_FALSE(shape.sample_aspect_ratio.is_positive());
+  EXPECT_EQ(FitVideoInTarget(shape.size, testing::Size(320, 320),
+                             shape.sample_aspect_ratio, std::nullopt),
+            (testing::Rect(70, 0, 180, 320)));
+}
+
+TEST(OrientPictureTest, APortraitRecordingFillsAPortraitBox) {
+  const PictureShape shape = OrientPicture(
+      testing::Size(1920, 1080), Rational::Of(1, 1), VideoRotation::k90);
+  EXPECT_EQ(FitVideoInTarget(shape.size, testing::Size(1080, 1920),
+                             shape.sample_aspect_ratio, std::nullopt),
+            (testing::Rect(0, 0, 1080, 1920)));
+  EXPECT_EQ(FitVideoInTarget(shape.size, testing::Size(1920, 1080),
+                             shape.sample_aspect_ratio, std::nullopt),
+            (testing::Rect(656, 0, 608, 1080)));
+}
+
 TEST(DisplayAspectTest, AppliesSampleAspectRatio) {
   const auto pal =
       ComputeDisplayAspect(testing::Size(720, 576), Rational::Of(16, 15));

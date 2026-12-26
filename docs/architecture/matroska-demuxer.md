@@ -75,7 +75,10 @@ packet durations and trimming are exact.
 `codec_config` is the record as the container stores it, as for ISO-BMFF, except for VP8, which needs no record, and VP9, where Matroska has no
 `vpcC`, so the demuxer builds the same record an MP4 file carries. Vorbis and Theora retain their validated Xiph-laced headers for the decoder. Without a level in the `CodecPrivate` the VP9
 level comes from the picture size. Video dimensions, the sample aspect ratio from `DisplayWidth` and `DisplayHeight`,
-the colour description from `Colour` and the frame rate from `DefaultDuration` fill the `VideoInfo`.
+the colour description from `Colour` and the frame rate from `DefaultDuration` fill the `VideoInfo`. A rectangular
+`Projection` with no yaw and no pitch gives `VideoInfo::rotation` from its `ProjectionPoseRoll`: the roll turns the
+picture anticlockwise, so a roll of -90 is a rotation of 90 degrees ([video rotation](port-contract.md#video-rotation)).
+A roll that is not a quarter turn, another projection type or a malformed `Projection` leaves the picture unrotated.
 
 The two WebVTT mappings differ, and the player reads one layout. [Matroska](https://www.matroska.org/technical/subtitles.html)
 keeps only the cue text in the block, with the settings and then the identifier in the `BlockAdditional` whose
@@ -205,7 +208,7 @@ forward for the next four-byte level-one identifier. The scan is bounded to 16 M
 | `ebml_test` | Variable-length integers of every length, reserved all-ones values, header lengths, truncated and oversized elements, and the value readers. |
 | `mkv_block_test` | Block headers and Xiph, EBML and fixed lacing, including sizes that exceed the block, negative sizes and truncated lace headers. |
 | `mkv_demuxer_test` | Streams and codec descriptions, exact timestamps, key frames, `BlockGroup`, `DiscardPadding`, lacing through the whole demuxer, unknown-size clusters and segments, cues before and after the clusters, the two seeks to far cues, seeking with and without cues, `SeekPreRoll`, header stripping, skipped tracks, `DocType` checks, scale, a changed initialisation segment, `Reset` with bare clusters, resynchronisation, one-byte feeding, the step budget, and that every truncation and every corrupted byte gives samples or an error. |
-| `mkv_golden_test` | Generated clips (`test/umbra/demux/fixtures/generate_matroska.sh`, FFmpeg, bit-exact) compared with `ffprobe -show_packets`: a VP9 and Opus WebM file with cues, the same file with unknown-size clusters and no cues, and a Matroska file with H.264, HEVC, VP9, AV1, AAC, FLAC, MP3, AC-3, E-AC-3 and Opus. |
+| `mkv_golden_test` | Generated clips (`test/umbra/demux/fixtures/generate_matroska.sh`, FFmpeg, bit-exact) compared with `ffprobe -show_packets`: a VP9 and Opus WebM file with cues, the same file with unknown-size clusters and no cues, and a Matroska file with H.264, HEVC, VP9, AV1, AAC, FLAC, MP3, AC-3, E-AC-3 and Opus. A clip FFmpeg wrote with a `-90` degree display rotation is reported as a 90 degree clockwise rotation. |
 | `mkv_demuxer_fuzzer` | The whole demuxer under libFuzzer, with seeds that include unknown sizes, lacing, damaged data and a changed initialisation segment. |
 
 The golden files use `ffprobe` output formatted by `fixtures/make_golden.py`. The comparison covers the `pts` in

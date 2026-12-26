@@ -12,6 +12,8 @@ struct type_ConversionParams
     float4 matrix_row_blue;
     float4 chroma_transform;
     float4 layout_flags;
+    float4 source_u;
+    float4 source_v;
 };
 
 struct type_ToneMapParams
@@ -34,155 +36,156 @@ struct main0_in
 fragment main0_out main0(main0_in in [[stage_in]], constant type_ConversionParams& ConversionParams [[buffer(0)]], constant type_ToneMapParams& ToneMapParams [[buffer(1)]], texture2d<float> luma_plane [[texture(0)]], texture2d<float> first_chroma_plane [[texture(1)]], texture2d<float> second_chroma_plane [[texture(2)]], sampler luma_sampler [[sampler(0)]], sampler first_chroma_sampler [[sampler(1)]], sampler second_chroma_sampler [[sampler(2)]])
 {
     main0_out out = {};
-    float4 _440;
+    float4 _457;
     do
     {
-        float2 _107 = (in.in_var_TEXCOORD0 * ConversionParams.chroma_transform.xy) + ConversionParams.chroma_transform.zw;
-        float4 _111 = luma_plane.sample(luma_sampler, in.in_var_TEXCOORD0);
-        float4 _116 = first_chroma_plane.sample(first_chroma_sampler, _107);
-        float4 _120 = second_chroma_plane.sample(second_chroma_sampler, _107);
-        float3 _135 = (float3(_111.x, _116.x, mix(_120.x, _116.y, ConversionParams.layout_flags.x)) * ConversionParams.scale.xyz) + ConversionParams.bias0.xyz;
-        float3 _149 = fast::clamp(float3(dot(ConversionParams.matrix_row_red.xyz, _135), dot(ConversionParams.matrix_row_green.xyz, _135), dot(ConversionParams.matrix_row_blue.xyz, _135)), float3(0.0), float3(1.0));
-        float3 _190;
+        float2 _118 = float2(dot(ConversionParams.source_u.xy, in.in_var_TEXCOORD0) + ConversionParams.source_u.z, dot(ConversionParams.source_v.xy, in.in_var_TEXCOORD0) + ConversionParams.source_v.z);
+        float2 _124 = (_118 * ConversionParams.chroma_transform.xy) + ConversionParams.chroma_transform.zw;
+        float4 _128 = luma_plane.sample(luma_sampler, _118);
+        float4 _133 = first_chroma_plane.sample(first_chroma_sampler, _124);
+        float4 _137 = second_chroma_plane.sample(second_chroma_sampler, _124);
+        float3 _152 = (float3(_128.x, _133.x, mix(_137.x, _133.y, ConversionParams.layout_flags.x)) * ConversionParams.scale.xyz) + ConversionParams.bias0.xyz;
+        float3 _166 = fast::clamp(float3(dot(ConversionParams.matrix_row_red.xyz, _152), dot(ConversionParams.matrix_row_green.xyz, _152), dot(ConversionParams.matrix_row_blue.xyz, _152)), float3(0.0), float3(1.0));
+        float3 _207;
         if (ToneMapParams.mode.x > 1.5)
         {
-            float3 _180;
+            float3 _197;
             do
             {
-                float3 _158 = fast::clamp(_149, float3(0.0), float3(1.0));
-                float3 _167 = mix((exp((_158 - float3(0.559910714626312255859375)) * float3(5.591816425323486328125)) + float3(0.28466892242431640625)) * float3(0.083333335816860198974609375), (_158 * _158) * float3(0.3333333432674407958984375), step(_158, float3(0.5)));
-                float _168 = dot(float3(0.2626999914646148681640625, 0.677999973297119140625, 0.0593000017106533050537109375), _167);
-                if (_168 <= 0.0)
+                float3 _175 = fast::clamp(_166, float3(0.0), float3(1.0));
+                float3 _184 = mix((exp((_175 - float3(0.559910714626312255859375)) * float3(5.591816425323486328125)) + float3(0.28466892242431640625)) * float3(0.083333335816860198974609375), (_175 * _175) * float3(0.3333333432674407958984375), step(_175, float3(0.5)));
+                float _185 = dot(float3(0.2626999914646148681640625, 0.677999973297119140625, 0.0593000017106533050537109375), _184);
+                if (_185 <= 0.0)
                 {
-                    _180 = float3(0.0);
+                    _197 = float3(0.0);
                     break;
                 }
-                _180 = _167 * (ToneMapParams.curve.y * powr(_168, ToneMapParams.curve.z - 1.0));
+                _197 = _184 * (ToneMapParams.curve.y * powr(_185, ToneMapParams.curve.z - 1.0));
                 break;
             } while(false);
-            _190 = _180;
+            _207 = _197;
         }
         else
         {
-            float3 _182 = powr(fast::clamp(_149, float3(0.0), float3(1.0)), float3(0.0126833133399486541748046875));
-            _190 = powr(precise::max(_182 - float3(0.8359375), float3(0.0)) / (float3(18.8515625) - (_182 * 18.6875)), float3(6.277394771575927734375)) * 10000.0;
+            float3 _199 = powr(fast::clamp(_166, float3(0.0), float3(1.0)), float3(0.0126833133399486541748046875));
+            _207 = powr(precise::max(_199 - float3(0.8359375), float3(0.0)) / (float3(18.8515625) - (_199 * 18.6875)), float3(6.277394771575927734375)) * 10000.0;
         }
         if (ToneMapParams.mode.y > 3.5)
         {
-            _440 = float4(_190, 1.0);
+            _457 = float4(_207, 1.0);
             break;
         }
         if (ToneMapParams.mode.y > 2.5)
         {
-            float3 _203 = _190 * float3x3(float3(1.66049098968505859375, -0.58764111995697021484375, -0.072849862277507781982421875), float3(-0.124550469219684600830078125, 1.13289988040924072265625, -0.008349419571459293365478515625), float3(-0.01815075986087322235107421875, -0.100578896701335906982421875, 1.11872971057891845703125));
-            float _208 = precise::max(_203.x, precise::max(_203.y, _203.z));
-            float3 _290;
-            if (_208 > 0.0)
+            float3 _220 = _207 * float3x3(float3(1.66049098968505859375, -0.58764111995697021484375, -0.072849862277507781982421875), float3(-0.124550469219684600830078125, 1.13289988040924072265625, -0.008349419571459293365478515625), float3(-0.01815075986087322235107421875, -0.100578896701335906982421875, 1.11872971057891845703125));
+            float _225 = precise::max(_220.x, precise::max(_220.y, _220.z));
+            float3 _307;
+            if (_225 > 0.0)
             {
-                float _287;
+                float _304;
                 do
                 {
                     if (ToneMapParams.mode.w < 0.5)
                     {
-                        _287 = fast::clamp(_208, 0.0, ToneMapParams.mode.z);
+                        _304 = fast::clamp(_225, 0.0, ToneMapParams.mode.z);
                         break;
                     }
-                    float _234 = powr(fast::clamp(_208 * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
-                    float _243 = fast::clamp((powr((0.8359375 + (18.8515625 * _234)) / (1.0 + (18.6875 * _234)), 78.84375) - ToneMapParams.eetf.x) / ToneMapParams.eetf.y, 0.0, 1.0);
-                    float _266;
-                    if (_243 >= ToneMapParams.curve.x)
+                    float _251 = powr(fast::clamp(_225 * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
+                    float _260 = fast::clamp((powr((0.8359375 + (18.8515625 * _251)) / (1.0 + (18.6875 * _251)), 78.84375) - ToneMapParams.eetf.x) / ToneMapParams.eetf.y, 0.0, 1.0);
+                    float _283;
+                    if (_260 >= ToneMapParams.curve.x)
                     {
-                        float _248 = 1.0 - ToneMapParams.curve.x;
-                        float _249 = (_243 - ToneMapParams.curve.x) / _248;
-                        float _250 = _249 * _249;
-                        float _251 = _250 * _249;
-                        float _253 = 3.0 * _250;
-                        _266 = (((((2.0 * _251) - _253) + 1.0) * ToneMapParams.curve.x) + (((_251 - (2.0 * _250)) + _249) * _248)) + ((((-2.0) * _251) + _253) * ToneMapParams.eetf.z);
+                        float _265 = 1.0 - ToneMapParams.curve.x;
+                        float _266 = (_260 - ToneMapParams.curve.x) / _265;
+                        float _267 = _266 * _266;
+                        float _268 = _267 * _266;
+                        float _270 = 3.0 * _267;
+                        _283 = (((((2.0 * _268) - _270) + 1.0) * ToneMapParams.curve.x) + (((_268 - (2.0 * _267)) + _266) * _265)) + ((((-2.0) * _268) + _270) * ToneMapParams.eetf.z);
                     }
                     else
                     {
-                        _266 = _243;
+                        _283 = _260;
                     }
-                    float _267 = 1.0 - _266;
-                    float3 _277 = powr(fast::clamp(float3(((_266 + ((((ToneMapParams.eetf.w * _267) * _267) * _267) * _267)) * ToneMapParams.eetf.y) + ToneMapParams.eetf.x, 0.0, 0.0), float3(0.0), float3(1.0)), float3(0.0126833133399486541748046875));
-                    _287 = precise::min((powr(precise::max(_277 - float3(0.8359375), float3(0.0)) / (float3(18.8515625) - (_277 * 18.6875)), float3(6.277394771575927734375)) * 10000.0).x, ToneMapParams.mode.z);
+                    float _284 = 1.0 - _283;
+                    float3 _294 = powr(fast::clamp(float3(((_283 + ((((ToneMapParams.eetf.w * _284) * _284) * _284) * _284)) * ToneMapParams.eetf.y) + ToneMapParams.eetf.x, 0.0, 0.0), float3(0.0), float3(1.0)), float3(0.0126833133399486541748046875));
+                    _304 = precise::min((powr(precise::max(_294 - float3(0.8359375), float3(0.0)) / (float3(18.8515625) - (_294 * 18.6875)), float3(6.277394771575927734375)) * 10000.0).x, ToneMapParams.mode.z);
                     break;
                 } while(false);
-                _290 = _203 * (_287 / _208);
+                _307 = _220 * (_304 / _225);
             }
             else
             {
-                _290 = _203;
+                _307 = _220;
             }
-            _440 = float4(_290 * ToneMapParams.curve.w, 1.0);
+            _457 = float4(_307 * ToneMapParams.curve.w, 1.0);
             break;
         }
         if (ToneMapParams.mode.y > 1.5)
         {
-            float _304 = powr(fast::clamp(_190.x * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
-            float _314 = powr(fast::clamp(_190.y * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
-            float _324 = powr(fast::clamp(_190.z * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
-            _440 = float4(powr((0.8359375 + (18.8515625 * _304)) / (1.0 + (18.6875 * _304)), 78.84375), powr((0.8359375 + (18.8515625 * _314)) / (1.0 + (18.6875 * _314)), 78.84375), powr((0.8359375 + (18.8515625 * _324)) / (1.0 + (18.6875 * _324)), 78.84375), 1.0);
+            float _321 = powr(fast::clamp(_207.x * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
+            float _331 = powr(fast::clamp(_207.y * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
+            float _341 = powr(fast::clamp(_207.z * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
+            _457 = float4(powr((0.8359375 + (18.8515625 * _321)) / (1.0 + (18.6875 * _321)), 78.84375), powr((0.8359375 + (18.8515625 * _331)) / (1.0 + (18.6875 * _331)), 78.84375), powr((0.8359375 + (18.8515625 * _341)) / (1.0 + (18.6875 * _341)), 78.84375), 1.0);
             break;
         }
-        float3 _333 = precise::max(_190 * float3x3(float3(1.66049098968505859375, -0.58764111995697021484375, -0.072849862277507781982421875), float3(-0.124550469219684600830078125, 1.13289988040924072265625, -0.008349419571459293365478515625), float3(-0.01815075986087322235107421875, -0.100578896701335906982421875, 1.11872971057891845703125)), float3(0.0));
-        float _338 = precise::max(_333.x, precise::max(_333.y, _333.z));
-        bool _345;
-        if ((isunordered(_338, 0.0) || _338 > 0.0))
+        float3 _350 = precise::max(_207 * float3x3(float3(1.66049098968505859375, -0.58764111995697021484375, -0.072849862277507781982421875), float3(-0.124550469219684600830078125, 1.13289988040924072265625, -0.008349419571459293365478515625), float3(-0.01815075986087322235107421875, -0.100578896701335906982421875, 1.11872971057891845703125)), float3(0.0));
+        float _355 = precise::max(_350.x, precise::max(_350.y, _350.z));
+        bool _362;
+        if ((isunordered(_355, 0.0) || _355 > 0.0))
         {
-            _345 = ToneMapParams.mode.z <= 0.0;
+            _362 = ToneMapParams.mode.z <= 0.0;
         }
         else
         {
-            _345 = true;
+            _362 = true;
         }
-        if (_345)
+        if (_362)
         {
-            _440 = float4(0.0, 0.0, 0.0, 1.0);
+            _457 = float4(0.0, 0.0, 0.0, 1.0);
             break;
         }
-        float _427;
+        float _444;
         if (ToneMapParams.mode.y > 0.5)
         {
-            _427 = precise::min(_338, ToneMapParams.mode.z);
+            _444 = precise::min(_355, ToneMapParams.mode.z);
         }
         else
         {
-            float _426;
+            float _443;
             do
             {
                 if (ToneMapParams.mode.w < 0.5)
                 {
-                    _426 = fast::clamp(_338, 0.0, ToneMapParams.mode.z);
+                    _443 = fast::clamp(_355, 0.0, ToneMapParams.mode.z);
                     break;
                 }
-                float _373 = powr(fast::clamp(_338 * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
-                float _382 = fast::clamp((powr((0.8359375 + (18.8515625 * _373)) / (1.0 + (18.6875 * _373)), 78.84375) - ToneMapParams.eetf.x) / ToneMapParams.eetf.y, 0.0, 1.0);
-                float _405;
-                if (_382 >= ToneMapParams.curve.x)
+                float _390 = powr(fast::clamp(_355 * 9.9999997473787516355514526367188e-05, 0.0, 1.0), 0.1593017578125);
+                float _399 = fast::clamp((powr((0.8359375 + (18.8515625 * _390)) / (1.0 + (18.6875 * _390)), 78.84375) - ToneMapParams.eetf.x) / ToneMapParams.eetf.y, 0.0, 1.0);
+                float _422;
+                if (_399 >= ToneMapParams.curve.x)
                 {
-                    float _387 = 1.0 - ToneMapParams.curve.x;
-                    float _388 = (_382 - ToneMapParams.curve.x) / _387;
-                    float _389 = _388 * _388;
-                    float _390 = _389 * _388;
-                    float _392 = 3.0 * _389;
-                    _405 = (((((2.0 * _390) - _392) + 1.0) * ToneMapParams.curve.x) + (((_390 - (2.0 * _389)) + _388) * _387)) + ((((-2.0) * _390) + _392) * ToneMapParams.eetf.z);
+                    float _404 = 1.0 - ToneMapParams.curve.x;
+                    float _405 = (_399 - ToneMapParams.curve.x) / _404;
+                    float _406 = _405 * _405;
+                    float _407 = _406 * _405;
+                    float _409 = 3.0 * _406;
+                    _422 = (((((2.0 * _407) - _409) + 1.0) * ToneMapParams.curve.x) + (((_407 - (2.0 * _406)) + _405) * _404)) + ((((-2.0) * _407) + _409) * ToneMapParams.eetf.z);
                 }
                 else
                 {
-                    _405 = _382;
+                    _422 = _399;
                 }
-                float _406 = 1.0 - _405;
-                float3 _416 = powr(fast::clamp(float3(((_405 + ((((ToneMapParams.eetf.w * _406) * _406) * _406) * _406)) * ToneMapParams.eetf.y) + ToneMapParams.eetf.x, 0.0, 0.0), float3(0.0), float3(1.0)), float3(0.0126833133399486541748046875));
-                _426 = precise::min((powr(precise::max(_416 - float3(0.8359375), float3(0.0)) / (float3(18.8515625) - (_416 * 18.6875)), float3(6.277394771575927734375)) * 10000.0).x, ToneMapParams.mode.z);
+                float _423 = 1.0 - _422;
+                float3 _433 = powr(fast::clamp(float3(((_422 + ((((ToneMapParams.eetf.w * _423) * _423) * _423) * _423)) * ToneMapParams.eetf.y) + ToneMapParams.eetf.x, 0.0, 0.0), float3(0.0), float3(1.0)), float3(0.0126833133399486541748046875));
+                _443 = precise::min((powr(precise::max(_433 - float3(0.8359375), float3(0.0)) / (float3(18.8515625) - (_433 * 18.6875)), float3(6.277394771575927734375)) * 10000.0).x, ToneMapParams.mode.z);
                 break;
             } while(false);
-            _427 = _426;
+            _444 = _443;
         }
-        _440 = float4(powr(fast::clamp(_333 * ((_427 / _338) / ToneMapParams.mode.z), float3(0.0), float3(1.0)), float3(ToneMapParams.curve.w)), 1.0);
+        _457 = float4(powr(fast::clamp(_350 * ((_444 / _355) / ToneMapParams.mode.z), float3(0.0), float3(1.0)), float3(ToneMapParams.curve.w)), 1.0);
         break;
     } while(false);
-    out.out_var_SV_Target0 = _440;
+    out.out_var_SV_Target0 = _457;
     return out;
 }
 

@@ -163,6 +163,29 @@ TEST_P(AmbientGoldenTest, TheLetterboxFadesFromSolidToTheCroppedPicture) {
   ExpectNear(At(60, kPictureRow), 255, 255, 0, "the picture is on top");
 }
 
+TEST_P(AmbientGoldenTest, ARotatedPictureFillsThePillarboxWithItsUprightCrop) {
+  const TestFrame frame =
+      testing::MakeColourBarFrame(PixelFormat::kI420, kFrameWidth, kFrameHeight,
+                                  Bt709(), MatrixStandard::kBt709);
+  const auto present = [this](const TestFrame* next) {
+    PresentRequest request;
+    request.frame = next == nullptr ? nullptr : &next->Frame();
+    request.rotation = VideoRotation::k90;
+    request.fill = {.mode = VideoFillMode::kAmbient, .colour = kFill};
+    request.source = 1;
+    ASSERT_TRUE(presenter_->Get().Present(request).ok());
+  };
+  present(&frame);
+  Advance(kAmbientFadeInNs);
+  present(nullptr);
+  Advance(kAmbientFadeInNs);
+  present(nullptr);
+  ExpectNear(At(20, kLetterboxRow), 0, 255, 0, "green beside the top");
+  ExpectNear(At(300, kBoxHeight - kLetterboxRow), 255, 0, 255,
+             "magenta beside the bottom");
+  ExpectNear(At(160, 30), 255, 255, 0, "the picture is on top");
+}
+
 TEST_P(AmbientGoldenTest, AnExtendedRangeTargetShowsTheSameFill) {
   constexpr double kTolerance = 3.0 / 255.0;
   OffscreenOptions options;

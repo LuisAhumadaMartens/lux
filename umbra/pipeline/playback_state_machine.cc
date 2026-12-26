@@ -1812,8 +1812,8 @@ void PlaybackStateMachine::NotePictureChanges(
                               penumbra::Rounding::kNearest)
             .value_or(penumbra::MediaTime::Unknown());
     pending_sizes_.push_back({.from = from,
-                              .width = info->display_width,
-                              .height = info->display_height});
+                              .width = penumbra::UprightWidth(*info),
+                              .height = penumbra::UprightHeight(*info)});
   }
   for (const SampleRenditionChange& change : changes) {
     pending_periods_.push_back({.from = change.time,
@@ -1876,7 +1876,8 @@ void PlaybackStateMachine::RestorePictureFromStore() {
       continue;
     }
     if (const auto* info = std::get_if<penumbra::VideoInfo>(&next->format)) {
-      SetPicture(info->display_width, info->display_height, picture_->period);
+      SetPicture(penumbra::UprightWidth(*info), penumbra::UprightHeight(*info),
+                 picture_->period);
       return;
     }
   }
@@ -1889,8 +1890,8 @@ void PlaybackStateMachine::InitPicture() {
     const auto* info = std::get_if<penumbra::VideoInfo>(&stream.info.format);
     if (info != nullptr && info->display_width > 0 &&
         info->display_height > 0) {
-      picture_ = PictureInfo{.display_width = info->display_width,
-                             .display_height = info->display_height,
+      picture_ = PictureInfo{.display_width = penumbra::UprightWidth(*info),
+                             .display_height = penumbra::UprightHeight(*info),
                              .period = 0};
       return;
     }

@@ -216,8 +216,40 @@ Compatibility identifier for the base layer.
 \fn constexpr bool penumbra::DolbyVisionConfig::operator==(const DolbyVisionConfig&, const DolbyVisionConfig&)
 Compares every field.
 
+\enum penumbra::VideoRotation
+Clockwise quarter turn that a container asks for when it stores the picture on its side. A video sink turns the
+decoded picture by it when it draws.
+
+\var penumbra::VideoRotation::kNone
+The picture is drawn as decoded.
+
+\var penumbra::VideoRotation::k90
+The picture is turned 90 degrees clockwise, so the top edge of a frame lies on the right.
+
+\var penumbra::VideoRotation::k180
+The picture is turned upside down.
+
+\var penumbra::VideoRotation::k270
+The picture is turned 270 degrees clockwise, so the top edge of a frame lies on the left.
+
+\fn constexpr bool penumbra::SwapsAxes(VideoRotation rotation)
+Returns whether `rotation` exchanges the width and the height of the picture, as 90 and 270 degrees do.
+
+\fn constexpr int32_t penumbra::VideoRotationDegrees(VideoRotation rotation)
+Returns the clockwise angle of `rotation` in degrees: 0, 90, 180 or 270.
+
+\fn constexpr std::optional<VideoRotation> penumbra::VideoRotationFromDegrees(int64_t clockwise_degrees)
+Returns the rotation for a clockwise angle in degrees. Any multiple of 90 is accepted, negative or beyond a full
+turn; another angle gives no value.
+
+\fn constexpr VideoRotation penumbra::VideoRotationFromDisplayMatrix(int32_t a, int32_t b, int32_t c, int32_t d)
+Returns the rotation of an ISO BMFF or QuickTime display matrix from its terms `a`, `b`, `c` and `d`, the first two
+of the first row and of the second row. The scale of the matrix does not matter. A mirrored or sheared matrix, or one
+turned by an angle that is not a quarter turn, gives kNone.
+
 \struct penumbra::VideoInfo
-Geometry, frame rate and colour of a video track.
+Geometry, frame rate and colour of a video track. The sizes and the sample aspect ratio describe the picture as
+decoded, before `rotation`.
 
 \var int32_t penumbra::VideoInfo::coded_width
 Width of the coded picture in pixels.
@@ -226,10 +258,10 @@ Width of the coded picture in pixels.
 Height of the coded picture in pixels.
 
 \var int32_t penumbra::VideoInfo::display_width
-Width of the displayed picture in pixels.
+Width of the displayed picture in pixels, before `rotation`.
 
 \var int32_t penumbra::VideoInfo::display_height
-Height of the displayed picture in pixels.
+Height of the displayed picture in pixels, before `rotation`.
 
 \var Rational penumbra::VideoInfo::sample_aspect_ratio
 Sample aspect ratio; `1/1` by default.
@@ -245,6 +277,17 @@ HDR static metadata; each component remains absent when the source does not prov
 
 \var std::optional<DolbyVisionConfig> penumbra::VideoInfo::dolby_vision
 Dolby Vision configuration, when the sample entry contains `dvcC` or `dvvC`.
+
+\var VideoRotation penumbra::VideoInfo::rotation
+Rotation that the container asks for; kNone by default.
+
+\fn constexpr int32_t penumbra::UprightWidth(const VideoInfo& info)
+Returns the width of the picture once it is turned by `info.rotation`: the display height for 90 and 270 degrees,
+otherwise the display width.
+
+\fn constexpr int32_t penumbra::UprightHeight(const VideoInfo& info)
+Returns the height of the picture once it is turned by `info.rotation`: the display width for 90 and 270 degrees,
+otherwise the display height.
 
 \struct penumbra::AudioInfo
 Sample rate, channels and sample format of an audio track.

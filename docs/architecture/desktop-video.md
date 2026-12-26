@@ -12,9 +12,9 @@ presenter interface, the YUV conversion shaders, the geometry, the timing hooks 
 |------|----------|
 | `penumbra/desktop/internal_include/penumbra/desktop/video/presenter.h` | The presenter interface: `Presenter`, `PresentRequest`, `PresenterStats`, `PresenterCapabilities`, `PresenterObserver`, `RefreshRate`, `GpuSurfaceHandle`. It has no SDL types. |
 | `.../gpu_presenter.h`, `video/gpu_presenter.cc` | `GpuPresenter`, the SDL_GPU implementation, with the resource counters used by the leak tests. |
-| `.../color_conversion.h` | `ComputeConversionParams`: matrix, range, bit depth and chroma siting as the shader's uniform block. |
+| `.../color_conversion.h` | `ComputeConversionParams`: matrix, range, bit depth, chroma siting and rotation as the shader's uniform block. |
 | `.../plane_layout.h` | Plane textures of each CPU format (I420, NV12, P010). |
-| `.../video_geometry.h` | Display aspect ratio from the sample aspect ratio, letterboxing and pixel density. |
+| `.../video_geometry.h` | Display aspect ratio from the sample aspect ratio, the upright shape of a rotated picture, letterboxing and pixel density. |
 | `.../video_sink.h` | `DesktopVideoSink`, the `VideoSink` implementation that pulls `TakeDueFrame` once per refresh. |
 | `.../sdl_session.h` | RAII for SDL's video subsystem and the window. |
 | `video/shaders/*.hlsl` | HLSL sources. |
@@ -24,7 +24,7 @@ presenter interface, the YUV conversion shaders, the geometry, the timing hooks 
 
 `Presenter` is the interface a native Metal or Vulkan presenter would replace. It accepts, for each refresh, a
 `PresentRequest` with an optional new frame (CPU planes or a `PixelFormat::kOpaque` GPU surface), the sample aspect
-ratio and the bounds inside the target. A request without a frame repeats the last frame. It reports the display's
+ratio, the [rotation](#rotation) and the bounds inside the target. A request without a frame repeats the last frame. It reports the display's
 refresh rate, a `PresenterStats` snapshot, its capabilities and, through `PresenterObserver`, refresh-rate changes
 and a `PresentRecord` for every refresh.
 
@@ -165,6 +165,23 @@ presenters clear the target to `fill.colour` at the start of the video pass, in 
 so the letterbox of `kContain` and the pillars of a narrow box show the colour and a frame that covers the box
 overwrites it. Both the SDL_GPU and the Metal presenter honour the alpha of the colour on an offscreen target.
 `kAmbient` draws [ambient fill](#ambient-fill) over that colour.
+
+### Rotation
+
+`PresentRequest::rotation` is the `VideoRotation` of the stream, which `DesktopVideoSink` copies from
+`VideoSink::SetVideoInfo` into every request ([video rotation](port-contract.md#video-rotation)). Frames arrive as
+decoded, and both presenters turn them when they draw, in two steps:
+
+- `OrientPicture` gives the upright shape of the frame: for 90 and 270 degrees the width and height are exchanged
+  and the sample aspect ratio is inverted. Every placement takes that shape: `PlaceVideoInTarget`, the reported
+  video rectangle, and the box and the sample of the ambient fill. The fits and the fill therefore treat a rotated
+  picture exactly as they treat an upright one of the same shape.
+- `ComputeConversionParams` writes the turn into the uniform block as `source_u` and `source_v`. Each holds the two
+  factors and the offset that give one texture coordinate of the frame from the coordinate inside the picture
+  rectangle, and `yuv_to_rgb.frag` and `yuv_tone_map.frag` sample the planes there. Without a rotation the rows are
+  the identity and the sampled coordinate is bit for bit the interpolated one, so an upright picture is unchanged.
+
+The turn costs no extra pass and no copy, and it applies to uploaded planes and to imported surfaces alike.
 Every presenter declares `PresenterCapabilities::frame_sampling`, which is `kEveryFrame` because each one composites
 the picture itself, and `DesktopVideoSink::GetFrameSampling` returns it.
 With a window, the pixel size comes from the swapchain texture, so HiDPI follows the window's pixel density.
@@ -370,7 +387,7 @@ lavapipe (`mesa-vulkan-drivers`, `libvulkan1`) because CI has no GPU.
 | `penumbra_desktop_video_test` | Matrix, range and siting maths, plane layouts, display aspect ratio, letterboxing, the placement of a picture under each fit, pixel density. No GPU. |
 | `penumbra_desktop_tone_mapping_test` | PQ and HLG curves, the BT.2020 and BT.709 matrices, output selection, the BT.2390 EETF, the HDR10, extended-linear and sRGB encodings and the tone-mapping shader's parameters. No GPU. |
 | `penumbra_desktop_ambient_fill_test` | The working-size formula, the sample placement, the fade and sampling schedule, each fallback condition, a protected load between clear ones and late frames, with a fake clock, the filter pass plan, and the plan of a registered effect: its single final pass, the blur it may ask for, its parameter slots and each case that keeps the fallback. No GPU. |
-| `penumbra_desktop_golden_test` (label `golden`) | Colour bars in BT.601 and BT.709, limited and full range, in I420, NV12 and P010, within +/-4 of the reference RGB. Detailed frames against an independent double-precision CPU reference (max error 4, mean error 1). Chroma siting, anamorphic display aspect ratio, letterboxing, bounds, a 4:3 and a 21:9 picture in a 16:9 box under each fit against an independent placement, the visible rectangle recorded for each fit, scaling filter, opaque surfaces, counters, observer records. A 200-step resize and pixel-density stress test with resource counters. PQ and HLG bars in P010 against `ToneMapToSdr` (within +/-3), `MaxCLL` darkening the tone map, and SDR frames keeping the SDR conversion. On an offscreen HDR10 target: PQ and HLG bars against `EncodeHdr10` (within +/-3 after the 10-bit values are scaled to 8 bits), `HdrOutputMode::kSdr` still tone-mapping, an SDR frame returning the target to SDR, and overlay colours at the reference white, with the same overlay unchanged on an SDR target. On an offscreen half-float target: PQ and HLG bars against `EncodeExtendedLinear` at SDR white levels of 1.0 and 2.5, with no headroom and with a headroom of 2 under the EETF and clipping (within 1% plus 0.005), highlights held under the headroom's peak while the reference white stays put, HDR10 preferred when both are offered, `HdrOutputMode::kSdr` still tone-mapping, overlay colours at the SDR white level, and the 8-bit readback clamping. Ambient fill on every backend: the fade from the solid colour to the cropped picture, the cross-fade, a protected load, a condition and the release of its images, and on the HDR10 and half-float targets a fill no brighter than reference white. The ambient filter shader on every backend against each vector in `test/fixtures/video_filter_vectors.json`, a blurred edge, a translucent result over the fill colour, and a stack changed while paused. A registered effect on every backend: the sample effect in place of its fallback, the fallback without a registration, with a parameter the effect does not declare and with a shader that does not build, the declared parameter slots, the extent and the fill colour in the shader, the blur only for an effect that asks for it, and a registration made while paused. On macOS the native Metal presenter renders the same PQ and HLG bars, uploaded and as imported CoreVideo buffers, against `ToneMapToSdr` and within +/-1 of the SDL_GPU presenter. |
+| `penumbra_desktop_golden_test` (label `golden`) | Colour bars in BT.601 and BT.709, limited and full range, in I420, NV12 and P010, within +/-4 of the reference RGB. Detailed frames against an independent double-precision CPU reference (max error 4, mean error 1). Chroma siting, anamorphic display aspect ratio, letterboxing, bounds, each quarter turn of a four-colour frame with its recorded rectangle, a rotated anamorphic clip under contain and cover, a rotated PQ frame against the upright one, the ambient fill beside a rotated picture, a 4:3 and a 21:9 picture in a 16:9 box under each fit against an independent placement, the visible rectangle recorded for each fit, scaling filter, opaque surfaces, counters, observer records. A 200-step resize and pixel-density stress test with resource counters. PQ and HLG bars in P010 against `ToneMapToSdr` (within +/-3), `MaxCLL` darkening the tone map, and SDR frames keeping the SDR conversion. On an offscreen HDR10 target: PQ and HLG bars against `EncodeHdr10` (within +/-3 after the 10-bit values are scaled to 8 bits), `HdrOutputMode::kSdr` still tone-mapping, an SDR frame returning the target to SDR, and overlay colours at the reference white, with the same overlay unchanged on an SDR target. On an offscreen half-float target: PQ and HLG bars against `EncodeExtendedLinear` at SDR white levels of 1.0 and 2.5, with no headroom and with a headroom of 2 under the EETF and clipping (within 1% plus 0.005), highlights held under the headroom's peak while the reference white stays put, HDR10 preferred when both are offered, `HdrOutputMode::kSdr` still tone-mapping, overlay colours at the SDR white level, and the 8-bit readback clamping. Ambient fill on every backend: the fade from the solid colour to the cropped picture, the cross-fade, a protected load, a condition and the release of its images, and on the HDR10 and half-float targets a fill no brighter than reference white. The ambient filter shader on every backend against each vector in `test/fixtures/video_filter_vectors.json`, a blurred edge, a translucent result over the fill colour, and a stack changed while paused. A registered effect on every backend: the sample effect in place of its fallback, the fallback without a registration, with a parameter the effect does not declare and with a shader that does not build, the declared parameter slots, the extent and the fill colour in the shader, the blur only for an effect that asks for it, and a registration made while paused. On macOS the native Metal presenter renders the same PQ and HLG bars, uploaded and as imported CoreVideo buffers, against `ToneMapToSdr` and within +/-1 of the SDL_GPU presenter. |
 | `shader_generator.unit`, `shader_outputs_match_sources` | The generator, and the drift check on `x64-linux`. |
 
 The GPU tests run through the same SDL_GPU code path on Metal (macOS) and on lavapipe (Linux, selected through SDL's

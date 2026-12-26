@@ -2677,6 +2677,51 @@ TEST_F(MachineTest, ABufferedSeekRestoresThePictureOfTheReadAheadSamples) {
                 .display_width = 640, .display_height = 360, .period = 0}));
 }
 
+TEST_F(MachineTest, ARotatedPictureIsReportedUpright) {
+  Create();
+  Load();
+  source_->Hold();
+  Open();
+  penumbra::StreamInfo turned_info = VideoStream().info;
+  std::get<penumbra::VideoInfo>(turned_info.format).rotation =
+      penumbra::VideoRotation::k90;
+  Inject(kVideoTrack, 0, "KKK", nullptr);
+  Inject(kAudioTrack, 0, "KKK", nullptr);
+  Inject(kVideoTrack, 300, "KKK", nullptr,
+         std::make_shared<const penumbra::StreamInfo>(turned_info));
+  Inject(kAudioTrack, 300, "KKK", nullptr);
+  Feed(2);
+  PortState(PlayerState::kReady);
+  Pull();
+
+  const auto picture = [this] {
+    std::optional<pipeline::PictureInfo> current;
+    Do([this, &current] { current = machine_->Picture(); });
+    return current;
+  };
+  SetMediaTime(200);
+  EXPECT_EQ(picture(),
+            (pipeline::PictureInfo{
+                .display_width = 640, .display_height = 360, .period = 0}));
+  EXPECT_EQ(std::ranges::count(Pull(), "resize"), 0);
+  SetMediaTime(300);
+  EXPECT_EQ(picture(),
+            (pipeline::PictureInfo{
+                .display_width = 360, .display_height = 640, .period = 0}));
+  EXPECT_EQ(std::ranges::count(Pull(), "resize"), 1);
+
+  Seek(100);
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(picture(),
+            (pipeline::PictureInfo{
+                .display_width = 640, .display_height = 360, .period = 0}));
+  Seek(400);
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(picture(),
+            (pipeline::PictureInfo{
+                .display_width = 360, .display_height = 640, .period = 0}));
+}
+
 TEST_F(MachineTest, ASeekOutsideTheStoredRangeSeeksTheSourceWithOneTicket) {
   ToBuffered();
   Seek(2000);

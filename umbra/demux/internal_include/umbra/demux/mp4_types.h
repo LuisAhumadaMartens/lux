@@ -96,6 +96,7 @@ struct TrackDef {
   uint32_t timescale = 0;
   uint64_t duration = 0;
   uint32_t handler = 0;
+  penumbra::VideoRotation rotation = penumbra::VideoRotation::kNone;
   std::string language;
   std::vector<EditEntry> edits;
   std::vector<SampleEntryInfo> entries;

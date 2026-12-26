@@ -34,6 +34,7 @@ class RecordingPresenter final : public Presenter {
     }
     bounds_ = request.bounds;
     hdr_static_metadata_ = request.hdr_static_metadata;
+    rotation_ = request.rotation;
     hdr_output_ = request.hdr_output;
     tone_mapping_ = request.tone_mapping;
     fit_ = request.fit;
@@ -102,6 +103,8 @@ class RecordingPresenter final : public Presenter {
 
   [[nodiscard]] HdrOutputMode LastHdrOutput() const { return hdr_output_; }
 
+  [[nodiscard]] VideoRotation LastRotation() const { return rotation_; }
+
   [[nodiscard]] ToneMappingAlgorithm LastToneMapping() const {
     return tone_mapping_;
   }
@@ -128,6 +131,7 @@ class RecordingPresenter final : public Presenter {
   std::optional<DecodedVideoFrame> last_refused_;
   std::optional<PixelRect> bounds_;
   HdrStaticMetadata hdr_static_metadata_;
+  VideoRotation rotation_ = VideoRotation::kNone;
   HdrOutputMode hdr_output_ = HdrOutputMode::kAuto;
   ToneMappingAlgorithm tone_mapping_ = ToneMappingAlgorithm::kBt2390;
   VideoFit fit_ = VideoFit::kContain;

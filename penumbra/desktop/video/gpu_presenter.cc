@@ -1069,8 +1069,10 @@ PixelRect GpuPresenter::VideoRect() const {
   if (!current_.has_value()) {
     return PixelRect{.x = 0, .y = 0, .width = 0, .height = 0};
   }
+  const PictureShape shape =
+      OrientPicture(current_->size, sample_aspect_ratio_, rotation_);
   return IntersectPixelRects(
-      PlaceVideoInTarget(current_->size, target_pixels_, sample_aspect_ratio_,
+      PlaceVideoInTarget(shape.size, target_pixels_, shape.sample_aspect_ratio,
                          bounds_, fit_)
           .visible,
       PixelRect{.x = 0,
@@ -1272,8 +1274,9 @@ absl::Status GpuPresenter::RecordAmbientSample(SDL_GPUCommandBuffer* commands,
     }
     slot = *std::move(texture);
   }
-  const std::optional<ConversionParams> params = ComputeConversionParams(
-      frame.format, frame.color, frame.size.width, frame.size.height);
+  const std::optional<ConversionParams> params =
+      ComputeConversionParams(frame.format, frame.color, frame.size.width,
+                              frame.size.height, request.rotation);
   if (!params.has_value()) {
     return absl::InternalError("The frame has no colour conversion");
   }
@@ -1312,8 +1315,10 @@ absl::Status GpuPresenter::RecordAmbientSample(SDL_GPUCommandBuffer* commands,
   if (pass == nullptr) {
     return SdlError("SDL_BeginGPURenderPass (ambient)");
   }
+  const PictureShape shape =
+      OrientPicture(frame.size, request.sample_aspect_ratio, request.rotation);
   const VideoPlacement placement = PlaceAmbientSample(
-      frame.size, request.sample_aspect_ratio,
+      shape.size, shape.sample_aspect_ratio,
       PixelSize{.width = ambient.box.width, .height = ambient.box.height},
       working);
   if (placement.visible.width > 0 && placement.visible.height > 0) {
@@ -1331,8 +1336,10 @@ GpuPresenter::AmbientDraw GpuPresenter::PrepareAmbient(
     const PresentRequest& request, bool has_overlay) {
   AmbientBox found;
   if (current_.has_value() && current_->source == request.source) {
-    found = FindAmbientBox(current_->size, request.sample_aspect_ratio,
-                           target.size, request.bounds, request.fit);
+    const PictureShape shape = OrientPicture(
+        current_->size, request.sample_aspect_ratio, request.rotation);
+    found = FindAmbientBox(shape.size, shape.sample_aspect_ratio, target.size,
+                           request.bounds, request.fit);
   }
   AmbientPresentation presentation;
   presentation.requested = request.fill.mode == VideoFillMode::kAmbient;
@@ -1415,16 +1422,19 @@ absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
   VideoPlacement placement;
   if (current_.has_value()) {
     const BoundFrame frame = *current_;
+    const PictureShape shape = OrientPicture(
+        frame.size, request.sample_aspect_ratio, request.rotation);
     placement =
-        PlaceVideoInTarget(frame.size, target.size, request.sample_aspect_ratio,
+        PlaceVideoInTarget(shape.size, target.size, shape.sample_aspect_ratio,
                            request.bounds, request.fit);
     placement.visible = IntersectPixelRects(
         placement.visible, PixelRect{.x = 0,
                                      .y = 0,
                                      .width = target.size.width,
                                      .height = target.size.height});
-    const std::optional<ConversionParams> params = ComputeConversionParams(
-        frame.format, frame.color, frame.size.width, frame.size.height);
+    const std::optional<ConversionParams> params =
+        ComputeConversionParams(frame.format, frame.color, frame.size.width,
+                                frame.size.height, request.rotation);
     const std::optional<ToneMapParams> tone_map =
         ToneMappingFor(target, frame, request.tone_mapping, compose_hdr10);
     const absl::StatusOr<SDL_GPUGraphicsPipeline*> pipeline =
@@ -1530,6 +1540,7 @@ void GpuPresenter::RecordPresented(const PresentRequest& request,
 
 absl::Status GpuPresenter::Present(const PresentRequest& request) {
   sample_aspect_ratio_ = request.sample_aspect_ratio;
+  rotation_ = request.rotation;
   bounds_ = request.bounds;
   fit_ = request.fit;
   if (request.frame != nullptr) {

@@ -72,7 +72,8 @@ StreamInfo MakeStream(uint8_t selector) {
                                 .frame_rate = Rational::Of(30, 1),
                                 .color = {},
                                 .hdr_static_metadata = {},
-                                .dolby_vision = std::nullopt};
+                                .dolby_vision = std::nullopt,
+                                .rotation = penumbra::VideoRotation::kNone};
       break;
     default:
       stream.track_id = 2;

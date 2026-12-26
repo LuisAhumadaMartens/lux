@@ -308,6 +308,90 @@ TEST(MatroskaDemuxerTest, OpensVideoWithMasteringMetadata) {
   EXPECT_TRUE(video->color.full_range);
 }
 
+struct RollCase {
+  double roll;
+  penumbra::VideoRotation rotation;
+};
+
+class MatroskaRotationTest : public ::testing::TestWithParam<RollCase> {};
+
+TEST_P(MatroskaRotationTest, ReportsTheRotationOfARectangularProjection) {
+  MkvFileSpec spec = BasicSpec();
+  Writer projection;
+  projection.Add(UintElement(kIdProjectionType, 0));
+  projection.Add(FloatElement(kIdProjectionPoseRoll, GetParam().roll));
+  spec.tracks[0].projection = projection.Data();
+
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, kWholeFile).ok());
+  ASSERT_EQ(session.output.streams.size(), 2U);
+  const auto* video =
+      std::get_if<penumbra::VideoInfo>(&session.output.streams[0].format);
+  ASSERT_NE(video, nullptr);
+  EXPECT_EQ(video->rotation, GetParam().rotation);
+  EXPECT_EQ(video->display_width, 160);
+  EXPECT_EQ(video->display_height, 90);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Rolls, MatroskaRotationTest,
+    ::testing::Values(
+        RollCase{.roll = 0.0, .rotation = penumbra::VideoRotation::kNone},
+        RollCase{.roll = -90.0, .rotation = penumbra::VideoRotation::k90},
+        RollCase{.roll = 180.0, .rotation = penumbra::VideoRotation::k180},
+        RollCase{.roll = -180.0, .rotation = penumbra::VideoRotation::k180},
+        RollCase{.roll = 90.0, .rotation = penumbra::VideoRotation::k270},
+        RollCase{.roll = -270.0, .rotation = penumbra::VideoRotation::k270},
+        RollCase{.roll = 45.0, .rotation = penumbra::VideoRotation::kNone},
+        RollCase{.roll = 90.4, .rotation = penumbra::VideoRotation::kNone}),
+    [](const ::testing::TestParamInfo<RollCase>& info) {
+      return "Roll" + std::to_string(info.index);
+    });
+
+TEST(MatroskaDemuxerTest, IgnoresTheRollOfAProjectionThatIsNotFlat) {
+  for (const uint32_t pose : {kIdProjectionPoseYaw, kIdProjectionPosePitch}) {
+    MkvFileSpec spec = BasicSpec();
+    Writer projection;
+    projection.Add(UintElement(kIdProjectionType, 0));
+    projection.Add(FloatElement(pose, 180.0));
+    projection.Add(FloatElement(kIdProjectionPoseRoll, -90.0));
+    spec.tracks[0].projection = projection.Data();
+
+    Session session;
+    ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, kWholeFile).ok());
+    const auto* video =
+        std::get_if<penumbra::VideoInfo>(&session.output.streams[0].format);
+    ASSERT_NE(video, nullptr);
+    EXPECT_EQ(video->rotation, penumbra::VideoRotation::kNone) << pose;
+  }
+  MkvFileSpec spherical = BasicSpec();
+  Writer projection;
+  projection.Add(UintElement(kIdProjectionType, 1));
+  projection.Add(FloatElement(kIdProjectionPoseRoll, -90.0));
+  spherical.tracks[0].projection = projection.Data();
+
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spherical).bytes, kWholeFile).ok());
+  const auto* video =
+      std::get_if<penumbra::VideoInfo>(&session.output.streams[0].format);
+  ASSERT_NE(video, nullptr);
+  EXPECT_EQ(video->rotation, penumbra::VideoRotation::kNone);
+}
+
+TEST(MatroskaDemuxerTest, KeepsPlayingWhenTheProjectionIsMalformed) {
+  MkvFileSpec spec = BasicSpec();
+  Writer projection;
+  projection.Add(Element(kIdProjectionPoseRoll, Bytes{1, 2, 3}));
+  spec.tracks[0].projection = projection.Data();
+
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, kWholeFile).ok());
+  const auto* video =
+      std::get_if<penumbra::VideoInfo>(&session.output.streams[0].format);
+  ASSERT_NE(video, nullptr);
+  EXPECT_EQ(video->rotation, penumbra::VideoRotation::kNone);
+}
+
 TEST(MatroskaDemuxerTest, MergesPartialAv1ColourWithContainerColour) {
   MkvFileSpec spec = BasicSpec();
   spec.tracks[0].codec = MkvTestCodec::kAv1;

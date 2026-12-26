@@ -6,6 +6,7 @@
 
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
+#include "penumbra/interface/stream_info.h"
 
 namespace penumbra::desktop {
 
@@ -54,6 +55,14 @@ VideoPlacement PlaceVideoInTarget(PixelSize frame_size, PixelSize target,
                                   Rational sample_aspect_ratio,
                                   const std::optional<PixelRect>& bounds,
                                   VideoFit fit);
+
+struct PictureShape {
+  PixelSize size;
+  Rational sample_aspect_ratio = Rational::Of(1, 1);
+};
+
+PictureShape OrientPicture(PixelSize frame_size, Rational sample_aspect_ratio,
+                           VideoRotation rotation);
 
 PixelSize ScaleToPixels(PixelSize logical, float pixel_density);
 

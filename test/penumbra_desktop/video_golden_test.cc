@@ -842,6 +842,108 @@ TEST_F(SdlGpuTest, RejectsInvalidFramesInFlight) {
   EXPECT_FALSE(GpuPresenter::Create(options).ok());
 }
 
+struct TurnCase {
+  VideoRotation rotation;
+  PixelRect picture;
+  std::array<size_t, 4> corners;
+};
+
+class RotationGoldenTest
+    : public ::testing::TestWithParam<std::tuple<PresenterBackend, TurnCase>> {
+};
+
+TEST_P(RotationGoldenTest, DrawsEachSourceCornerWhereTheRotationPutsIt) {
+  const TurnCase& test = std::get<1>(GetParam());
+  auto presenter =
+      CreateSized(std::get<0>(GetParam()), testing::Size(320, 320));
+  if (presenter == nullptr) {
+    GTEST_SKIP() << "The presenter is unavailable";
+  }
+  const TestFrame frame = MakeQuadrantFrame(160, 80);
+  auto observer = std::make_shared<RecordingObserver>();
+  presenter->Get().SetObserver(observer);
+  PresentRequest request;
+  request.frame = &frame.Frame();
+  request.rotation = test.rotation;
+  ASSERT_TRUE(presenter->Get().Present(request).ok());
+  ASSERT_FALSE(observer->records.empty());
+  EXPECT_EQ(observer->records.back().video_rect, test.picture);
+  const absl::StatusOr<RgbaImage> image = presenter->ReadbackTarget();
+  ASSERT_TRUE(image.ok()) << image.status();
+  for (size_t corner = 0; corner < test.corners.size(); ++corner) {
+    const int32_t column = corner % 2 == 0 ? 1 : 3;
+    const int32_t row = corner < 2 ? 1 : 3;
+    const Pixel actual =
+        PixelAt(*image, test.picture.x + ((test.picture.width * column) / 4),
+                test.picture.y + ((test.picture.height * row) / 4));
+    const testing::Rgb& expected =
+        testing::ColourBars().at(test.corners.at(corner));
+    EXPECT_NEAR(actual.red, expected.red * 255.0, 4.0) << corner;
+    EXPECT_NEAR(actual.green, expected.green * 255.0, 4.0) << corner;
+    EXPECT_NEAR(actual.blue, expected.blue * 255.0, 4.0) << corner;
+  }
+  const bool tall = test.picture.width < test.picture.height;
+  const Pixel outside =
+      tall ? PixelAt(*image, 40, 160) : PixelAt(*image, 160, 40);
+  EXPECT_EQ(outside.red, 0);
+  EXPECT_EQ(outside.green, 0);
+  EXPECT_EQ(outside.blue, 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    QuarterTurns, RotationGoldenTest,
+    ::testing::Combine(
+        ::testing::ValuesIn(AvailableBackends()),
+        ::testing::Values(TurnCase{.rotation = VideoRotation::kNone,
+                                   .picture = testing::Rect(0, 80, 320, 160),
+                                   .corners = {0, 1, 2, 3}},
+                          TurnCase{.rotation = VideoRotation::k90,
+                                   .picture = testing::Rect(80, 0, 160, 320),
+                                   .corners = {2, 0, 3, 1}},
+                          TurnCase{.rotation = VideoRotation::k180,
+                                   .picture = testing::Rect(0, 80, 320, 160),
+                                   .corners = {3, 2, 1, 0}},
+                          TurnCase{.rotation = VideoRotation::k270,
+                                   .picture = testing::Rect(80, 0, 160, 320),
+                                   .corners = {1, 3, 0, 2}})),
+    BackendTupleName<TurnCase>);
+
+TEST_P(VideoGoldenTest, ARotatedAnamorphicClipTurnsItsDisplayAspect) {
+  auto presenter = CreateSized(testing::Size(800, 480));
+  if (presenter == nullptr) {
+    GTEST_SKIP() << "The presenter is unavailable";
+  }
+  ColorSpace color;
+  color.matrix = 6;
+  const TestFrame frame = MakeColourBarFrame(PixelFormat::kI420, 720, 480,
+                                             color, MatrixStandard::kBt601);
+  auto observer = std::make_shared<RecordingObserver>();
+  presenter->Get().SetObserver(observer);
+  const auto placed = [&](VideoRotation rotation, VideoFit fit) {
+    PresentRequest request;
+    request.frame = &frame.Frame();
+    request.sample_aspect_ratio = Rational::Of(8, 9);
+    request.rotation = rotation;
+    request.fit = fit;
+    EXPECT_TRUE(presenter->Get().Present(request).ok());
+    return observer->records.back().video_rect;
+  };
+  EXPECT_EQ(placed(VideoRotation::kNone, VideoFit::kContain),
+            (testing::Rect(80, 0, 640, 480)));
+  EXPECT_EQ(placed(VideoRotation::k90, VideoFit::kContain),
+            (testing::Rect(220, 0, 360, 480)));
+  EXPECT_EQ(placed(VideoRotation::k270, VideoFit::kContain),
+            (testing::Rect(220, 0, 360, 480)));
+  EXPECT_EQ(placed(VideoRotation::k180, VideoFit::kContain),
+            (testing::Rect(80, 0, 640, 480)));
+  EXPECT_EQ(placed(VideoRotation::k90, VideoFit::kCover),
+            (testing::Rect(0, 0, 800, 480)));
+  const absl::StatusOr<RgbaImage> covered = presenter->ReadbackTarget();
+  ASSERT_TRUE(covered.ok()) << covered.status();
+  EXPECT_GT(PixelAt(*covered, 4, 200).green, 200);
+  EXPECT_GT(PixelAt(*covered, 795, 200).green, 200);
+}
+
 constexpr int kToneMapTolerance = 3;
 constexpr uint8_t kBt2020Code = 9;
 constexpr uint8_t kPqCode = 16;
@@ -1657,6 +1759,31 @@ TEST_P(VideoGoldenTest, ChangingFrameSizeAndFormatReplacesPlaneTextures) {
   EXPECT_EQ(counts[2], counts[5]);
   presenter.reset();
   EXPECT_EQ(live(), 0);
+}
+
+TEST_P(VideoGoldenTest, ARotatedHdrFrameIsToneMappedLikeTheUprightOne) {
+  auto upright = CreateSized(testing::Size(128, 32));
+  auto turned = CreateSized(testing::Size(32, 128));
+  if (upright == nullptr || turned == nullptr) {
+    GTEST_SKIP() << "The presenter is unavailable";
+  }
+  const TestFrame frame = MakeHdrBarFrame(kPqCode, PqBars());
+  const RgbaImage flat = Render(*upright, frame);
+  PresentRequest request;
+  request.frame = &frame.Frame();
+  request.rotation = VideoRotation::k90;
+  ASSERT_TRUE(turned->Get().Present(request).ok());
+  const absl::StatusOr<RgbaImage> image = turned->ReadbackTarget();
+  ASSERT_TRUE(image.ok()) << image.status();
+  for (int32_t bar = 0; bar < 8; ++bar) {
+    const int32_t along = (bar * 16) + 8;
+    const Pixel expected = PixelAt(flat, along, 16);
+    const Pixel actual = PixelAt(*image, 16, along);
+    EXPECT_NEAR(actual.red, expected.red, 2) << bar;
+    EXPECT_NEAR(actual.green, expected.green, 2) << bar;
+    EXPECT_NEAR(actual.blue, expected.blue, 2) << bar;
+  }
+  EXPECT_NE(PixelAt(*image, 16, 8).red, PixelAt(*image, 16, 72).red);
 }
 
 INSTANTIATE_TEST_SUITE_P(Backends, VideoGoldenTest,

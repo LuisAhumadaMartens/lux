@@ -25,7 +25,7 @@ socket itself.
 
 | Callback | Meaning |
 |----------|---------|
-| `OnOpen(info)` | The container name, one `StreamInfo` per audio or video stream with its exact time base, the duration and whether seeking works. Cover art, subtitle and data streams are left out. |
+| `OnOpen(info)` | The container name, one `StreamInfo` per audio or video stream with its exact time base, the duration and whether seeking works. A video stream whose display matrix is a quarter turn reports it as `VideoInfo::rotation`. Cover art, subtitle and data streams are left out. |
 | `OnSamples(ticket, track_id, samples)` | The reply to one grant: 1 to `max_samples` samples of one track. |
 | `OnEndOfStream(ticket, track_id)` | The reply to a grant when the track has no more samples. |
 | `OnError(status)` | Terminal. `kInvalidArgument` for bytes that are not a container, `kUnimplemented` for no playable stream or an encrypted stream, and the source's own status when a read failed. |

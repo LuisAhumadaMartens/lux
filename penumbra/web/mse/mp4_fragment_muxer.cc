@@ -91,10 +91,29 @@ Writer Box(std::string_view type, const Writer& payload) {
   return box;
 }
 
-void WriteMatrix(Writer& writer) {
-  constexpr std::array<uint32_t, 9> kIdentity = {
-      0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000};
-  for (const uint32_t value : kIdentity) {
+void WriteMatrix(Writer& writer, VideoRotation rotation = VideoRotation::kNone,
+                 int32_t width = 0, int32_t height = 0) {
+  constexpr uint32_t kOne = 0x00010000;
+  constexpr uint32_t kMinusOne = 0xFFFF0000;
+  const auto fixed = [](int32_t value) {
+    return static_cast<uint32_t>(std::max(value, 0)) << 16;
+  };
+  std::array<uint32_t, 9> matrix = {kOne, 0, 0, 0, kOne, 0, 0, 0, 0x40000000};
+  switch (rotation) {
+    case VideoRotation::kNone:
+      break;
+    case VideoRotation::k90:
+      matrix = {0, kOne, 0, kMinusOne, 0, 0, fixed(height), 0, 0x40000000};
+      break;
+    case VideoRotation::k180:
+      matrix = {kMinusOne,     0,         0, 0, kMinusOne, 0, fixed(width),
+                fixed(height), 0x40000000};
+      break;
+    case VideoRotation::k270:
+      matrix = {0, kMinusOne, 0, kOne, 0, 0, 0, fixed(width), 0x40000000};
+      break;
+  }
+  for (const uint32_t value : matrix) {
     writer.U32(value);
   }
 }
@@ -606,15 +625,16 @@ class Mp4FragmentMuxer final : public FragmentMuxer {
     tkhd.U16(0);
     tkhd.U16(video ? 0 : 0x0100);
     tkhd.U16(0);
-    WriteMatrix(tkhd);
     if (const auto* info = std::get_if<VideoInfo>(&stream_.format)) {
       const int32_t width =
           info->display_width > 0 ? info->display_width : info->coded_width;
       const int32_t height =
           info->display_height > 0 ? info->display_height : info->coded_height;
+      WriteMatrix(tkhd, info->rotation, width, height);
       tkhd.U32(static_cast<uint32_t>(width) << 16);
       tkhd.U32(static_cast<uint32_t>(height) << 16);
     } else {
+      WriteMatrix(tkhd);
       tkhd.U32(0);
       tkhd.U32(0);
     }

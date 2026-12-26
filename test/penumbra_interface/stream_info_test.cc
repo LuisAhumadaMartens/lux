@@ -74,6 +74,77 @@ TEST(StreamInfoTest, CarriesCodecConfigurationWithoutCopying) {
             Rational::Of(30'000, 1001));
 }
 
+TEST(VideoRotationTest, OnlyQuarterTurnsSwapTheAxes) {
+  EXPECT_FALSE(SwapsAxes(VideoRotation::kNone));
+  EXPECT_TRUE(SwapsAxes(VideoRotation::k90));
+  EXPECT_FALSE(SwapsAxes(VideoRotation::k180));
+  EXPECT_TRUE(SwapsAxes(VideoRotation::k270));
+}
+
+TEST(VideoRotationTest, ConvertsToAndFromClockwiseDegrees) {
+  for (const VideoRotation rotation :
+       {VideoRotation::kNone, VideoRotation::k90, VideoRotation::k180,
+        VideoRotation::k270}) {
+    EXPECT_EQ(VideoRotationFromDegrees(VideoRotationDegrees(rotation)),
+              rotation);
+  }
+  EXPECT_EQ(VideoRotationFromDegrees(360), VideoRotation::kNone);
+  EXPECT_EQ(VideoRotationFromDegrees(450), VideoRotation::k90);
+  EXPECT_EQ(VideoRotationFromDegrees(-90), VideoRotation::k270);
+  EXPECT_EQ(VideoRotationFromDegrees(-180), VideoRotation::k180);
+  EXPECT_EQ(VideoRotationFromDegrees(-270), VideoRotation::k90);
+  EXPECT_EQ(VideoRotationFromDegrees(-360), VideoRotation::kNone);
+  EXPECT_FALSE(VideoRotationFromDegrees(45).has_value());
+  EXPECT_FALSE(VideoRotationFromDegrees(-91).has_value());
+}
+
+TEST(VideoRotationTest, ReadsQuarterTurnsFromADisplayMatrix) {
+  constexpr int32_t one = 0x00010000;
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(one, 0, 0, one),
+            VideoRotation::kNone);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(0, one, -one, 0),
+            VideoRotation::k90);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(-one, 0, 0, -one),
+            VideoRotation::k180);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(0, -one, one, 0),
+            VideoRotation::k270);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(0, 3 * one, -3 * one, 0),
+            VideoRotation::k90);
+}
+
+TEST(VideoRotationTest, LeavesMirroredSkewedAndEmptyMatricesUnrotated) {
+  constexpr int32_t one = 0x00010000;
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(-one, 0, 0, one),
+            VideoRotation::kNone);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(one, 0, 0, -one),
+            VideoRotation::kNone);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(0, one, one, 0),
+            VideoRotation::kNone);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(0, -one, -one, 0),
+            VideoRotation::kNone);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(46341, 46341, -46341, 46341),
+            VideoRotation::kNone);
+  EXPECT_EQ(VideoRotationFromDisplayMatrix(0, 0, 0, 0), VideoRotation::kNone);
+}
+
+TEST(VideoInfoTest, TheUprightSizeSwapsTheDisplaySizeOnAQuarterTurn) {
+  VideoInfo video;
+  video.display_width = 1920;
+  video.display_height = 1080;
+  EXPECT_EQ(video.rotation, VideoRotation::kNone);
+  EXPECT_EQ(UprightWidth(video), 1920);
+  EXPECT_EQ(UprightHeight(video), 1080);
+  video.rotation = VideoRotation::k90;
+  EXPECT_EQ(UprightWidth(video), 1080);
+  EXPECT_EQ(UprightHeight(video), 1920);
+  video.rotation = VideoRotation::k180;
+  EXPECT_EQ(UprightWidth(video), 1920);
+  EXPECT_EQ(UprightHeight(video), 1080);
+  video.rotation = VideoRotation::k270;
+  EXPECT_EQ(UprightWidth(video), 1080);
+  EXPECT_EQ(UprightHeight(video), 1920);
+}
+
 TEST(StreamInfoTest, Stringifies) {
   EXPECT_EQ(absl::StrCat(CodecId::kAv1), "av1");
   EXPECT_EQ(absl::StrCat(StreamType::kAudio), "audio");

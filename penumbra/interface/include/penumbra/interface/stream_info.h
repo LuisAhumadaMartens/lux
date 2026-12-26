@@ -145,6 +145,62 @@ struct ColorSpace {
 
 using ColourInfo = ColorSpace;
 
+enum class VideoRotation : uint8_t {
+  kNone,
+  k90,
+  k180,
+  k270,
+};
+
+constexpr bool SwapsAxes(VideoRotation rotation) {
+  return rotation == VideoRotation::k90 || rotation == VideoRotation::k270;
+}
+
+constexpr int32_t VideoRotationDegrees(VideoRotation rotation) {
+  switch (rotation) {
+    case VideoRotation::kNone:
+      return 0;
+    case VideoRotation::k90:
+      return 90;
+    case VideoRotation::k180:
+      return 180;
+    case VideoRotation::k270:
+      return 270;
+  }
+  return 0;
+}
+
+constexpr std::optional<VideoRotation> VideoRotationFromDegrees(
+    int64_t clockwise_degrees) {
+  if (clockwise_degrees % 90 != 0) {
+    return std::nullopt;
+  }
+  switch (((clockwise_degrees / 90) % 4 + 4) % 4) {
+    case 1:
+      return VideoRotation::k90;
+    case 2:
+      return VideoRotation::k180;
+    case 3:
+      return VideoRotation::k270;
+    default:
+      return VideoRotation::kNone;
+  }
+}
+
+constexpr VideoRotation VideoRotationFromDisplayMatrix(int32_t a, int32_t b,
+                                                       int32_t c, int32_t d) {
+  if (a == 0 && d == 0 && b > 0 && c < 0) {
+    return VideoRotation::k90;
+  }
+  if (b == 0 && c == 0 && a < 0 && d < 0) {
+    return VideoRotation::k180;
+  }
+  if (a == 0 && d == 0 && b < 0 && c > 0) {
+    return VideoRotation::k270;
+  }
+  return VideoRotation::kNone;
+}
+
 struct VideoInfo {
   int32_t coded_width = 0;
   int32_t coded_height = 0;
@@ -155,7 +211,16 @@ struct VideoInfo {
   ColorSpace color;
   HdrStaticMetadata hdr_static_metadata;
   std::optional<DolbyVisionConfig> dolby_vision;
+  VideoRotation rotation = VideoRotation::kNone;
 };
+
+constexpr int32_t UprightWidth(const VideoInfo& info) {
+  return SwapsAxes(info.rotation) ? info.display_height : info.display_width;
+}
+
+constexpr int32_t UprightHeight(const VideoInfo& info) {
+  return SwapsAxes(info.rotation) ? info.display_width : info.display_height;
+}
 
 struct AudioInfo {
   int32_t sample_rate = 0;

@@ -60,10 +60,9 @@ ChromaSiting ResolveChromaSiting(ChromaSiting siting) {
   return siting;
 }
 
-std::optional<ConversionParams> ComputeConversionParams(PixelFormat format,
-                                                        const ColorSpace& color,
-                                                        int32_t width,
-                                                        int32_t height) {
+std::optional<ConversionParams> ComputeConversionParams(
+    PixelFormat format, const ColorSpace& color, int32_t width, int32_t height,
+    VideoRotation rotation) {
   const std::optional<PlaneLayout> layout =
       DescribePlanes(format, width, height);
   if (!layout.has_value()) {
@@ -125,6 +124,22 @@ std::optional<ConversionParams> ComputeConversionParams(PixelFormat format,
                              static_cast<float>(shift_x / chroma_width),
                              static_cast<float>(shift_y / chroma_height)};
   params.layout_flags = {layout->semi_planar ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
+  switch (rotation) {
+    case VideoRotation::kNone:
+      break;
+    case VideoRotation::k90:
+      params.source_u = {0.0F, 1.0F, 0.0F, 0.0F};
+      params.source_v = {-1.0F, 0.0F, 1.0F, 0.0F};
+      break;
+    case VideoRotation::k180:
+      params.source_u = {-1.0F, 0.0F, 1.0F, 0.0F};
+      params.source_v = {0.0F, -1.0F, 1.0F, 0.0F};
+      break;
+    case VideoRotation::k270:
+      params.source_u = {0.0F, -1.0F, 1.0F, 0.0F};
+      params.source_v = {1.0F, 0.0F, 0.0F, 0.0F};
+      break;
+  }
   return params;
 }
 

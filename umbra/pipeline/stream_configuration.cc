@@ -15,7 +15,7 @@ bool SameVideoInfo(const penumbra::VideoInfo& a, const penumbra::VideoInfo& b) {
          a.sample_aspect_ratio == b.sample_aspect_ratio &&
          a.frame_rate == b.frame_rate && a.color == b.color &&
          a.hdr_static_metadata == b.hdr_static_metadata &&
-         a.dolby_vision == b.dolby_vision;
+         a.dolby_vision == b.dolby_vision && a.rotation == b.rotation;
 }
 
 bool SameAudioInfo(const penumbra::AudioInfo& a, const penumbra::AudioInfo& b) {

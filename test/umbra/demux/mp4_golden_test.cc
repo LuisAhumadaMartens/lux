@@ -121,6 +121,22 @@ TEST(GoldenFixtureTest, EveryCodecIsDescribed) {
   EXPECT_EQ(audio->channel_count, 1);
 }
 
+TEST(GoldenFixtureTest, ADisplayMatrixWrittenByFfmpegIsReportedAsARotation) {
+  const Bytes file = ReadFile("rotated_270.mp4");
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  ASSERT_TRUE(DriveBytes(demuxer, file, 4096).status.ok());
+  ASSERT_EQ(output.streams.size(), 1U);
+  const auto* video =
+      std::get_if<penumbra::VideoInfo>(&output.streams[0].format);
+  ASSERT_NE(video, nullptr);
+  EXPECT_EQ(video->rotation, penumbra::VideoRotation::k270);
+  EXPECT_EQ(video->display_width, 160);
+  EXPECT_EQ(video->display_height, 90);
+  EXPECT_EQ(penumbra::UprightWidth(*video), 90);
+  EXPECT_EQ(penumbra::UprightHeight(*video), 160);
+}
+
 TEST(GoldenFixtureTest, SidxFragmentsSeekToTheirKeyFrames) {
   const Bytes file = ReadFile("fragmented_sidx.mp4");
   RecordingOutput output;

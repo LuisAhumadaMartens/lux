@@ -58,3 +58,8 @@ rm "$out/webm_webvtt.vtt"
   -c:a:4 eac3 -b:a:4 96k \
   -c:a:5 libopus -b:a:5 64k \
   "${bitexact[@]}" -strict -2 "$out/matroska_multi_codec.mkv"
+
+"$ffmpeg" "${quiet[@]}" -display_rotation -90 -noautorotate -f lavfi \
+  -i "testsrc=size=160x90:rate=25:duration=0.4,format=yuv420p" \
+  -c:v libx264 -preset veryfast -threads 1 -profile:v main -g 25 -bf 2 \
+  "${bitexact[@]}" "$out/rotated_90.mkv"

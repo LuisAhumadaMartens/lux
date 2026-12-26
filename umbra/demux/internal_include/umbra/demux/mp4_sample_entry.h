@@ -8,6 +8,7 @@
 
 #include "absl/status/statusor.h"
 #include "penumbra/interface/rational.h"
+#include "penumbra/interface/stream_info.h"
 #include "umbra/demux/mp4_types.h"
 
 namespace umbra::demux {
@@ -22,6 +23,7 @@ struct SampleEntryContext {
   penumbra::Rational time_base;
   std::string language;
   uint32_t handler = 0;
+  penumbra::VideoRotation rotation = penumbra::VideoRotation::kNone;
 };
 
 [[nodiscard]] absl::StatusOr<EsdsInfo> ParseEsds(
