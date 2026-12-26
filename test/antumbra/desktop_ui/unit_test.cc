@@ -3643,14 +3643,15 @@ TEST_F(CaptionControlsTest, ARegionWithoutASurfaceOccupiesTheBoundsOfItsParts) {
   }
   ASSERT_GE(parts.size(), 2U);
   std::ranges::sort(parts, {}, &Rect::x);
-  Rect bounds = parts.front();
+  Rect bounds;
   Rect gap;
-  for (const Rect& part : parts | std::views::drop(1)) {
-    if (part.x - bounds.Right() > gap.width) {
+  for (const Rect& part : parts) {
+    if (!bounds.Empty() && part.x - bounds.Right() > gap.width) {
       gap = {bounds.Right(), bounds.y, part.x - bounds.Right(), bounds.height};
     }
     bounds = bounds.United(part);
   }
+  ASSERT_GT(gap.width, 0.0F);
   auto cue = PercentLineCue("A", gap.Centre().y * 100 / kWide.height);
   cue.position = gap.Centre().x * 100 / kWide.width;
   const auto box = [&](float alpha) {

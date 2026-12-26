@@ -2062,7 +2062,7 @@ class Painter {
     const std::size_t index = RegionIndex(region);
     Rect* const outer = group_;
     if (index < region_bounds_.size()) {
-      group_ = &region_bounds_[index];
+      group_ = &region_bounds_.at(index);
     }
     if (input_.animator == nullptr) {
       paint();

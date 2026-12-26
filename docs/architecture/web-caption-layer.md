@@ -60,15 +60,18 @@ replaces the token. A non-null member of `preferences` replaces the author's val
 ## Controls
 
 The element reports the visible bounds of controls, menus, ad bands, theme decorations, status panels, and slotted
-overlays in caption-layer CSS pixels. It reads the bounds during the active caption frame loop, including while
-playback is paused. A caller using the standalone layer can provide an `occupiedRects` callback or submit a snapshot
-with `setOccupiedRects(rectangles)`. The existing `setControlsTop(px)` method reserves a full-width strip for flow
-captions and releases it when passed `null`.
+overlays in caption-layer CSS pixels. The control bar, and each region of a theme layout, is one rectangle: its own
+box when it paints a surface, and otherwise the bounds of its visible controls and decorations. The element reads
+the bounds during the active caption frame loop, including while playback is paused. A caller using the standalone
+layer can provide an `occupiedRects` callback or submit a snapshot with `setOccupiedRects(rectangles)`. A snapshot
+replaces the callback. The existing `setControlsTop(px)` method reserves a full-width strip for flow captions and
+releases it when passed `null`.
 
 With `avoid_controls` enabled, the closest clear placement wins. Equally close positions resolve upward and then
-leftward. Moves ease out over 135 ms. A clear target tolerates one CSS pixel of drift, and a cue waits for 100 ms of
-clear space before returning home. Reduced motion applies the target immediately. The rules and safe-area fallback
-are specified in [ADR-0087](../adr/0087-move-captions-around-visible-ui.md).
+leftward. Moves ease out over 135 ms. A clear target tolerates one CSS pixel of drift. A collision moves a cue at
+once, and any other move, such as the return home, waits for 100 ms first. Reduced motion applies the target
+immediately. The rules and safe-area fallback are specified in
+[ADR-0087](../adr/0087-move-captions-around-visible-ui.md).
 
 ## Reconciling
 

@@ -623,13 +623,17 @@ frame, then supplies those rectangles to Umbra to resolve the caption's final di
 - `text.layout.safe_area_percent` (80 to 100, default 100) centres a safe rectangle. Text placement, authored
   regions and grid positions use its dimensions.
 - `text.layout.avoid_controls` (default on) moves an overlapping caption the shortest distance that clears the
-  control surfaces, menu, ad band, icons, theme decorations and other visible UI. The snapshot includes each
-  element's clipping and animation transform. The caption keeps its authored position when that position is clear.
-  Captions in a region move with their clip and background. Adjacent automatic lines move as a stack.
+  control regions, menu, ad band, icons, theme decorations and other visible UI. The snapshot includes each
+  element's clipping and animation transform. A visible control occupies its whole target. Each of the `top`,
+  `centre`, `bottom` and `edge` regions is one rectangle: the bounds of its surface, controls and clock text. A
+  caption therefore never settles between two controls of a region or inside the seek bar's target. The caption
+  keeps its authored position when that position is clear. Captions in a region move with their clip and
+  background. Adjacent automatic lines move as a stack.
 
 The compositor checks for overlap after applying the viewer's position offset. The caption moves over 135 ms on the
-presentation clock and waits 100 ms before returning when the UI hides. Reduced motion applies the target position
-directly. Pausing playback still allows the transition to finish. See [ADR-0087](../adr/0087-move-captions-around-visible-ui.md).
+presentation clock. A collision moves it at once. A move that no collision forces, such as the return when the UI
+hides, waits 100 ms first. Reduced motion applies the target position directly. Pausing playback still allows the
+transition to finish. See [ADR-0087](../adr/0087-move-captions-around-visible-ui.md).
 
 Bitmap cues (the IMSC image profile and any later bitmap subtitle source) take a separate path from text cues.
 `RefreshCaptionFrame` asks each showing caption or subtitle track for `ActiveBitmapCues`, which shares the immutable
