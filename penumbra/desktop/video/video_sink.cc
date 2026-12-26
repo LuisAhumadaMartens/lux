@@ -97,6 +97,8 @@ DisplayBox DesktopVideoSink::GetDisplayBox() const {
 }
 
 void DesktopVideoSink::Release() noexcept {
+  protected_content_ = protected_content_ ||
+                       (frames_ != nullptr && frames_->HoldsProtectedFrames());
   frames_.reset();
   auto observer = observer_.lock();
   observer_.reset();
@@ -134,6 +136,7 @@ absl::Status DesktopVideoSink::RunFrame(MediaTime media_time,
   if (frames_ == nullptr) {
     return absl::FailedPreconditionError("The video sink is not started");
   }
+  protected_content_ = protected_content_ || frames_->HoldsProtectedFrames();
   if (!presenter_->CanPresent()) {
     return absl::FailedPreconditionError(
         "No refresh is open for the presenter");

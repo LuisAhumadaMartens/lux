@@ -1136,6 +1136,8 @@ TEST_F(MachineTest, EncryptedSamplesAreDecryptedBeforeTheyReachThePort) {
   EXPECT_FALSE(Fake()->Samples()[0].encryption.has_value());
   EXPECT_EQ(Fake()->Samples()[0].data.size(), 2);
   EXPECT_EQ(Fake()->Samples()[1].data.size(), 4);
+  EXPECT_TRUE(Fake()->Samples()[0].protected_content);
+  EXPECT_FALSE(Fake()->Samples()[1].protected_content);
   EXPECT_FALSE(machine_->GetError().has_value());
 }
 

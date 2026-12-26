@@ -3539,11 +3539,12 @@ bool PlaybackStateMachine::AdoptConfigurations(
 
 bool PlaybackStateMachine::DecryptSamples(
     uint32_t track_id, std::vector<penumbra::EncodedSample>& samples) {
-  holds_protected_samples_ =
-      holds_protected_samples_ ||
-      std::ranges::any_of(samples, [](const penumbra::EncodedSample& sample) {
-        return sample.encryption.has_value();
-      });
+  for (penumbra::EncodedSample& sample : samples) {
+    if (sample.encryption.has_value()) {
+      sample.protected_content = true;
+      holds_protected_samples_ = true;
+    }
+  }
   if (!decryptor_) {
     return true;
   }

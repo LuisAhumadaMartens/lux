@@ -1018,8 +1018,15 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
       return frame;
     }
 
+    void HoldProtectedFrames() { protected_.store(true); }
+
+    [[nodiscard]] bool HoldsProtectedFrames() const noexcept override {
+      return protected_.load();
+    }
+
    private:
     penumbra::DecodedVideoFrame frame_;
+    std::atomic<bool> protected_{false};
   };
 
   std::unique_ptr<umbra::player::Player> MakePlayer() {
@@ -1212,6 +1219,16 @@ class DesktopWindowProtectedPictureTest : public DesktopWindowSeekTest {
     ASSERT_TRUE(sink_->Start(frames_).ok());
   }
 
+  void BuildOutputWhoseQueueHoldsProtectedFrames() {
+    sink_.reset();
+    auto sink = desktop_port_->CreateVideoSink(penumbra::OutputMode::kTexture);
+    ASSERT_TRUE(sink.ok()) << sink.status();
+    sink_ = std::move(*sink);
+    auto frames = std::make_shared<BackdropFrames>(backdrop_->Frame());
+    frames->HoldProtectedFrames();
+    ASSERT_TRUE(sink_->Start(std::move(frames)).ok());
+  }
+
   void WriteSamples() {
     Open();
     Preroll();
@@ -1295,6 +1312,31 @@ TEST_F(DesktopWindowProtectedPictureTest,
   Frames(4);
   EXPECT_EQ(GlassSurfaces(), 1);
   EXPECT_GT(PictureSamples(), before_protected);
+}
+
+TEST_F(DesktopWindowProtectedPictureTest,
+       ASinkLeftBeforeItsFirstProtectedPresentationIsNeverSampled) {
+  if (!ShowTheGlassDock()) {
+    GTEST_SKIP() << "The glass dock cannot be shown on this machine";
+  }
+  BeginLoad(false);
+  BuildOutput();
+  WriteSamples();
+  Frames(4);
+  ASSERT_EQ(GlassSurfaces(), 1);
+  EXPECT_GT(PictureSamples(), 0U);
+
+  BeginLoad(true);
+  BuildOutputWhoseQueueHoldsProtectedFrames();
+  WriteSamples();
+  EXPECT_TRUE(Protected());
+  const std::uint64_t before_protected = PictureSamples();
+
+  BeginLoad(false);
+  EXPECT_FALSE(Protected());
+  Frames(4);
+  EXPECT_EQ(GlassSurfaces(), 1);
+  EXPECT_EQ(PictureSamples(), before_protected);
 }
 
 TEST_F(DesktopWindowProtectedPictureTest,

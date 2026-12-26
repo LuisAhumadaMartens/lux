@@ -117,8 +117,9 @@ class TestVideoSink final : public VideoSink {
 class TestAudioSink final : public AudioSink {
  public:
   explicit TestAudioSink(std::shared_ptr<AudioSource>* source = nullptr,
-                         TimeDelta* latency = nullptr)
-      : source_(source), latency_(latency) {}
+                         TimeDelta* latency = nullptr,
+                         const absl::Status* stop = nullptr)
+      : source_(source), latency_(latency), stop_(stop) {}
   absl::Status Start(AudioInfo format,
                      std::shared_ptr<AudioSource> audio) override {
     static_cast<void>(format);
@@ -133,11 +134,14 @@ class TestAudioSink final : public AudioSink {
   absl::StatusOr<TimeDelta> GetOutputLatency() const override {
     return latency_ != nullptr ? *latency_ : TimeDelta::FromMilliseconds(25);
   }
-  absl::Status Stop() override { return absl::OkStatus(); }
+  absl::Status Stop() override {
+    return stop_ != nullptr ? *stop_ : absl::OkStatus();
+  }
 
  private:
   std::shared_ptr<AudioSource>* source_;
   TimeDelta* latency_;
+  const absl::Status* stop_;
 };
 
 struct LiveFrames {
@@ -428,7 +432,7 @@ class SyntheticPort final : public Port,
     auto* const slot =
         audio_sinks_created_++ == 0 ? &audio : &extra_audio.emplace_back();
     return std::unique_ptr<AudioSink>(
-        std::make_unique<TestAudioSink>(slot, &latency));
+        std::make_unique<TestAudioSink>(slot, &latency, &audio_stop));
   }
   absl::StatusOr<std::vector<float>> ConvertAudio(
       const StreamConfig& stream, const DecodedAudioBuffer& buffer) override {
@@ -538,6 +542,7 @@ class SyntheticPort final : public Port,
   std::shared_ptr<VideoFrameSource> frames;
   DisplayBox display;
   VideoSinkLog video_sink;
+  absl::Status audio_stop;
   bool can_change_type = false;
   std::shared_ptr<AudioSource> audio;
   std::deque<std::shared_ptr<AudioSource>> extra_audio;
@@ -1828,7 +1833,8 @@ class ReferenceOutputConditionsTest : public ReferenceAudioPlayerTest {
     environment_.RunUntilIdle();
   }
 
-  [[nodiscard]] bool WriteVideoAtMs(int64_t milliseconds, bool key = true) {
+  [[nodiscard]] bool WriteVideoAtMs(int64_t milliseconds, bool key = true,
+                                    bool decrypted_by_umbra = false) {
     EncodedSample sample;
     const std::array<uint8_t, 5> bytes{0, 0, 1, 0x65, 0x80};
     sample.track_id = kVideoTrack;
@@ -1836,6 +1842,7 @@ class ReferenceOutputConditionsTest : public ReferenceAudioPlayerTest {
     sample.pts = {.value = milliseconds * 90,
                   .time_base = Rational::Of(1, 90000)};
     sample.key_frame = key;
+    sample.protected_content = decrypted_by_umbra;
     bool written = false;
     Run([&] {
       written = player_->WriteSamples(kTicket, kVideoTrack, {&sample, 1}).ok();
@@ -2152,6 +2159,70 @@ TEST_F(ReferenceOutputConditionsTest, AClearLoadKeepsTheAmbientFill) {
   EXPECT_EQ(port_.video_sink.displays.back().fill.mode,
             VideoFillMode::kAmbient);
   Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest,
+       ASampleThatUmbraDecryptedProtectsTheLoadFromItsWrite) {
+  streams_ = {VideoOfHeight(1080)};
+  Create();
+  port_.video_sink.sampling = FrameSampling::kEveryFrame;
+  const auto sampling = [&] {
+    FrameSampling result = FrameSampling::kNone;
+    Run([&] {
+      auto snapshot = player_->GetSnapshot();
+      ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+      result = snapshot->frame_sampling;
+    });
+    return result;
+  };
+  Run([&] {
+    EXPECT_TRUE(
+        player_->SetDisplaySettings({.fill = {.mode = VideoFillMode::kAmbient}})
+            .ok());
+  });
+  ASSERT_TRUE(WriteVideoAtMs(0));
+  ASSERT_NE(port_.frames, nullptr);
+  EXPECT_FALSE(port_.frames->HoldsProtectedFrames());
+  EXPECT_EQ(sampling(), FrameSampling::kEveryFrame);
+  EXPECT_EQ(port_.video_sink.displays.back().fill.mode,
+            VideoFillMode::kAmbient);
+
+  TakeAndSettle();
+  ASSERT_TRUE(WriteVideoAtMs(40, true, true));
+  EXPECT_TRUE(port_.frames->HoldsProtectedFrames());
+  EXPECT_EQ(sampling(), FrameSampling::kNone);
+  EXPECT_EQ(port_.video_sink.displays.back().fill.mode, VideoFillMode::kSolid);
+
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::Zero()).ok());
+    EXPECT_TRUE(
+        player_->SetDisplaySettings({.fill = {.mode = VideoFillMode::kAmbient}})
+            .ok());
+  });
+  EXPECT_TRUE(port_.frames->HoldsProtectedFrames());
+  EXPECT_EQ(sampling(), FrameSampling::kNone);
+  EXPECT_EQ(port_.video_sink.displays.back().fill.mode, VideoFillMode::kSolid);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest,
+       AFailedStopLeavesTheQueuedFramesOfADecryptedSampleProtected) {
+  streams_ = {AudioConfig(), VideoOfHeight(1080)};
+  Create();
+  ASSERT_TRUE(WriteVideoAtMs(0, true, true));
+  const std::shared_ptr<VideoFrameSource> queued = port_.frames;
+  ASSERT_NE(queued, nullptr);
+  EXPECT_TRUE(queued->HoldsProtectedFrames());
+
+  port_.audio_stop = absl::UnavailableError("the device is busy");
+  Run([&] { EXPECT_FALSE(player_->Stop().ok()); });
+  EXPECT_TRUE(queued->HoldsProtectedFrames());
+  EXPECT_TRUE(queued->TakeDueFrame(MediaTime::Zero()).has_value());
+  EXPECT_TRUE(queued->HoldsProtectedFrames());
+
+  port_.audio_stop = absl::OkStatus();
+  Stop();
+  EXPECT_TRUE(queued->HoldsProtectedFrames());
 }
 
 TEST_F(ReferenceOutputConditionsTest, AMalformedDisplayBoxIsReportedAsUnknown) {

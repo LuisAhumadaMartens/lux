@@ -308,24 +308,33 @@ declares an encryption scheme, and a [protected picture](#protected-pictures) is
 
 [ADR-0070](../adr/0070-size-the-player-from-a-preferred-aspect-ratio-and-fill-the-frame-through-bounded-filter-stacks.md#fill)
 never reads protected content for decoration. On desktop the pipeline decrypts ClearKey samples itself and gives the
-port clear streams, so no stream declares an encryption scheme and nothing in the port can tell. The mark therefore
-travels with the picture:
+port clear streams, so no stream declares an encryption scheme. The mark therefore travels with the samples and stays
+with the pictures decoded from them:
 
-1. `PlaybackStateMachine::HoldsProtectedSamples()` turns true when a sample reaches `DecryptSamples` with encryption
-   information, on the control sequence and before that sample is written to the port, so before it can be decoded.
-   It lasts until the next load. The player answers `ShowsProtectedContent` for the content pipeline and the ad
-   pipeline together.
-2. The desktop window reads that answer on the control sequence for each presentation and passes it to
-   `PresentDesktopWindowFrame`, in the same call that takes the due frame. A frame can only be due after its sample
-   was written, so the first protected frame is always presented with the mark.
-3. `DesktopVideoSink` keeps the mark for as long as it lives and sets `PresentRequest::protected_content` on every
-   request from then on. A sink belongs to one port player, and a player to one load, so the mark of a sink never
-   comes off: a sink that outlives its load, because its player could not stop at once, stays marked after the
-   pipeline has forgotten that load.
+1. `PlaybackStateMachine::DecryptSamples` sets `EncodedSample::protected_content` on every sample that reaches it
+   with encryption information, on the control sequence and before the write to the port. The mark stays on the
+   sample after it is decrypted ([port contract](port-contract.md#frame-sampling)).
+2. The reference player marks the frame queue of every video track in the `WriteSamples` call that carries the first
+   marked sample, before the sample reaches a decoder, so no frame of it can be queued unmarked. The queue keeps the
+   mark for as long as it lives. A flush does not clear it, and neither does a `Stop` that fails: when an audio sink
+   refuses to stop, the player and its video sink stay as they were, with frames still queued, and the queue still
+   answers `HoldsProtectedFrames`.
+3. `DesktopVideoSink` asks the queue in the call that takes the due frame, and once more when it stops, and keeps
+   the answer for as long as it lives. It sets `PresentRequest::protected_content` on every request from then on. A
+   sink belongs to one port player, and a player to one load, so the mark of a sink never comes off. A sink that
+   outlives its load, because its player could not stop at once, is marked whether or not it presented a frame
+   before the next load began.
 4. `AmbientFill` records the mark for the presenting source, and both presenters ask it before they sample. A marked
    source gets the solid fill and the solid fallback of each glass surface, the cached images are discarded on that
    presentation, and the picture is not drawn into any other image. A request without the mark does not clear it.
    The next source starts unmarked and samples nothing before it has presented a frame of its own.
+
+The window adds what the queue cannot know. `PlaybackStateMachine::HoldsProtectedSamples()` turns true with the first
+marked sample and lasts until the next load, and the player answers `ShowsProtectedContent` for the content pipeline
+and the ad pipeline together. The desktop window passes that answer to `PresentDesktopWindowFrame` for each
+presentation, and the sink keeps it like the mark of its queue. This is what draws a clear creative solid while it
+plays inside a protected load. It is a second source of the mark and never the only one: the answer follows the load
+that Umbra is on, and the frames in a queue can be older than that.
 
 The mark follows samples that reach the pipeline encrypted, which is what Encrypted Media Extensions call protected
 and what the [web player](web-player-element.md) checks. HLS `AES-128` and `SAMPLE-AES` with a key from the playlist
