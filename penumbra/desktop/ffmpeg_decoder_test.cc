@@ -924,6 +924,38 @@ INSTANTIATE_TEST_SUITE_P(Codecs, VideoFramingTest,
                            return FixtureName(info.param.file);
                          });
 
+TEST(FfmpegDecoderTest,
+     SkipsAnEnhancementOnlyPacketWithoutLosingConfiguration) {
+  constexpr std::string_view fixture = "hevc_main_bframes.mp4";
+  const ClipStream stream = Load(fixture, StreamType::kVideo);
+  const auto length_size = NalLengthSizeOf(stream.info);
+  ASSERT_TRUE(length_size.ok()) << length_size.status();
+  auto annex_b = AnnexBOf(stream, *length_size);
+  ASSERT_TRUE(annex_b.ok()) << annex_b.status();
+  ASSERT_FALSE(annex_b->samples.empty());
+
+  ClipStream initial = *annex_b;
+  initial.info.codec_config = {};
+  const Session session("ffmpeg.hevc", initial, Threads(1));
+  ASSERT_TRUE(session.Status().ok()) << session.Status();
+
+  constexpr std::array<uint8_t, 7> enhancement_unit{0, 0, 0, 1, 2, 9, 0xaf};
+  EncodedSample enhancement = annex_b->samples.front();
+  enhancement.data = SharedBytes::Copy(enhancement_unit);
+  enhancement.config_change = std::make_shared<StreamInfo>(annex_b->info);
+  std::vector<EncodedSample> samples = {enhancement};
+  samples.insert(samples.end(), annex_b->samples.begin(),
+                 annex_b->samples.end());
+
+  const DecodeOutput output = session.Run(samples);
+  EXPECT_TRUE(output.end_of_stream);
+  EXPECT_THAT(output.errors, IsEmpty());
+  const auto expected =
+      decode_test::ReadFrameMd5(absl::StrCat(fixture, ".framemd5"));
+  ASSERT_FALSE(expected.empty());
+  EXPECT_EQ(Digests(output.video), expected);
+}
+
 TEST_P(VideoDecodeTest, FlushDeliversNoStaleFramesAndRestartsAtAKeyFrame) {
   const VideoFixture fixture = GetParam();
   const ClipStream stream = Load(fixture.file, StreamType::kVideo);

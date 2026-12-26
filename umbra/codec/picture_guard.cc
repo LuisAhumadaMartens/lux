@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -26,6 +27,11 @@ constexpr std::array<std::uint8_t, 4> kStartCode = {0, 0, 0, 1};
 constexpr std::uint8_t kH264NalTypeMask = 0x1f;
 constexpr std::size_t kHevcNalHeaderBytes = 2;
 constexpr std::size_t kShortStartCodeBytes = 3;
+
+struct GuardOutput {
+  std::vector<std::uint8_t> annex_b;
+  bool dropped_enhancement_layer = false;
+};
 
 bool IsNalCodec(penumbra::CodecId codec) {
   return codec == penumbra::CodecId::kH264 || codec == penumbra::CodecId::kHevc;
@@ -78,12 +84,14 @@ absl::StatusOr<bool> AdmitH264Unit(Bytes unit, const PictureLimit& limit) {
   return true;
 }
 
-absl::StatusOr<bool> AdmitHevcUnit(Bytes unit, const PictureLimit& limit) {
+absl::StatusOr<bool> AdmitHevcUnit(Bytes unit, const PictureLimit& limit,
+                                   GuardOutput& output) {
   if (unit.size() < kHevcNalHeaderBytes) {
     return false;
   }
   const unsigned layer = ((unit[0] & 1U) << 5U) | (unit[1] >> 3U);
   if (layer != 0) {
+    output.dropped_enhancement_layer = true;
     return false;
   }
   if (((unit[0] >> 1U) & 0x3fU) != kHevcSpsNalType) {
@@ -96,8 +104,7 @@ absl::StatusOr<bool> AdmitHevcUnit(Bytes unit, const PictureLimit& limit) {
 }
 
 absl::Status AppendAdmitted(penumbra::CodecId codec, Bytes unit,
-                            const PictureLimit& limit,
-                            std::vector<std::uint8_t>& output) {
+                            const PictureLimit& limit, GuardOutput& output) {
   while (!unit.empty() && unit.back() == 0) {
     unit = unit.first(unit.size() - 1);
   }
@@ -107,19 +114,20 @@ absl::Status AppendAdmitted(penumbra::CodecId codec, Bytes unit,
   if (HoldsTruncatingCode(unit)) {
     return Corrupt("a NAL unit holds the forbidden bytes 00 00 02");
   }
-  LUX_ASSIGN_OR_RETURN(const bool admitted, codec == penumbra::CodecId::kH264
-                                                ? AdmitH264Unit(unit, limit)
-                                                : AdmitHevcUnit(unit, limit));
+  LUX_ASSIGN_OR_RETURN(const bool admitted,
+                       codec == penumbra::CodecId::kH264
+                           ? AdmitH264Unit(unit, limit)
+                           : AdmitHevcUnit(unit, limit, output));
   if (admitted) {
-    output.insert(output.end(), kStartCode.begin(), kStartCode.end());
-    output.insert(output.end(), unit.begin(), unit.end());
+    output.annex_b.insert(output.annex_b.end(), kStartCode.begin(),
+                          kStartCode.end());
+    output.annex_b.insert(output.annex_b.end(), unit.begin(), unit.end());
   }
   return absl::OkStatus();
 }
 
 absl::Status AppendEveryUnitIn(penumbra::CodecId codec, Bytes unit,
-                               const PictureLimit& limit,
-                               std::vector<std::uint8_t>& output) {
+                               const PictureLimit& limit, GuardOutput& output) {
   while (true) {
     const std::size_t code = FirstStartCode(unit);
     LUX_RETURN_IF_ERROR(AppendAdmitted(codec, unit.first(code), limit, output));
@@ -149,29 +157,29 @@ absl::StatusOr<std::vector<Bytes>> SplitUnits(Bytes data,
 absl::StatusOr<GuardedParameterSets> GuardAvcC(Bytes record,
                                                const PictureLimit& limit) {
   LUX_ASSIGN_OR_RETURN(const AvcConfig config, ParseAvcC(record));
-  GuardedParameterSets sets;
-  sets.nal_length_size = config.nal_length_size;
+  GuardOutput output;
   for (const auto* list : {&config.sps, &config.pps}) {
     for (const std::vector<std::uint8_t>& unit : *list) {
-      LUX_RETURN_IF_ERROR(AppendEveryUnitIn(penumbra::CodecId::kH264, unit,
-                                            limit, sets.annex_b));
+      LUX_RETURN_IF_ERROR(
+          AppendEveryUnitIn(penumbra::CodecId::kH264, unit, limit, output));
     }
   }
-  return sets;
+  return GuardedParameterSets{.annex_b = std::move(output.annex_b),
+                              .nal_length_size = config.nal_length_size};
 }
 
 absl::StatusOr<GuardedParameterSets> GuardHvcC(Bytes record,
                                                const PictureLimit& limit) {
   LUX_ASSIGN_OR_RETURN(const HevcConfig config, ParseHvcC(record));
-  GuardedParameterSets sets;
-  sets.nal_length_size = config.nal_length_size;
+  GuardOutput output;
   for (const HevcNalArray& array : config.arrays) {
     for (const std::vector<std::uint8_t>& unit : array.units) {
-      LUX_RETURN_IF_ERROR(AppendEveryUnitIn(penumbra::CodecId::kHevc, unit,
-                                            limit, sets.annex_b));
+      LUX_RETURN_IF_ERROR(
+          AppendEveryUnitIn(penumbra::CodecId::kHevc, unit, limit, output));
     }
   }
-  return sets;
+  return GuardedParameterSets{.annex_b = std::move(output.annex_b),
+                              .nal_length_size = config.nal_length_size};
 }
 
 }
@@ -192,12 +200,15 @@ absl::StatusOr<std::vector<std::uint8_t>> GuardNalUnits(
   }
   LUX_ASSIGN_OR_RETURN(const std::vector<Bytes> units,
                        SplitUnits(data, nal_length_size));
-  std::vector<std::uint8_t> output;
-  output.reserve(data.size() + (units.size() * kStartCode.size()));
+  GuardOutput output;
+  output.annex_b.reserve(data.size() + (units.size() * kStartCode.size()));
   for (const Bytes unit : units) {
     LUX_RETURN_IF_ERROR(AppendEveryUnitIn(codec, unit, limit, output));
   }
-  return output;
+  if (output.annex_b.empty() && !output.dropped_enhancement_layer) {
+    return Corrupt("a sample contains no usable NAL units");
+  }
+  return std::move(output.annex_b);
 }
 
 absl::StatusOr<GuardedParameterSets> GuardParameterSets(

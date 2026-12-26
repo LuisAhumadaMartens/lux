@@ -548,6 +548,12 @@ TEST(PictureGuardTest, LeavesNothingOfASampleWithoutBaseLayerUnits) {
   EXPECT_THAT(*guarded, IsEmpty());
 }
 
+TEST(PictureGuardTest, RefusesAnEmptyAccessUnit) {
+  const ByteVector delimiter{0, 0, 0, 1};
+  ExpectRefused(GuardNalUnits(CodecId::kHevc, delimiter, 0, kLimit).status(),
+                absl::StatusCode::kDataLoss, "LUX-3001");
+}
+
 TEST(PictureGuardTest, HandlesOnlyNalUnitCodecs) {
   EXPECT_EQ(GuardNalUnits(CodecId::kVp9, kSlice, 0, kLimit).status().code(),
             absl::StatusCode::kInvalidArgument);

@@ -392,6 +392,9 @@ absl::Status FfmpegDecoder::Decode(const EncodedSample& sample) {
     return prepared;
   }
   if (data.empty()) {
+    if (info_.codec == CodecId::kHevc) {
+      return absl::OkStatus();
+    }
     return CorruptSampleError("an empty sample");
   }
   if (data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
