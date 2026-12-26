@@ -16,10 +16,10 @@ namespace {
 
 TEST(ProbeReportTest, ReadsDecodersWithFlagsAndProfiles) {
   const auto decoders = ParseDecoderReport(
-      "c2.vendor.avc.decoder\tvideo/avc\t5\t0\t1:256,8:2048\t\n"
+      "c2.vendor.avc.decoder\tvideo/avc\t5\t\t1:256,8:2048\t\n"
       "c2.android.aac.decoder\taudio/"
-      "mp4a-latm\t2\t8\t\t8000:12000,48000:48000\n"
-      "c2.vendor.hevc.decoder.secure\tvideo/hevc\t25\t0\t\t\n");
+      "mp4a-latm\t2\t1:2,6:8\t\t8000:12000,48000:48000\n"
+      "c2.vendor.hevc.decoder.secure\tvideo/hevc\t25\t\t\t\n");
 
   ASSERT_TRUE(decoders.ok()) << decoders.status();
   ASSERT_EQ(decoders->size(), 3U);
@@ -30,7 +30,10 @@ TEST(ProbeReportTest, ReadsDecodersWithFlagsAndProfiles) {
             (std::vector<ProfileLevel>{{.profile = 1, .level = 256},
                                        {.profile = 8, .level = 2048}}));
   EXPECT_TRUE((*decoders)[1].software_only);
-  EXPECT_EQ((*decoders)[1].maximum_input_channels, 8);
+  EXPECT_EQ((*decoders)[1].input_channels,
+            (std::vector<ChannelCountRange>{{.minimum = 1, .maximum = 2},
+                                            {.minimum = 6, .maximum = 8}}));
+  EXPECT_TRUE((*decoders)[0].input_channels.empty());
   EXPECT_TRUE((*decoders)[1].profile_levels.empty());
   EXPECT_EQ((*decoders)[1].sample_rates,
             (std::vector<SampleRateRange>{
@@ -43,12 +46,14 @@ TEST(ProbeReportTest, ReadsDecodersWithFlagsAndProfiles) {
 
 TEST(ProbeReportTest, RejectsMalformedDecoderLines) {
   for (const char* report :
-       {"name\tvideo/avc\t1\t0\t", "\tvideo/avc\t1\t0\t\t", "name\t\t1\t0\t\t",
-        "name\tvideo/avc\tx\t0\t\t", "name\tvideo/avc\t1\tx\t\t",
-        "name\tvideo/avc\t1\t0\t1\t", "name\tvideo/avc\t1\t0\t1:x\t",
-        "name\taudio/opus\t1\t2\t\t48000", "name\taudio/opus\t1\t2\t\t8000:x",
-        "name\taudio/opus\t1\t2\t\t0:8000",
-        "name\taudio/opus\t1\t2\t\t48000:8000"}) {
+       {"name\tvideo/avc\t1\t\t", "\tvideo/avc\t1\t\t\t", "name\t\t1\t\t\t",
+        "name\tvideo/avc\tx\t\t\t", "name\taudio/opus\t1\t8\t\t",
+        "name\taudio/opus\t1\t1:x\t\t", "name\taudio/opus\t1\t0:8\t\t",
+        "name\taudio/opus\t1\t6:2\t\t", "name\tvideo/avc\t1\t\t1\t",
+        "name\tvideo/avc\t1\t\t1:x\t", "name\taudio/opus\t1\t1:2\t\t48000",
+        "name\taudio/opus\t1\t1:2\t\t8000:x",
+        "name\taudio/opus\t1\t1:2\t\t0:8000",
+        "name\taudio/opus\t1\t1:2\t\t48000:8000"}) {
     EXPECT_EQ(ParseDecoderReport(report).status().code(),
               absl::StatusCode::kDataLoss)
         << report;

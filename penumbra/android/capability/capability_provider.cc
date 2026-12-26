@@ -73,6 +73,14 @@ bool DecodesSampleRate(const DecoderDescription& decoder, int32_t rate) {
              });
 }
 
+bool DecodesChannelCount(const DecoderDescription& decoder, int32_t count) {
+  return count <= 0 || decoder.input_channels.empty() ||
+         std::ranges::any_of(
+             decoder.input_channels, [count](const ChannelCountRange& range) {
+               return count >= range.minimum && count <= range.maximum;
+             });
+}
+
 bool DecodesAudio(const DecoderDescription& decoder,
                   const reference_player::ParsedCodec& codec,
                   const AudioInfo* audio) {
@@ -82,8 +90,7 @@ bool DecodesAudio(const DecoderDescription& decoder,
   if (audio == nullptr) {
     return true;
   }
-  return (decoder.maximum_input_channels <= 0 ||
-          audio->channel_count <= decoder.maximum_input_channels) &&
+  return DecodesChannelCount(decoder, audio->channel_count) &&
          DecodesSampleRate(decoder, audio->sample_rate);
 }
 
@@ -106,9 +113,13 @@ absl::Status Validate(const CapabilityRequest& request) {
       return absl::InvalidArgumentError("frame rate must not be negative");
     }
   }
-  if (const auto* audio = std::get_if<AudioInfo>(&request.stream.format);
-      audio != nullptr && audio->sample_rate < 0) {
-    return absl::InvalidArgumentError("sample rate must not be negative");
+  if (const auto* audio = std::get_if<AudioInfo>(&request.stream.format)) {
+    if (audio->sample_rate < 0) {
+      return absl::InvalidArgumentError("sample rate must not be negative");
+    }
+    if (audio->channel_count < 0) {
+      return absl::InvalidArgumentError("channel count must not be negative");
+    }
   }
   return absl::OkStatus();
 }
@@ -251,7 +262,8 @@ AndroidCapabilityProvider::MatchVideoLocked(
     const DecoderDescription& decoder,
     const reference_player::ParsedCodec& codec,
     const CapabilityRequest& request) const {
-  if (!DecoderListsCodec(decoder, codec)) {
+  std::optional<ListedProfiles> listed = ListedProfilesFor(decoder, codec);
+  if (!listed.has_value()) {
     return std::nullopt;
   }
   const auto* video = std::get_if<VideoInfo>(&request.stream.format);
@@ -275,7 +287,9 @@ AndroidCapabilityProvider::MatchVideoLocked(
                                  .mime_type = decoder.mime_type,
                                  .width = width,
                                  .height = height,
-                                 .frame_rate = frame_rate});
+                                 .frame_rate = frame_rate,
+                                 .profiles = std::move(listed->profiles),
+                                 .level = listed->level});
   if (!support.ok()) {
     return support.status();
   }

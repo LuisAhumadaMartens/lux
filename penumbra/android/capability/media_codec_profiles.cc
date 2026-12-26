@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #include "penumbra/android/platform_probe.h"
 #include "penumbra/interface/stream_info.h"
@@ -218,33 +219,48 @@ std::optional<std::string_view> MimeTypeFor(CodecId codec) {
   return std::nullopt;
 }
 
-bool DecoderListsCodec(const DecoderDescription& decoder,
-                       const reference_player::ParsedCodec& codec) {
+std::optional<ListedProfiles> ListedProfilesFor(
+    const DecoderDescription& decoder,
+    const reference_player::ParsedCodec& codec) {
+  ListedProfiles listed;
   if (codec.profile < 0 || decoder.profile_levels.empty()) {
-    return true;
+    return listed;
   }
   const std::optional<ProfileSet> accepted = AcceptedProfiles(codec);
   if (!accepted.has_value()) {
-    return false;
+    return std::nullopt;
   }
-  std::optional<int32_t> required;
   if (codec.level >= 0) {
-    required = RequiredLevel(codec);
+    const std::optional<int32_t> required = RequiredLevel(codec);
     if (!required.has_value()) {
-      return false;
+      return std::nullopt;
+    }
+    listed.level = *required;
+  }
+  for (const ProfileLevel& entry : decoder.profile_levels) {
+    const bool profile_matches =
+        entry.profile != 0 &&
+        std::ranges::find(accepted->profiles, entry.profile) !=
+            accepted->profiles.end();
+    const bool tier_matches =
+        !codec.high_tier || (entry.level & kHevcHighTierLevels) != 0;
+    const bool level_matches =
+        listed.level == 0 || (tier_matches && entry.level >= listed.level);
+    if (profile_matches && level_matches &&
+        std::ranges::find(listed.profiles, entry.profile) ==
+            listed.profiles.end()) {
+      listed.profiles.push_back(entry.profile);
     }
   }
-  return std::ranges::any_of(
-      decoder.profile_levels, [&](const ProfileLevel& listed) {
-        const bool profile_matches =
-            listed.profile != 0 &&
-            std::ranges::find(accepted->profiles, listed.profile) !=
-                accepted->profiles.end();
-        const bool tier_matches =
-            !codec.high_tier || (listed.level & kHevcHighTierLevels) != 0;
-        return profile_matches && (!required.has_value() ||
-                                   (tier_matches && listed.level >= *required));
-      });
+  if (listed.profiles.empty()) {
+    return std::nullopt;
+  }
+  return listed;
+}
+
+bool DecoderListsCodec(const DecoderDescription& decoder,
+                       const reference_player::ParsedCodec& codec) {
+  return ListedProfilesFor(decoder, codec).has_value();
 }
 
 }

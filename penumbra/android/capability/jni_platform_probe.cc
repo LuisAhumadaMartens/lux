@@ -75,7 +75,7 @@ absl::StatusOr<std::shared_ptr<JniPlatformProbe>> JniPlatformProbe::Create(
       wanted = {{
           {&methods.describe_decoders, {"describeDecoders", "()[B"}},
           {&methods.describe_device, {"describeDevice", "()[B"}},
-          {&methods.video_support, {"videoSupport", "([B[BIID)I"}},
+          {&methods.video_support, {"videoSupport", "([B[BIID[II)I"}},
           {&methods.describe_display, {"describeDisplay", "()[I"}},
           {&methods.describe_audio_output, {"describeAudioOutput", "()[I"}},
           {&methods.start_observing, {"startObserving", "(J)V"}},
@@ -174,10 +174,23 @@ absl::StatusOr<VideoSupport> JniPlatformProbe::QueryVideoSupport(
   if (absl::Status status = CheckCall(env, "NewByteArray"); !status.ok()) {
     return status;
   }
-  const jint bits = env->CallIntMethod(probe_, methods_.video_support, name,
-                                       mime, static_cast<jint>(query.width),
-                                       static_cast<jint>(query.height),
-                                       static_cast<jdouble>(query.frame_rate));
+  const std::vector<jint> listed(query.profiles.begin(), query.profiles.end());
+  const auto count = static_cast<jsize>(listed.size());
+  jintArray profiles = env->NewIntArray(count);
+  if (absl::Status status = CheckCall(env, "NewIntArray"); !status.ok()) {
+    return status;
+  }
+  if (profiles == nullptr) {
+    return absl::ResourceExhaustedError("cannot pass the profiles");
+  }
+  if (count > 0) {
+    env->SetIntArrayRegion(profiles, 0, count, listed.data());
+  }
+  const jint bits = env->CallIntMethod(
+      probe_, methods_.video_support, name, mime,
+      static_cast<jint>(query.width), static_cast<jint>(query.height),
+      static_cast<jdouble>(query.frame_rate), profiles,
+      static_cast<jint>(query.level));
   if (absl::Status status = CheckCall(env, "videoSupport"); !status.ok()) {
     return status;
   }

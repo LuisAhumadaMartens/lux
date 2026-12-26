@@ -208,7 +208,7 @@ private val videoSizes =
         16384 to 16384,
     )
 private val frameRates = listOf(0, 30, 60, 120)
-private val channelCounts = listOf(1, 2, 6, 8, 64)
+private val channelCounts = listOf(1, 2, 3, 5, 6, 7, 8, 12, 64)
 private val sampleRates = listOf(8000, 11025, 22050, 44100, 48000, 88200, 96000, 192000, 384000)
 
 @RunWith(AndroidJUnit4::class)
@@ -239,7 +239,13 @@ class LuxCapabilityAgreementTest {
             !isSoftwareDecoder(info)
         }
 
-    private fun decodes(info: MediaCodecInfo, codec: VideoCodec, width: Int, height: Int): Boolean {
+    private fun decodes(
+        info: MediaCodecInfo,
+        codec: VideoCodec,
+        width: Int,
+        height: Int,
+        frameRate: Int = 0,
+    ): Boolean {
         val capabilities = info.getCapabilitiesForType(codec.mime)
         val video = capabilities.videoCapabilities
         val format =
@@ -248,6 +254,9 @@ class LuxCapabilityAgreementTest {
                 align(width, video.widthAlignment),
                 align(height, video.heightAlignment),
             )
+        if (frameRate > 0) {
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+        }
         if (codec.profiles.isEmpty() || capabilities.profileLevels.isEmpty()) {
             return capabilities.isFormatSupported(format)
         }
@@ -260,12 +269,12 @@ class LuxCapabilityAgreementTest {
 
     private fun reaches(
         info: MediaCodecInfo,
-        mime: String,
+        codec: VideoCodec,
         width: Int,
         height: Int,
         frameRate: Int,
     ): Boolean {
-        val video = info.getCapabilitiesForType(mime).videoCapabilities
+        val video = info.getCapabilitiesForType(codec.mime).videoCapabilities
         val alignedWidth = align(width, video.widthAlignment)
         val alignedHeight = align(height, video.heightAlignment)
         val samples =
@@ -276,7 +285,9 @@ class LuxCapabilityAgreementTest {
         if (frameRate == 0) {
             return true
         }
-        if (!video.areSizeAndRateSupported(alignedWidth, alignedHeight, frameRate.toDouble())) {
+        if (!video.areSizeAndRateSupported(alignedWidth, alignedHeight, frameRate.toDouble()) ||
+            !decodes(info, codec, width, height, frameRate)
+        ) {
             return false
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -307,7 +318,7 @@ class LuxCapabilityAgreementTest {
         if (able.isEmpty()) {
             return 0
         }
-        val smooth = able.filter { reaches(it, codec.mime, width, height, frameRate) }
+        val smooth = able.filter { reaches(it, codec, width, height, frameRate) }
         val best = smooth.ifEmpty { able }
         return SUPPORTED or
             (if (smooth.isEmpty()) 0 else SMOOTH) or
