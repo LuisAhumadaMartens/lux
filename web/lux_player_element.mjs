@@ -2412,7 +2412,7 @@ export class LuxPlayerElement extends HTMLElement {
     this.#layoutObserver?.disconnect();
     this.#layoutObserver = new globalThis.ResizeObserver(() => this.#scheduleFit());
     for (const node of [this, this.#parts.controls, this.#root, this.#parts.time, this.#parts.timeSecondary,
-      this.#parts.statsButton, this.#parts.pipButton]) {
+      this.#parts.statsButton]) {
       this.#layoutObserver.observe(node);
     }
   }

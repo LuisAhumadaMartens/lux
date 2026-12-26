@@ -42,7 +42,9 @@ private final class SpyCenter: LuxNowPlayingCenter {
 
 @MainActor
 private final class FakeWindow: LuxPictureInPictureWindow {
-    var isPossible = true
+    var isPossible = true {
+        didSet { owner.windowPossibilityDidChange() }
+    }
     var isActive = false
     var startsAutomatically = false
     private(set) var starts = 0
@@ -486,19 +488,33 @@ final class LuxPictureInPictureTests: XCTestCase {
         pictureInPicture.invalidate()
     }
 
-    func testOffersThePictureInPictureControlOnlyWhileAWindowExists() throws {
+    func testOffersThePictureInPictureControlOnlyWhileStartingIsPossible() throws {
         let player = try LuxPlayer()
         defer { try? player.close() }
         let ui = try LuxUI(player: player)
         let model = LuxUIModel(ui: ui)
         let harness = harness()
         let pictureInPicture = harness.pictureInPicture()
+        let window = try XCTUnwrap(harness.windows.first)
         let offered = { model.viewModel.controls.items.first { $0.name == "pip" }?.visible }
 
         player.drainEvents()
         XCTAssertEqual(offered(), false)
 
+        window.isPossible = false
         model.connect(pictureInPicture)
+        player.drainEvents()
+        XCTAssertEqual(offered(), false)
+
+        window.isPossible = true
+        player.drainEvents()
+        XCTAssertEqual(offered(), true)
+
+        window.isPossible = false
+        player.drainEvents()
+        XCTAssertEqual(offered(), false)
+
+        window.isPossible = true
         player.drainEvents()
         XCTAssertEqual(offered(), true)
 
@@ -507,7 +523,7 @@ final class LuxPictureInPictureTests: XCTestCase {
         XCTAssertEqual(offered(), false)
     }
 
-    func testADetachedModelStopsOfferingThePictureInPictureControl() throws {
+    func testADetachedModelStopsOfferingThePictureInPictureControl() async throws {
         let player = try LuxPlayer()
         defer { try? player.close() }
         let otherPlayer = try LuxPlayer()
@@ -523,10 +539,16 @@ final class LuxPictureInPictureTests: XCTestCase {
         }
 
         first.attach(pictureInPicture)
+        for _ in 0..<100 where offered(first) != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(offered(first), true)
 
         first.detach(pictureInPicture)
         second.attach(pictureInPicture)
+        for _ in 0..<100 where offered(first) != false || offered(second) != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(offered(first), false)
         XCTAssertEqual(offered(second), true)
 

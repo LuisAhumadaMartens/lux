@@ -38,8 +38,8 @@ enter or leave fullscreen or Picture in Picture. The app performs the change, th
 
 For Picture in Picture the package does the work: `LuxUIModel.connect(_:)` and `perform(_:with:)` join the model to
 `LuxPictureInPicture`, as [Apple system integration](apple-system-integration.md) describes. `connect(_:)` also tells
-the UI when a system window exists, so the built-in `pip` control appears only then. A host that drives Picture in
-Picture itself reports this with `LuxUIModel.reportPresentationAvailable(_:_:)`, which also takes `.fullscreen`.
+the UI when the system can start Picture in Picture. A host that drives Picture in Picture itself reports this
+with `LuxUIModel.reportPresentationAvailable(_:_:)`, which also takes `.fullscreen`.
 
 ## Taps
 
