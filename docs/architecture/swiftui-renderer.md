@@ -19,6 +19,7 @@ sections and the effects; this page covers how the Swift package consumes them.
 | Model | `LuxUIModel` | An `@Observable` model that reloads only the sections whose version changed and forwards host effects to one handler. |
 | Messages | `LuxUIMessages` | Resolves catalogue keys and arguments to text for the user's locale. |
 | Views | `LuxPlayerControls` | The SwiftUI control overlay, error panel, spinner and settings menu. |
+| Player | `LuxPlayerView` | The picture, an ad slot and the controls in one view that also [enters and leaves fullscreen](#player-view-and-fullscreen). |
 | Video | `LuxVideoView`, `LuxVideoUIView` | The picture. The view hands its layer to `LuxPlayer.setVideoOutput(_:)`, and the Apple port keeps the video layer inside it at its size. |
 | Captions | An overlay inside `LuxVideoUIView` | The showing cues, painted with Core Text from the [caption frame](ui-projection.md#caption-frames). |
 
@@ -44,6 +45,59 @@ On iPhone and iPad, `LuxPlayerControls` covers the player with a surface under t
 `toggleControls`, so the machine shows the hidden controls or hides visible ones. A host adds no gesture of its own.
 The [Apple sample app](../../antumbra/apps/apple-sample/README.md) tests that a tap brings the controls back after
 they hide.
+
+## Player view and fullscreen
+
+`LuxPlayerView` stacks three layers, from bottom to top: `LuxVideoView` with its captions, the ad slot and
+`LuxPlayerControls`. The ad slot is a view builder that an app or an ad provider fills, and it stays empty otherwise.
+It takes touches only during an ad break, and during a break the controls drop their full-screen tap and remote
+surfaces, so that no input over the ad reaches Lux
+([ADR-0042](../adr/0042-keep-player-chrome-off-the-ad-and-reduce-it-to-an-ad-band.md)). Captions move above the
+control bar while it shows.
+
+A `requestPresentation` effect for fullscreen or inline is performed by the view, so `effectHandler` does not receive
+it. The view moves the layers into a controller presented over the window and moves them back on the way out, as
+[ADR-0040](../adr/0040-fullscreen-and-picture-in-picture.md) asks of native apps. The views and the video layer are
+the same ones, so playback, captions and the selected tracks carry over. It then reports the mode it reached with
+`notifyPresentation(_:)`. A request it cannot carry out, because the view is in no window or another controller is
+already presented, is answered with `inline`.
+
+- **Back** in fullscreen, from the Siri Remote or a `backToApp` effect, leaves fullscreen first. The next press
+  reaches the app.
+- The VoiceOver escape gesture leaves fullscreen.
+- With `allowsPictureInPicture`, the view owns a
+  [`LuxPictureInPicture`](apple-system-integration.md#picture-in-picture) for its video layer and carries out the
+  Picture in Picture requests itself, so `effectHandler` does not receive them. That includes a request to leave
+  Picture in Picture for fullscreen or inline. The window closes when the view goes away.
+- Without it, Picture in Picture requests still reach `effectHandler`. A request to leave it for fullscreen or inline
+  also reaches the app, which has to stop its own Picture in Picture controller.
+- While the model is in Picture in Picture, the controls and the captions are hidden, and both return with the
+  previous presentation.
+- On iPhone, fullscreen turns to the `fullscreenOrientation` the app chose, `landscape` by default, through
+  `UIWindowScene.requestGeometryUpdate(_:errorHandler:)`, and turns back on the way out. An orientation the app does
+  not support is ignored. The player does not know the video's aspect ratio, so an app that plays upright video
+  passes `portrait` or `unchanged`.
+- On iPad and Apple TV the orientation never changes. Fullscreen covers the window, so it follows Split View, Slide
+  Over and Stage Manager resizing.
+- An app may give the view another `LuxUIModel` while it is fullscreen, for example for the next item of a playlist.
+  The player stays fullscreen, the new model is told so, and the model it replaces is told that it is inline again.
+- The layers live in their own hosting controller, which is what lets them move. UIKit traits such as the colour
+  scheme, the contrast setting and the text size still reach them, but SwiftUI environment values and environment
+  objects set around `LuxPlayerView` do not reach the ad slot. An app sets what its ad view reads inside the view
+  builder, where the modifiers travel with the view.
+
+The app supplies the model, and its `effectHandler` still handles everything else:
+
+```swift
+LuxPlayerView(player: player, model: model, icons: icons) {
+    AdContainer()
+        .environment(adSession)
+}
+```
+
+`LuxPlayerViewTests` checks the effect routing, the reparenting and the resizing. The
+[sample app](../../antumbra/apps/apple-sample/README.md) UI tests enter and leave fullscreen during playback with
+captions and a chosen audio track, and rotate the simulator.
 
 ## Styling
 
@@ -110,6 +164,12 @@ row in both directions. It checks that directional input skips unavailable contr
 enabled controls at the edges of the row, and crosses the volume control repeatedly. A second test verifies that three
 presses of Back close Settings, hide the controls, and return to the host. The Apple workflow publishes both cases in `Remote.xcresult` and
 `remote-junit.xml`.
+
+The Apple sample app's `LuxSample` scheme exercises the remote with a loopback HLS stream on the latest
+Apple TV simulator. It selects Spanish audio and English captions through Settings, then checks that
+playback advances with both tracks selected. A separate case seeks forward and back while paused and
+checks that each preview closes and that focus stays on the seek bar. The sample app test results are
+in `Sample.xcresult`.
 
 To repeat the UI test after packaging the tvOS simulator slice, run the following from the repository root.
 
@@ -186,10 +246,8 @@ range at the largest accessibility text size. The test attaches the top and bott
 
 ## Not yet built
 
-- Fullscreen and rotation hand-over with `UIWindowScene.requestGeometryUpdate(_:errorHandler:)`, and the layering
-  slots that #214 needs.
+- Choosing the fullscreen orientation from the video's aspect ratio, which the C ABI does not report.
 - Bitmap cues, the viewer's caption font and caption mirroring for Picture in Picture.
-- iPad multitasking behaviour.
 - Playback-backed `XCUIRemote` tests for track selection and seek previews, and the physical Siri Remote checklist
   from #211.
 - Reference snapshots for the remaining overlay states and the full player, and the XCUITest pass with

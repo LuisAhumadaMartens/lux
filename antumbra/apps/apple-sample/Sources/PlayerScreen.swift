@@ -13,7 +13,6 @@ struct PlayerScreen: View {
     @State private var session: PlaybackSession?
     @State private var failure = ""
     @State private var showsStatistics = false
-    @State private var fullscreen = false
 
     @Environment(\.dismiss) private var dismiss
 
@@ -21,14 +20,15 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let session {
-                LuxVideoView(player: session.player)
-                    .ignoresSafeArea()
-                LuxPlayerControls(model: session.model, icons: icons, density: session.density, remote: session.remote)
+                LuxPlayerView(
+                    player: session.player, model: session.model, icons: icons, density: session.density,
+                    remote: session.remote, allowsPictureInPicture: true)
+                .ignoresSafeArea()
                 if showsStatistics, let statistics = session.statistics {
                     StatisticsOverlay(statistics: statistics)
                 }
                 if options.report {
-                    reportLabel(session.report.json)
+                    reportLabel(session)
                 }
             } else if !failure.isEmpty {
                 Text(failure)
@@ -38,23 +38,50 @@ struct PlayerScreen: View {
         }
         .navigationTitle(entry.title)
         .toolbar {
-            Button("Statistics") {
-                showsStatistics.toggle()
+            if let session, session.offersPictureInPicture {
+                ToolbarItem(placement: pictureInPicturePlacement) {
+                    Button("Picture in Picture", systemImage: "pip.enter") {
+                        session.model.send(.togglePictureInPicture)
+                    }
+                    .accessibilityIdentifier("sample.pip")
+                }
             }
-            .accessibilityIdentifier("sample.statistics")
+            ToolbarItem {
+                LuxRoutePickerView()
+                    .frame(width: 44, height: 44)
+                    .accessibilityIdentifier("sample.airplay")
+            }
+            ToolbarItem {
+                statisticsButton
+            }
         }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(fullscreen ? .hidden : .visible, for: .navigationBar)
-        .statusBarHidden(fullscreen)
         #endif
         .onAppear(perform: open)
         .onDisappear(perform: close)
     }
 
-    private func reportLabel(_ json: String) -> some View {
-        VStack {
-            Text(json)
+    private var statisticsButton: some View {
+        Button("Statistics") {
+            showsStatistics.toggle()
+        }
+        .accessibilityIdentifier("sample.statistics")
+    }
+
+    private var pictureInPicturePlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarLeading
+        #else
+        .automatic
+        #endif
+    }
+
+    private func reportLabel(_ session: PlaybackSession) -> some View {
+        var report = session.report
+        report.scrubPreview = session.model.viewModel.seekBar.scrub != nil
+        return VStack {
+            Text(report.json)
                 .font(.caption2)
                 .foregroundStyle(.white)
                 .lineLimit(3)
@@ -67,7 +94,8 @@ struct PlayerScreen: View {
     private func open() {
         guard session == nil else { return }
         do {
-            let session = try PlaybackSession(stream: entry.id, settings: settings.overrides, log: log)
+            let session = try PlaybackSession(
+                stream: entry.id, title: entry.title, settings: settings.overrides, log: log)
             session.model.effectHandler = { effect in
                 handle(effect)
             }
@@ -86,9 +114,6 @@ struct PlayerScreen: View {
 
     private func handle(_ effect: LuxUIEffect) {
         switch effect {
-        case .requestPresentation(let presentation):
-            fullscreen = presentation == .fullscreen
-            session?.model.notifyPresentation(fullscreen ? .fullscreen : .inline)
         case .backToApp:
             dismiss()
         default:

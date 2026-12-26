@@ -250,6 +250,25 @@ TEST_P(AmbientEffectGoldenTest, TheEffectReceivesTheExtentAndTheBackdrop) {
   }
 }
 
+TEST_P(AmbientEffectGoldenTest, EffectCoordinatesStartAtTheTopOfThePicture) {
+  const PixelSize size = testing::Size(8, 64);
+  RgbaImage input = Uniform(size, {.red = 200, .green = 0, .blue = 0});
+  for (int32_t y = 0; y < size.height; ++y) {
+    const auto green = static_cast<uint8_t>((4 * y) + 2);
+    for (int32_t x = 0; x < size.width; ++x) {
+      input.pixels.at(Offset(size, x, y) + 1) = green;
+    }
+  }
+
+  const RgbaImage output = Filter(
+      input, {EffectPass(MakeSampleEffect(), SampleStack(), kRaw, size)});
+  ASSERT_EQ(output.size, size);
+  EXPECT_NEAR(output.pixels.at(Offset(size, 4, 32) + 2), 200, 2);
+  EXPECT_NEAR(output.pixels.at(Offset(size, 4, 0) + 1), 2, 2);
+  EXPECT_NEAR(output.pixels.at(Offset(size, 4, 32) + 1), 130, 2);
+  EXPECT_NEAR(output.pixels.at(Offset(size, 4, 63) + 1), 254, 2);
+}
+
 TEST_P(AmbientEffectGoldenTest, TheEffectReadsTheBlurOnlyWhenItAsksForIt) {
   const PixelSize size = testing::Size(128, 64);
   RgbaImage input = Uniform(size, Rgb8{});

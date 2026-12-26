@@ -15,6 +15,7 @@ target_compile_definitions(desktop_ui_unit_test PRIVATE
 target_include_directories(desktop_ui_unit_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${PROJECT_SOURCE_DIR}/umbra/player/internal_include"
+  "${PROJECT_SOURCE_DIR}/test/umbra/theme"
   "${PROJECT_SOURCE_DIR}/test/umbra/ui")
 target_link_libraries(desktop_ui_unit_test PRIVATE
   lux::desktop_ui umbra::caption_preferences umbra::settings

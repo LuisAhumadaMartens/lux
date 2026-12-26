@@ -90,7 +90,8 @@ LiveTimeline MakeTimeline(
           .min_rate = latency.min_rate,
           .max_rate = latency.max_rate,
           .edge_step = segment,
-          .segment_duration = segment};
+          .segment_duration = segment,
+          .clock_position = std::nullopt};
 }
 
 LiveBehindWindowRecovery ToRecovery(
@@ -206,8 +207,13 @@ std::optional<LiveTimeline> DashLiveTimeline(
       live.target_segment_duration = segment;
     }
   }
-  return MakeTimeline(live, window->start, window->available_end, load_settings,
-                      false);
+  LiveTimeline timeline = MakeTimeline(
+      live, window->start, window->available_end, load_settings, false);
+  if (window->available_early && window->clock.is_finite()) {
+    timeline.clock_position = std::clamp(window->clock, timeline.window_start,
+                                         timeline.edge + timeline.edge_step);
+  }
+  return timeline;
 }
 
 }

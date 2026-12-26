@@ -546,6 +546,29 @@ test("a registered effect draws in place of its fallback, within the working ima
   });
 });
 
+test("a registered effect reads the top of the picture at the start of its vertical coordinates", async () => {
+  const orientation = {
+    name: swap.name,
+    parameters: swap.parameters,
+    fragment: `#version 300 es
+precision highp float;
+uniform sampler2D image;
+in vec2 position;
+out vec4 colour;
+void main() {
+  colour = vec4(position.y, texture(image, position).g, 0.0, 1.0);
+}`,
+  };
+  await withPage(async (page) => {
+    await startEffect(page, { halves: true });
+    assert.equal(await register(page, orientation), "registered");
+    await eventually(page, [[8, 2], [8, 177]], ([top, bottom]) => {
+      near(top, [4, effectPicture[1], 0], 6, "top of the working image");
+      near(bottom, [251, 0, 0], 6, "bottom of the working image");
+    });
+  });
+});
+
 test("a translucent effect result shows the fill colour through it", async () => {
   await withPage(async (page) => {
     await startEffect(page, { filter: "veil" });

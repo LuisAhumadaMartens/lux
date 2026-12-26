@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <utility>
 
@@ -124,6 +125,20 @@ TEST_P(LifecycleConformance, RejectsInvalidConfigurationWithoutRetainingIt) {
             absl::StatusCode::kInvalidArgument);
   receiver.reset();
   EXPECT_TRUE(retained.expired());
+}
+
+TEST_P(LifecycleConformance, AcceptsTheWholeEnqueueAheadRange) {
+  EXPECT_TRUE(TryCreate(DefaultPlayerConfig(),
+                        std::make_shared<RecordingReceiver>(Control()))
+                  .ok());
+  for (const int64_t milliseconds : {int64_t{100}, int64_t{5000}}) {
+    auto config = DefaultPlayerConfig();
+    config.enqueue_ahead = TimeDelta::FromMilliseconds(milliseconds);
+    EXPECT_TRUE(TryCreate(std::move(config),
+                          std::make_shared<RecordingReceiver>(Control()))
+                    .ok())
+        << milliseconds;
+  }
 }
 
 TEST_P(LifecycleConformance, UnsupportedCodecIsReportedAsUnimplemented) {

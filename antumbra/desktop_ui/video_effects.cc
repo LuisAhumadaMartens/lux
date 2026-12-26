@@ -4,50 +4,15 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
-#include <string_view>
 #include <utility>
 
 #include "lux/desktop_ui/desktop_window.h"
 #include "penumbra/desktop/video/ambient_filter.h"
 #include "penumbra/interface/port_types.h"
+#include "umbra/theme/effect_names.h"
 
 namespace lux::desktop_ui {
 namespace {
-
-constexpr std::size_t kMinNameLabels = 3;
-constexpr std::size_t kMaxNameLabels = 8;
-
-bool IsLower(char letter) { return letter >= 'a' && letter <= 'z'; }
-
-bool IsDigit(char letter) { return letter >= '0' && letter <= '9'; }
-
-bool IsLabel(std::string_view label, bool underscores) {
-  if (label.empty() || !IsLower(label.front())) {
-    return false;
-  }
-  return std::ranges::all_of(label, [underscores](char letter) {
-    return IsLower(letter) || IsDigit(letter) || (underscores && letter == '_');
-  });
-}
-
-bool IsEffectName(std::string_view name) {
-  if (name.size() > kMaxVideoEffectNameLength) {
-    return false;
-  }
-  std::size_t labels = 0;
-  while (true) {
-    const std::size_t dot = name.find('.');
-    if (!IsLabel(name.substr(0, dot), labels > 0)) {
-      return false;
-    }
-    ++labels;
-    if (dot == std::string_view::npos) {
-      break;
-    }
-    name.remove_prefix(dot + 1);
-  }
-  return labels >= kMinNameLabels && labels <= kMaxNameLabels;
-}
 
 bool HasValidParameters(const VideoEffect& effect) {
   if (effect.parameters.size() > penumbra::kMaxVideoFilterEffectParameters) {
@@ -55,8 +20,8 @@ bool HasValidParameters(const VideoEffect& effect) {
   }
   for (auto parameter = effect.parameters.begin();
        parameter != effect.parameters.end(); ++parameter) {
-    if (parameter->name.size() > kMaxVideoEffectParameterNameLength ||
-        !IsLabel(parameter->name, true) || !std::isfinite(parameter->value) ||
+    if (!umbra::theme::IsEffectParameterName(parameter->name) ||
+        !std::isfinite(parameter->value) ||
         std::ranges::find(effect.parameters.begin(), parameter, parameter->name,
                           &VideoEffectParameter::name) != parameter) {
       return false;
@@ -68,7 +33,7 @@ bool HasValidParameters(const VideoEffect& effect) {
 }
 
 VideoEffectStatus CheckVideoEffect(const VideoEffect& effect) {
-  if (!IsEffectName(effect.name)) {
+  if (!umbra::theme::IsEffectName(effect.name)) {
     return VideoEffectStatus::kInvalidName;
   }
   if (!HasValidParameters(effect)) {

@@ -106,8 +106,8 @@ synchroniser, or uses the video output's own synchroniser when there is no audio
 - While the clock runs, a tick every quarter of `enqueue_ahead`, at least 10 ms, refreshes the levels, so the next
   grant, a starvation and an end of stream are noticed without a platform event. A boundary observer at the last
   presentation time ends the stream at the exact time. The tick stops when the clock is held.
-- `apple.video.enqueue_ahead_ms` of the issue does not exist as a key. It is a `SampleBufferPlayerOptions` field
-  until the maintainer names the key (decision 120 in `pending-decisions.md`). `apple.video.decoder_preference` is
+- `apple.video.enqueue_ahead_ms` of the issue is the platform-neutral key `playback.enqueue_ahead_ms` (decision 120),
+  which reaches the port in `PlayerConfig::enqueue_ahead`. `apple.video.decoder_preference` is
   `decode.prefer_hardware`, which already reaches the port in `PlayerConfig::decoder`.
 
 ### Seeks, failures and the background
@@ -162,7 +162,7 @@ decoder chain supports. The path is not part of this change.
   the control runner, one session per player, and `LUX_DEFAULT_APPLE_PORT` in the C API.
 - Wiring the player into the port conformance kit on a simulator, with the video cases of #204.
 - The software fallback above, with its capability answers.
-- The settings key for `enqueue_ahead` (decision 120), and the display-criteria and audio-session hooks (#205, #206).
+- The display-criteria and audio-session hooks (#205, #206).
 - The background and foreground UI test and the reference-device runs, which need devices (D-22).
 
 ## Pros and cons of the options
@@ -182,7 +182,7 @@ decoder chain supports. The path is not part of this change.
 
 ## References
 
-- [Apple: AVSampleBufferRenderSynchronizer](https://developer.apple.com/documentation/avfoundation/avsamplebufferrendersynchronizer)
+- [Apple: sample buffer render synchroniser](https://developer.apple.com/documentation/avfoundation/avsamplebufferrendersynchronizer)
 - [Apple: AVSampleBufferVideoRenderer](https://developer.apple.com/documentation/avfoundation/avsamplebuffervideorenderer)
 - [ADR-0016](0016-penumbra-port-contract.md), [ADR-0024](0024-media-clock-and-av-sync.md),
   [ADR-0045](0045-render-apple-playback-from-sample-buffers-with-an-avplayer-capability-in-m7.md),

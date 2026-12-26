@@ -35,6 +35,8 @@ using ThemeFiles = std::map<std::string, std::string>;
 void Report(std::vector<Diagnostic>& diagnostics, Severity severity,
             std::string rule, std::string file, std::string member,
             std::string message);
+void ReportRenderFailure(std::vector<Diagnostic>& diagnostics,
+                         std::string message);
 
 [[nodiscard]] bool IsJsonFile(std::string_view path);
 [[nodiscard]] bool IsFontFile(std::string_view path);

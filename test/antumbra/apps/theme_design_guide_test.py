@@ -30,6 +30,7 @@ STEPS = {
 }
 REJECTED = {"dusk-faint": "theme.contrast.error"}
 CMAKE_DEFINITIONS = {"LUX_BUILD_TESTS", "LUX_THEMES"}
+SDK_SAMPLES = ("c", "js", "kotlin", "swift")
 tool = None
 
 
@@ -138,6 +139,8 @@ class ThemeDesignGuideTest(unittest.TestCase):
         applied = []
         commands = 0
         for language, title, body in blocks():
+            if language in SDK_SAMPLES:
+                continue
             if title:
                 path = pathlib.PurePosixPath(title)
                 self.assertEqual(str(path.parent), EXAMPLES)

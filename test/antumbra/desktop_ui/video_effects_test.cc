@@ -1,16 +1,25 @@
 #include "lux/desktop_ui/video_effects.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "absl/strings/str_cat.h"
 #include "gtest/gtest.h"
 #include "lux/desktop_ui/desktop_window.h"
+#include "manifest_test_support.h"
 #include "penumbra/desktop/video/ambient_filter.h"
 #include "penumbra/interface/port_types.h"
+#include "umbra/base/json.h"
+#include "umbra/theme/contract.h"
+#include "umbra/theme/effect_names.h"
+#include "umbra/theme/manifest.h"
+#include "umbra/theme/theme_files.h"
 
 namespace lux::desktop_ui {
 namespace {
@@ -26,6 +35,28 @@ VideoEffect Refraction() {
                      .passes = 1,
                      .spirv = kSpirv,
                      .msl = kMsl};
+}
+
+bool ThemeAcceptsEffect(std::string_view name, std::string_view parameter,
+                        std::string_view diagnostic_rule) {
+  namespace fixtures = umbra::theme::manifest_testing;
+  umbra::base::JsonValue manifest = fixtures::Parse(
+      fixtures::ReadText(LUX_UI_LAYOUT_FIXTURE_DIR "/slate.theme.json"));
+  fixtures::Edit(manifest, "set", "/filters",
+                 fixtures::Parse(absl::StrCat(
+                     R"({"registered":[{"op":"effect","name":")", name,
+                     R"(","parameters":{")", parameter,
+                     R"(":1},"fallback":[{"op":"saturate","amount":1}]}]})")));
+  const umbra::theme::Contract& contract = umbra::theme::EmbeddedContract();
+  const umbra::theme::ThemeFiles files =
+      fixtures::FilesFor(fixtures::Serialise(manifest), contract);
+  std::vector<umbra::theme::Diagnostic> diagnostics;
+  const bool valid = umbra::theme::ValidateTheme(files, contract, diagnostics);
+  EXPECT_EQ(valid, std::ranges::none_of(
+                       diagnostics, [diagnostic_rule](const auto& diagnostic) {
+                         return diagnostic.rule == diagnostic_rule;
+                       }));
+  return valid;
 }
 
 TEST(VideoEffectTest, AcceptsAWellFormedEffect) {
@@ -45,16 +76,29 @@ TEST(VideoEffectTest, TheNameFollowsTheThemeFormat) {
     effect.name = name;
     EXPECT_EQ(CheckVideoEffect(effect), VideoEffectStatus::kInvalidName)
         << name;
+    EXPECT_FALSE(
+        ThemeAcceptsEffect(name, "strength", "theme.filter.effect.name"))
+        << name;
   }
   for (const char* name :
        {"cat.lux.effect", "c4t.lux.effect_2", "a.b.c.d.e.f.g.h"}) {
     VideoEffect effect = Refraction();
     effect.name = name;
     EXPECT_EQ(CheckVideoEffect(effect), VideoEffectStatus::kRegistered) << name;
+    EXPECT_TRUE(
+        ThemeAcceptsEffect(name, "strength", "theme.filter.effect.name"))
+        << name;
   }
   VideoEffect long_name = Refraction();
-  long_name.name = "cat.lux." + std::string(kMaxVideoEffectNameLength, 'a');
+  long_name.name =
+      "cat.lux." + std::string(umbra::theme::kMaxEffectNameLength - 8, 'a');
+  EXPECT_EQ(CheckVideoEffect(long_name), VideoEffectStatus::kRegistered);
+  EXPECT_TRUE(ThemeAcceptsEffect(long_name.name, "strength",
+                                 "theme.filter.effect.name"));
+  long_name.name += 'a';
   EXPECT_EQ(CheckVideoEffect(long_name), VideoEffectStatus::kInvalidName);
+  EXPECT_FALSE(ThemeAcceptsEffect(long_name.name, "strength",
+                                  "theme.filter.effect.name"));
 }
 
 TEST(VideoEffectTest, ParametersAreSixteenUniqueFiniteNumbersAtMost) {
@@ -78,11 +122,21 @@ TEST(VideoEffectTest, ParametersAreSixteenUniqueFiniteNumbersAtMost) {
     effect.parameters.front().name = name;
     EXPECT_EQ(CheckVideoEffect(effect), VideoEffectStatus::kInvalidParameters)
         << name;
+    EXPECT_FALSE(
+        ThemeAcceptsEffect(effect.name, name, "theme.filter.effect.parameters"))
+        << name;
   }
   VideoEffect long_name = Refraction();
-  long_name.parameters.front().name =
-      std::string(kMaxVideoEffectParameterNameLength + 1, 'a');
+  std::string& parameter_name = long_name.parameters.front().name;
+  parameter_name =
+      std::string(umbra::theme::kMaxEffectParameterNameLength, 'a');
+  EXPECT_EQ(CheckVideoEffect(long_name), VideoEffectStatus::kRegistered);
+  EXPECT_TRUE(ThemeAcceptsEffect(long_name.name, parameter_name,
+                                 "theme.filter.effect.parameters"));
+  parameter_name += 'a';
   EXPECT_EQ(CheckVideoEffect(long_name), VideoEffectStatus::kInvalidParameters);
+  EXPECT_FALSE(ThemeAcceptsEffect(long_name.name, parameter_name,
+                                  "theme.filter.effect.parameters"));
 
   VideoEffect infinite = Refraction();
   infinite.parameters.front().value = std::numeric_limits<float>::infinity();

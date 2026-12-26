@@ -836,7 +836,8 @@ void DescribeLiveSource(umbra::pipeline::test::SourceControl& source) {
       .min_rate = 0.97,
       .max_rate = 1.03,
       .edge_step = penumbra::TimeDelta::FromSeconds(2),
-      .segment_duration = penumbra::TimeDelta::FromSeconds(2)};
+      .segment_duration = penumbra::TimeDelta::FromSeconds(2),
+      .clock_position = std::nullopt};
   source.description.start_position = penumbra::MediaTime::FromSeconds(14);
   source.first_sample_ms = 14000;
 }
@@ -1350,7 +1351,8 @@ TEST_P(CApiAdTimelineTest, ReportsTheSharedFixtureTimeline) {
         .min_rate = 1.0,
         .max_rate = 1.0,
         .edge_step = penumbra::TimeDelta::FromSeconds(2),
-        .segment_duration = penumbra::TimeDelta::FromSeconds(2)};
+        .segment_duration = penumbra::TimeDelta::FromSeconds(2),
+        .clock_position = std::nullopt};
     source_->description.start_position = penumbra::MediaTime::FromSeconds(0);
   }
   const std::string url = "https://example.test/timeline.m3u8";

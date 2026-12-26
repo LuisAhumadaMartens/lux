@@ -20,6 +20,7 @@ const bindingsDirectory = resolve(repositoryRoot, process.env.LUX_WASM_BINDINGS_
 const media = resolve(repositoryRoot, browserName === "chromium"
   ? "test/fixtures/decode/av1_main.mp4"
   : "test/umbra/demux/fixtures/progressive_faststart.mp4");
+const vectors = JSON.parse(await readFile(resolve(repositoryRoot, "test/fixtures/theme_animation_vectors.json"), "utf8"));
 const skipEngine = process.env.LUX_TEST_WASM_BINDINGS !== "1" && "needs the wasm-release module; set LUX_TEST_WASM_BINDINGS=1";
 const types = new Map([[".mjs", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".wasm", "application/wasm"]]);
 const contentSecurityPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; "
@@ -757,5 +758,260 @@ test("animates the volume icon when the player is muted", { skip: skipEngine }, 
       return false;
     });
     assert.equal(animated, true);
+  });
+});
+
+const square = (x, y, side) => [[x, y], [x + side, y], [x + side, y + side], [x, y + side]];
+const outline = ([first, ...rest]) => [["M", ...first], ...rest.map((point) => ["L", ...point]), ["Z"]];
+const outlines = {
+  fullscreen_enter: square(2, 2, 8), fullscreen_exit: square(8, 6, 12),
+  seek_ripple: square(10, 10, 4), seek_ripple_wide: square(2, 4, 16),
+};
+
+function drawing(...nodes) {
+  return { view_box: [0, 0, 24, 24], nodes: [{ element: "svg", parent: null, attributes: {} }, ...nodes] };
+}
+
+const shape = (points, attributes = {}) => ({
+  element: "path", parent: 0, attributes: { id: "body", ...attributes }, commands: outline(points),
+});
+const line = (attributes) => ({
+  element: "path", parent: 0, attributes: { id: "arc", fill: "none", stroke: "#000000", ...attributes },
+  commands: [["M", 2, 12], ["L", 22, 12]],
+});
+const vectorDrawings = {
+  ...Object.fromEntries(Object.entries(outlines).map(([name, points]) => [name, drawing(shape(points))])),
+  painted: drawing(
+    { element: "linearGradient", parent: 0, attributes: { id: "shade" } },
+    { element: "stop", parent: 1, attributes: { offset: "0", "stop-color": "#000000" } },
+    { element: "stop", parent: 1, attributes: { offset: "1", "stop-color": "#ffffff" } },
+    line({}), shape(square(4, 4, 16), { fill: "url(#shade)" })),
+  ripple: drawing(line({ "stroke-width": "2" })),
+};
+
+const vectorSlots = Object.keys(vectors.animations);
+const definitionsOf = (context) => (context === "full" ? vectors.animations : vectors.reduced.animations);
+
+function vectorLayout(slot) {
+  return {
+    ...Object.fromEntries(Array.from({ length: 31 }, (_, index) => [`item${index}`, "box"])),
+    region: "box", "region.bottom": "box", "region.centre": "box", knob: "box", track: "box",
+    icon: slot === "fullscreenToggle" ? "fullscreen_exit" : "painted",
+    "decoration.seek_ripple": "ripple",
+  };
+}
+
+async function arrange(tab, slot) {
+  await tab.evaluate(([more, layout]) => {
+    globalThis.harness.define(more);
+    globalThis.harness.reset(layout);
+  }, [vectorDrawings, vectorLayout(slot)]);
+}
+
+const playAt = (tab, slot, definition, options, time) => tab.evaluate(
+  ([name, resolved, extra, at]) => globalThis.harness.playAt(name, resolved, extra, at),
+  [slot, definition, options, time]);
+
+const animationCount = (tab) => tab.evaluate(() => document.getAnimations().length);
+
+function appearance(tab) {
+  return tab.evaluate(() => [...document.querySelectorAll("#stage *")].map((node) => {
+    const style = getComputedStyle(node);
+    return [node.localName, style.opacity, style.transform, style.fill, style.stroke, style.strokeDasharray,
+      style.strokeDashoffset, style.stopColor, style.clipPath, style.visibility, style.d, node.getAttribute("d"),
+      node.getAttribute("offset")].join("|").replace(/lux-icon-\d+-/g, "");
+  }));
+}
+
+function observe(tab, id) {
+  return tab.evaluate((wanted) => {
+    const node = document.getElementById(wanted);
+    const target = node.querySelector(":scope > svg") ?? node;
+    const style = getComputedStyle(target);
+    const drawn = (path) => {
+      const styled = path === null ? undefined : getComputedStyle(path).d;
+      return styled === undefined || styled === "none" ? path?.getAttribute("d") ?? "" : styled;
+    };
+    const paths = [...target.querySelectorAll("path")].filter((path) => path.closest("clipPath") === null);
+    const painted = (property) => paths.map((path) => getComputedStyle(path)[property])
+      .find((value) => value !== "none" && !value.startsWith("url(")) ?? "";
+    const stop = target.querySelector("stop");
+    return {
+      opacity: style.opacity,
+      transform: style.transform,
+      fill: painted("fill"),
+      stroke: painted("stroke"),
+      path: drawn(paths[0] ?? null),
+      clip: drawn(target.querySelector("clipPath path")),
+      dashes: paths.length === 0 ? "" : getComputedStyle(paths[0]).strokeDasharray,
+      dashOffset: paths.length === 0 ? "" : getComputedStyle(paths[0]).strokeDashoffset,
+      length: paths[0]?.getTotalLength() ?? 0,
+      stopColor: stop === null ? "" : getComputedStyle(stop).stopColor,
+      stopOffset: stop?.getAttribute("offset") ?? "",
+    };
+  }, id);
+}
+
+function matrixOf(transform) {
+  return transform === "none" ? [1, 0, 0, 1, 0, 0] : numbers(transform);
+}
+
+function anchors(path) {
+  const values = numbers(path);
+  const points = [[values[0], values[1]]];
+  for (let index = 2; index + 5 < values.length; index += 6) {
+    points.push([values[index + 4], values[index + 5]]);
+  }
+  return points.flat();
+}
+
+function compareColour(text, expected, tolerance, message) {
+  const [red, green, blue, alpha = 1] = numbers(text);
+  close([red / 255, green / 255, blue / 255, alpha], expected, tolerance + 0.5 / 255, message);
+}
+
+function compare(sample, seen, sharing, message) {
+  const { tolerance } = vectors;
+  const expected = sample.numbers;
+  switch (sample.property) {
+    case "opacity":
+      close([Number(seen.opacity)], [expected[0]], tolerance, message);
+      break;
+    case "translate": {
+      const [, , , , x, y] = matrixOf(seen.transform);
+      close([x / 96, y / 96], expected, tolerance, message);
+      break;
+    }
+    case "rotate": {
+      const [a, b] = matrixOf(seen.transform);
+      const turned = Math.atan2(b, a) * 180 / Math.PI;
+      close([((turned - expected[0]) % 360 + 540) % 360 - 180], [0], tolerance, message);
+      break;
+    }
+    case "scale": {
+      const [a, , , d] = matrixOf(seen.transform);
+      close([a, d], expected, tolerance, message);
+      break;
+    }
+    case "trim": {
+      const [drawn] = numbers(seen.dashes);
+      const start = (sharing - numbers(seen.dashOffset)[0]) / seen.length;
+      close([start, start + drawn / seen.length], expected, tolerance, message);
+      break;
+    }
+    case "dash_offset":
+      close([numbers(seen.dashOffset)[0] + sharing * seen.length], [expected[0]], tolerance, message);
+      break;
+    case "fill":
+    case "stroke":
+      compareColour(seen[sample.property], sample.colour, tolerance, message);
+      break;
+    case "stop_color":
+      compareColour(seen.stopColor, sample.colour, tolerance, message);
+      break;
+    case "stop_offset":
+      close([Number(seen.stopOffset)], [expected[0]], tolerance, message);
+      break;
+    case "path":
+    case "clip": {
+      const from = outlines[sample.from].flat();
+      const to = outlines[sample.to].flat();
+      close(anchors(seen[sample.property]), from.map((value, index) => value + (to[index] - value) * sample.mix),
+        24 * tolerance, message);
+      break;
+    }
+    default:
+      assert.fail(`${message}: no reader for ${sample.property}`);
+  }
+}
+
+function sharedDash(sample) {
+  const other = { trim: "dash_offset", dash_offset: "trim" }[sample.property];
+  return vectors.samples.find((found) => found.context === sample.context && found.slot === sample.slot
+    && found.property === other && found.elapsed_ms === sample.elapsed_ms)?.numbers[0] ?? 0;
+}
+
+for (const slot of vectorSlots) {
+  test(`plays ${slot} to the shared reference values`, async () => {
+    const samples = vectors.samples.filter((sample) => sample.slot === slot);
+    assert.ok(samples.length > 0);
+    await withStage({}, async (tab) => {
+      for (const sample of samples) {
+        const definition = definitionsOf(sample.context)[slot];
+        const track = definition.tracks[sample.track];
+        assert.equal(track.property, sample.property);
+        const id = track.target === "items" ? `item${sample.index}` : track.target;
+        const end = definition.delay_ms + Math.min(track.stagger_ms * sample.index, 400) + definition.duration_ms;
+        const time = definition.loop ? sample.elapsed_ms : Math.min(sample.elapsed_ms, end - 0.01);
+        await arrange(tab, slot);
+        await playAt(tab, slot, definition,
+          { loop: definition.loop, direction: sample.backwards ? "backwards" : "forwards" }, time);
+        compare(sample, await observe(tab, id), sharedDash(sample),
+          `${sample.context} ${slot} ${sample.property} item ${sample.index} at ${sample.elapsed_ms} ms`);
+      }
+    });
+  });
+}
+
+test("covers every slot with a reduced variant or the end state", async () => {
+  await withStage({}, async (tab) => {
+    for (const slot of vectorSlots) {
+      const { loop } = vectors.animations[slot];
+      const reduced = vectors.reduced.animations[slot];
+      await arrange(tab, slot);
+      const rest = await appearance(tab);
+      await playAt(tab, slot, reduced, { loop }, (reduced?.duration_ms ?? 0) / 2);
+      if (reduced === undefined) {
+        assert.equal(await animationCount(tab), 0, slot);
+        assert.deepEqual(await appearance(tab), rest, slot);
+        continue;
+      }
+      assert.ok(await animationCount(tab) > 0, slot);
+      assert.notDeepEqual(await appearance(tab), rest, slot);
+      if (!loop) {
+        await tab.evaluate(() => globalThis.harness.finish());
+        assert.deepEqual(await appearance(tab), rest, slot);
+      }
+    }
+  });
+});
+
+test("ends every slot where a skipped animation leaves it", async () => {
+  await withStage({}, async (tab) => {
+    for (const slot of vectorSlots) {
+      const definition = vectors.animations[slot];
+      const { loop, duration_ms: duration, delay_ms: delay } = definition;
+      await arrange(tab, slot);
+      const rest = await appearance(tab);
+      if (!loop) {
+        await playAt(tab, slot, definition, { atEnd: true }, 0);
+        assert.equal(await animationCount(tab), 0, `${slot} skipped`);
+        assert.deepEqual(await appearance(tab), rest, `${slot} skipped`);
+      }
+      await arrange(tab, slot);
+      await playAt(tab, slot, definition, { loop }, delay + duration / 2);
+      assert.notDeepEqual(await appearance(tab), rest, `${slot} playing`);
+      if (!loop) {
+        await tab.evaluate(() => globalThis.harness.finish());
+        assert.equal(await animationCount(tab), 0, `${slot} finished`);
+        assert.deepEqual(await appearance(tab), rest, `${slot} finished`);
+      }
+    }
+  });
+});
+
+test("jumps every slot to the end state when it gives way", async () => {
+  await withStage({}, async (tab) => {
+    for (const slot of vectorSlots) {
+      const definition = vectors.animations[slot];
+      const { loop, duration_ms: duration, delay_ms: delay } = definition;
+      await arrange(tab, slot);
+      const rest = await appearance(tab);
+      await playAt(tab, slot, definition, { loop }, delay + duration / 2);
+      assert.ok(await animationCount(tab) > 0, slot);
+      await tab.evaluate(([name, resolved]) => globalThis.harness.giveWay(name, resolved), [slot, definition]);
+      assert.equal(await animationCount(tab), 0, slot);
+      assert.deepEqual(await appearance(tab), rest, slot);
+    }
   });
 });

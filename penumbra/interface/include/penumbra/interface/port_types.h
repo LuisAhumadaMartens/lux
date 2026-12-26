@@ -287,6 +287,7 @@ struct PlayerConfig {
   SyncSettings sync;
   DisplaySettings display;
   AudioSessionSettings audio_session;
+  std::optional<TimeDelta> enqueue_ahead;
   bool allow_preroll = false;
   bool preserves_pitch = true;
   double playback_rate = 1.0;

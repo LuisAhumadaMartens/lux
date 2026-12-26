@@ -582,6 +582,17 @@ created. A UI whose settings select the `id` of the bundle selects it at once, a
 succeeded. On the web, `LuxPlayer.registerTheme` passes the bytes of a bundle and returns the parsed report, and
 `LuxPlayer.getThemeReport` reads the latest one.
 
+The Swift and Kotlin SDKs wrap the same two functions. `registerTheme` takes the bytes of a bundle, an optional digest
+and the two choices, and returns a `LuxThemeReport`; `LuxPlayer.themeReport` reads the latest one. A refused bundle is
+a report, not an error, so the caller reads `registered` in the report it gets back. `registerTheme` throws, as for
+any unsupported call, when the library has no theme registration at all. The released Apple and Android libraries have
+no runtime loader, so they switch between their compiled themes through `ui.theme.id` and report that they register
+nothing.
+
+In every SDK a digest that is given but empty is an invalid argument, as an empty bundle is, and the call throws
+without writing a report. The digest is the only check on the bytes of a bundle until signatures are verified, so a
+digest that the app failed to load must not read as no digest.
+
 `lux_theme_read_report` returns canonical JSON for the latest registration or selection of the player, including the
 selection that `lux_ui_create` makes:
 
@@ -593,6 +604,11 @@ selection that `lux_ui_create` makes:
 | `applied` | Whether this operation attached the theme named by `id` to the UI |
 | `id` | The identifier of the bundle or of the selected theme |
 | `diagnostics` | An array of objects with `severity` (`error` or `warning`), `rule`, `file`, `member` and `message` |
+
+`applied` says what the operation did, not what the UI draws. A refused registration and a failed selection report
+false and leave the drawn theme alone, also when they name the theme that is drawn. A bundle that is refused for its
+version or its publisher still gives its `id` and `version`, so the report says which theme was refused. A bundle that
+is refused before its manifest is read, for example on a digest mismatch or a contrast error, gives neither.
 
 With `ui.theme.signature` set to `required`, a registration is refused and a selection sees only the themes of the
 build. Setting it while the UI draws a registered theme returns the UI to the build's theme of that `id`, or to the
