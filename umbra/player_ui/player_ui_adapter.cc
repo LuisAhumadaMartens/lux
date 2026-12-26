@@ -271,6 +271,7 @@ ui::UiConfig UiConfigFromSettings(const player::Player& player,
                              ? ui::IdleMode::kProgress
                              : ui::IdleMode::kHidden;
   config.motion = ToMotionPreference(snapshot.Get(settings::kUiMotionReduce));
+  config.pip_enabled = snapshot.Get(settings::kUiPipEnabled);
   config.pip_auto_enter = snapshot.Get(settings::kUiPipAutoEnter);
   config.pip_mirror_captions = snapshot.Get(settings::kUiPipMirrorCaptions);
   config.ads_show_countdown = snapshot.Get(settings::kAdsUiShowCountdown);

@@ -117,6 +117,7 @@ enum class ThemeControlId(val id: String) {
     Fullscreen("fullscreen"),
     Live("live"),
     Mute("mute"),
+    Pip("pip"),
     Play_pause("play_pause"),
     Seek_bar("seek_bar"),
     Settings("settings"),

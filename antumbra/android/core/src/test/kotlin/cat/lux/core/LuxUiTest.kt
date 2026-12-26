@@ -63,6 +63,10 @@ private class FakeUiBindings : LuxUiBindings {
         calls.add("presentation $presentation")
     }
 
+    override fun reportPresentationAvailable(ui: Long, presentation: Int, available: Boolean) {
+        calls.add("available $presentation $available")
+    }
+
     override fun reportGamut(ui: Long, gamut: Int) {
         calls.add("gamut $gamut")
     }
@@ -196,6 +200,11 @@ class LuxUiTest {
         val ui = ui()
         bindings.calls.clear()
 
+        ui.reportPresentationAvailable(LuxUiPresentation.PictureInPicture, true)
+        ui.reportPresentationAvailable(LuxUiPresentation.Fullscreen, false)
+        assertThrows(IllegalArgumentException::class.java) {
+            ui.reportPresentationAvailable(LuxUiPresentation.Inline, true)
+        }
         ui.reportGamut(LuxUiGamut.DisplayP3)
         ui.reportContexts(LuxUiContexts())
         ui.reportContexts(
@@ -221,6 +230,8 @@ class LuxUiTest {
 
         assertEquals(
             listOf(
+                "available 2 true",
+                "available 1 false",
                 "gamut 1",
                 "contexts 0 0 1 0 0",
                 "contexts 1 1 3 1 1",
@@ -243,6 +254,9 @@ class LuxUiTest {
             ui.reportAdEvent(LuxUiProviderAdEvent(LuxUiAdEvent.AdStart, podSize = -1))
         }
         ui.close()
+        assertThrows(IllegalStateException::class.java) {
+            ui.reportPresentationAvailable(LuxUiPresentation.PictureInPicture, true)
+        }
         assertThrows(IllegalStateException::class.java) { ui.reportGamut(LuxUiGamut.Srgb) }
         assertThrows(IllegalStateException::class.java) { ui.reportContexts(LuxUiContexts()) }
         assertThrows(IllegalStateException::class.java) {

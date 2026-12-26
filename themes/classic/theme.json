@@ -112,6 +112,7 @@
         ],
         "trailing": [
           "settings",
+          "pip",
           "fullscreen"
         ]
       },

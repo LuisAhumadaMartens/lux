@@ -254,7 +254,7 @@ const layouts = [
     expected: {
       bottom: [
         ["progress*(seek_bar)"],
-        ["leading(play_pause mute volume)", "time", "spacer*", "chrome", "trailing(settings fullscreen)"],
+        ["leading(play_pause mute volume)", "time", "spacer*", "chrome", "trailing(settings pip fullscreen)"],
       ],
     },
   },
@@ -265,7 +265,7 @@ const layouts = [
       top: [["title"]],
       bottom: [
         ["progress*(seek_bar)"],
-        ["leading(play_pause)", "time", "spacer*", "chrome", "trailing(settings mute volume fullscreen)"],
+        ["leading(play_pause)", "time", "spacer*", "chrome", "trailing(settings mute volume pip fullscreen)"],
       ],
     },
   },
@@ -275,7 +275,7 @@ const layouts = [
     expected: {
       bottom: [
         ["leading(play_pause mute volume)", "time", "progress*(seek_bar)", "time time-secondary", "chrome",
-          "trailing(settings fullscreen)"],
+          "trailing(settings pip fullscreen)"],
       ],
     },
   },
@@ -283,7 +283,7 @@ const layouts = [
     name: "edge",
     settings: { "ui.theme.id": EDGE },
     expected: {
-      bottom: [["leading(play_pause mute volume)", "spacer*", "time time-secondary", "chrome", "trailing(settings fullscreen)"]],
+      bottom: [["leading(play_pause mute volume)", "spacer*", "time time-secondary", "chrome", "trailing(settings pip fullscreen)"]],
       edge: [["progress*(seek_bar)"]],
     },
   },
@@ -294,7 +294,7 @@ const layouts = [
     expected: {
       top: [["title", "spacer*", "top_trailing(settings volume)"]],
       centre: [["centre(play_pause)"]],
-      bottom: [["leading()", "spacer*", "time time-secondary", "chrome", "trailing(mute fullscreen)"]],
+      bottom: [["leading()", "spacer*", "time time-secondary", "chrome", "trailing(mute pip fullscreen)"]],
       edge: [["progress*(seek_bar)"]],
     },
   },

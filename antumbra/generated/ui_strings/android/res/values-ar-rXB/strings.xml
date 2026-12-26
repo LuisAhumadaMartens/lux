@@ -15,6 +15,7 @@
   <string name="control_live" formatted="false">[LIVE]</string>
   <string name="control_mute" formatted="false">[Mute]</string>
   <string name="control_pause" formatted="false">[Pause]</string>
+  <string name="control_pip" formatted="false">[Picture in picture]</string>
   <string name="control_play" formatted="false">[Play]</string>
   <string name="control_seek" formatted="false">[Seek]</string>
   <string name="control_settings" formatted="false">[Settings]</string>

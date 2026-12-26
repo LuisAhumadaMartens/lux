@@ -145,6 +145,13 @@ public class LuxUi internal constructor(
         update()
     }
 
+    public fun reportPresentationAvailable(presentation: LuxUiPresentation, available: Boolean) {
+        val ui = live()
+        require(presentation != LuxUiPresentation.Inline) { "Inline presentation is always available" }
+        bindings.reportPresentationAvailable(ui, presentation.value.toInt(), available)
+        update()
+    }
+
     public fun reportGamut(gamut: LuxUiGamut) {
         bindings.reportGamut(live(), gamut.value.toInt())
         update()

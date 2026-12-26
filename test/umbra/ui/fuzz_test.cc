@@ -161,7 +161,7 @@ PresentationMode RandomPresentation(Rng& rng) {
 
 EngineEvent RandomEvent(Rng& rng) {
   const auto position = static_cast<Micros>(rng.Below(700'000'000));
-  switch (rng.Below(27)) {
+  switch (rng.Below(28)) {
     case 0:
       return LoadStarted{};
     case 1:
@@ -230,6 +230,11 @@ EngineEvent RandomEvent(Rng& rng) {
                                          .visible = rng.Below(4) != 0};
     case 25:
       return SystemMotionChanged{.reduced = rng.Below(2) == 0};
+    case 26:
+      return PresentationAvailabilityChanged{
+          .mode = rng.Below(2) == 0 ? PresentationMode::kFullscreen
+                                    : PresentationMode::kPictureInPicture,
+          .available = rng.Below(3) != 0};
     default:
       return AdBreakEnded{};
   }

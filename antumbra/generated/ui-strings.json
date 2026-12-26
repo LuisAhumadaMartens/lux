@@ -165,6 +165,16 @@
         "ru": "Пауза"
       }
     },
+    "control.pip": {
+      "arguments": {},
+      "description": "Accessible label for the picture-in-picture control.",
+      "locales": {
+        "ar-XB": "[Picture in picture]",
+        "en": "Picture in picture",
+        "en-XA": "[Píçtúré íñ píçtúré ~~~]",
+        "ru": "Картинка в картинке"
+      }
+    },
     "control.play": {
       "arguments": {},
       "description": "Accessible label for the play control.",

@@ -43,6 +43,7 @@ class UiDriver final : private UiPlayer::Observer {
   void Dispatch(Input input);
   bool DispatchKey(std::string_view key);
   void NotifyPresentation(PresentationMode mode);
+  void NotifyPresentationAvailable(PresentationMode mode, bool available);
   void SetDefaultSeekMode(DefaultSeekMode mode);
   void SetConfig(UiConfig config);
 

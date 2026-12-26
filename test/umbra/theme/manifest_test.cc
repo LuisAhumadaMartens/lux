@@ -107,7 +107,7 @@ TEST(ContractTest, EmbeddedContractParses) {
   EXPECT_EQ(contract->semantic_tokens.size(),
             EmbeddedContract().semantic_tokens.size());
   EXPECT_FALSE(contract->semantic_tokens.empty());
-  EXPECT_EQ(contract->placeable_controls.size(), 6U);
+  EXPECT_EQ(contract->placeable_controls.size(), 7U);
   EXPECT_TRUE(contract->unplaceable_controls.contains("seek_bar"));
   EXPECT_EQ(contract->filter_operations.size(), 8U);
 }

@@ -30,6 +30,7 @@ enum class ControlId : std::uint16_t {
   kSkipAd = 7,
   kLive = 8,
   kAdLearnMore = 9,
+  kPictureInPicture = 10,
   kFirstCustom = 64,
 };
 
@@ -189,6 +190,7 @@ struct UiConfig {
   std::uint16_t animated_slots = 0;
   std::uint16_t reduced_animation_slots = 0;
   MotionPreference motion = MotionPreference::kPlatform;
+  bool pip_enabled = true;
   bool pip_auto_enter = false;
   bool pip_mirror_captions = true;
   bool ads_show_countdown = true;
