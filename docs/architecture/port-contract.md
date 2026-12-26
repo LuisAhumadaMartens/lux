@@ -18,7 +18,7 @@ installed header. The layering allowlist now checks the installed and internal d
 internal directory permits only standard headers, Abseil and Penumbra interface headers. Abseil links and
 internal include paths are build-only, never exported to installed consumers.
 
-`penumbra::kApiVersion` is **40**. Version 1 was the player, component and platform-hook contract. Version 2
+`penumbra::kApiVersion` is **41**. Version 1 was the player, component and platform-hook contract. Version 2
 (#84, #73, ADR-0026 and ADR-0027) replaced `ComponentFactory::CreateVideoDecoder` and `CreateAudioDecoder` with
 `GetDecoderCandidates` and `CreateDecoder`, added `PlayerConfig.decoder`, and added the HTTP transport and
 stream-provider interfaces below, whose new pure virtual methods on `Port` are source-incompatible.
@@ -43,7 +43,6 @@ Version 38 (#1744, ADR-0070) adds `VideoFilterKind`, `VideoFilterOperation`, `Vi
 
 Version 39 (#1747, ADR-0083) adds `VideoFilterEffect`, `VideoFilterEffectParameter` and `VideoFilterStack::effect`, the registered effect that a stack names beside its built-in fallback ([filter stacks](#filter-stacks)); the name is empty by default and the built-in members are unchanged, so a presenter that draws no effects needs no code beyond following the wider structure.
 
-Version 40 (#2237) adds `VideoRotation` and `VideoInfo::rotation`, the quarter turn that a container asks for when it stores the picture on its side ([video rotation](#video-rotation)); the field defaults to no rotation, so a stream without one is drawn as before, and a sink that draws its own picture reads the rotation from `VideoSink::SetVideoInfo`.
 Reject a mismatch with `kInvalidArgument`; never guess a compatible layout. A source-incompatible change (including a new pure virtual method, changed ownership/thread semantics or changed enum meaning) increments the integer. Additive optional value fields may keep the version only when their defaults preserve old behaviour. Enum values cannot be reused or silently reinterpreted. There is no
 stable binary ABI: core and ports rebuild together with one toolchain. An out-of-tree installed port contract
 requires a separately reviewed packaging/ABI decision.
@@ -54,6 +53,8 @@ by default, which leaves the port's own default. A port that uses it accepts eve
 of the key, and refuses a value it cannot honour with `kInvalidArgument`, so a value the settings store accepts never
 fails a load. A port that schedules decoded frames itself ignores the field. The conformance kit creates a player at
 both ends of the range.
+
+Version 41 (#2237) adds `VideoRotation` and `VideoInfo::rotation`, the quarter turn that a container asks for when it stores the picture on its side ([video rotation](#video-rotation)); the field defaults to no rotation, so a stream without one is drawn as before, and a sink that draws its own picture reads the rotation from `VideoSink::SetVideoInfo`.
 
 ## Common call contract
 
@@ -268,8 +269,8 @@ request as a `VideoRotation`: none, or 90, 180 or 270 degrees clockwise.
 | Output | What it does with the rotation |
 |--------|--------------------------------|
 | Desktop presenters (SDL_GPU and Metal) | Draw the picture turned, with every fit and with the ambient fill ([desktop video](desktop-video.md#rotation)). |
-| Web MSE | The fragment muxer writes the rotation into the track header matrix, and the browser turns the picture. |
-| Web WebCodecs canvas, Android and Apple sinks | Do not turn the picture yet. They draw it as stored while Umbra reports the upright size. |
+| Web MSE | The fragment muxer writes the rotation into the track header matrix. Chromium turns the picture and reports the upright size. WebKit ignores the matrix under MSE and draws the picture as stored (#2306). Firefox has not been measured. |
+| Web WebCodecs canvas (#2283), Android (#2284) and Apple sample-buffer (#2285) sinks | Do not turn the picture yet. They draw it as stored while Umbra reports the upright size. |
 
 ## Playback evidence
 
