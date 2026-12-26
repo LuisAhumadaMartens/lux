@@ -2048,7 +2048,7 @@ test("a playback error keeps the exit control reachable in pseudo-fullscreen", a
     await emitPresentation(page, 0, 2);
     await page.waitForFunction(() => !globalThis.fixture.element.shadowRoot.querySelector(".frame").open);
     await update(page, { modes: { phase: "error", error, presentation: "inline", chrome_visible: true } });
-    assert.equal(await page.locator("lux-player [part=controls]").isVisible(), false);
+    await page.locator("lux-player [part=controls]").waitFor({ state: "hidden" });
   });
 });
 
