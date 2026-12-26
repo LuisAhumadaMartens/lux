@@ -388,14 +388,46 @@ or out, their opacity makes them that ancestor, so the blur appears when the fad
 
 ## Fonts and the time display
 
-The element sets no `font-family`, so its text uses the font of the host page, which is the inherited font of
+For a theme with no bundled font the element sets no `font-family`, so its text uses the font of the host page,
+which is the inherited font of
 [ADR-0069](../adr/0069-load-every-look-from-a-theme-folder-through-one-resolver-in-umbra.md); characters the page font lacks fall through to the browser's
 system fonts. The time display always requests tabular figures. A hidden probe made of the ten digits sits in the
 shadow root and a `ResizeObserver` watches it, so a change of font, whether the page font loads late or the page
 changes it, measures the digits again. When their widths differ with tabular figures on, the font has none, and
 `web/timecode.mjs` writes each digit of the time into an inline box as wide as the widest digit, in `em`. The time
-display then keeps its width from `0:00` to `9:59` and from `10:00` to `59:59`. A theme's bundled font arrives with the
-font sanitiser and is not used on the web yet.
+display then keeps its width from `0:00` to `9:59` and from `10:00` to `59:59`.
+
+### Bundled theme fonts
+
+`web/theme_fonts.mjs` turns the [`theme_fonts` section](ui-projection.md#theme_fonts) into one `FontFace` for each
+face, built from the bytes in memory, so no request is made and a policy of `default-src 'none'` needs no `font-src`.
+The bytes are the sanitiser's output, and the element hands them to the browser unchanged. Each element names its
+families `lux-theme-font-…`, so that a theme's font cannot collide with a font of the page or of another player. The
+name holds a random part that each loaded copy of the module draws once, then a count of that copy's registrations
+and the position of the family. Two copies of the SDK in one document, or an element that a document adopts from an
+inline frame with its own copy, therefore never share a name. When a document adopts the element, the element builds
+its faces again with that document's `FontFace` and registers them in that document's `document.fonts`.
+
+A `fontFamily` token is written as the bundled families it names, the host element's computed `font-family` for
+`inherit`, and `system-ui` for `system`. A key with no accepted font is left out, so it can never select an installed
+font of the same name. While a font is bundled, the controls, title, menu, statistics, error, ad band, spinner and
+rotate hint take `--lux-typography-font_family-ui`. Captions, the `overlay` slot and the ad container keep the page
+font.
+
+CSS cannot write `inherit` inside a list of families, so the element copies the host's computed `font-family` into
+the token and has to copy it again whenever the page changes it. A second hidden probe in the shadow root keeps the
+page font and tells the element when to do so, in two ways:
+
+- The probe has a discrete transition on `font-family` that lasts one millisecond. Its `transitionrun` event reports
+  every change of the inherited list, including one that leaves the first font alone and changes a later one, or
+  that swaps a font for another with the same metrics.
+- In browsers without discrete transitions (`transition-behavior: allow-discrete`), the element checks the host's
+  computed font when attributes on the host or its ancestors change, or when the probe changes size. It rewrites
+  the tokens only when the host's font list changes.
+
+The faces are in `document.fonts` only while the element is connected and has a player. A face the browser cannot
+read is removed and its text falls to the next font. With `page-tokens` the element writes no token and applies no
+bundled font by itself.
 
 ## Input
 
@@ -683,7 +715,10 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   checks that controls fit at desktop, phone and TV sizes and that the centre controls move as the player resizes.
   It also switches an idle player between every ordered pair of official themes, compares each result with a newly
   loaded player, and times a switch of 400 properties with 200 elements. The limit is 8 ms on a shared runner, and
-  `LUX_THEME_SWITCH_STRICT=1` applies the budget of 1 ms on a reference machine.
+  `LUX_THEME_SWITCH_STRICT=1` applies the budget of 1 ms on a reference machine. For bundled fonts it
+  replaces the `theme_fonts` section with a real font and checks, under `default-src 'none'`, that Chromium draws
+  the time with it. It changes a later family of the page font, which leaves the probe's size alone, and moves the
+  element into an inline frame's document and back.
 - The `switching themes during WebCodecs playback` case of
   `tools/site/scripts/player-element-engine.browser.test.mjs` switches three times while a stamped clip plays and
   gives the [evidence log](playback-evidence.md) to the checker: no seek, no restart of the source, no waiting or
@@ -698,6 +733,8 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   wide and high for the density, stays inside the player and is not covered. `Tab` reaches every enabled control and
   shows a focus outline, and on TV the arrow keys reach every control. Live streams and ad breaks are not part of this
   audit.
+- `web/theme_fonts.test.mjs` (CTest `web_theme_fonts_test`) covers the registration, release and rejection of bundled
+  font faces, and the different names that two copies of the module give.
 - `web/timecode.test.mjs` (CTest `web_timecode_test`) covers the digit measurement, the segments and the width of the
   time with and without cells.
 - `web/swipe_gesture.test.mjs` (CTest `web_swipe_gesture_test`) covers the swipe recogniser: distance, direction,

@@ -77,6 +77,10 @@ if(LUX_NODE_EXECUTABLE)
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/ui_format.test.mjs"
     LABELS unit)
+  lux_add_test(NAME web_theme_fonts_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/theme_fonts.test.mjs"
+    LABELS unit)
   lux_add_test(NAME web_theme_values_test
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/theme_values.test.mjs"
