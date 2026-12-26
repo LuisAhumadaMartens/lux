@@ -40,22 +40,17 @@ public struct LuxPlayerControls: View {
         let modes = model.viewModel.modes
         let remote = ownedRemote
         ZStack {
-            LuxUITouchSurface(model: model)
-            if !modes.chromeVisible, !model.viewModel.menu.open, modes.error == nil {
+            if !modes.ad.active {
+                LuxUITouchSurface(model: model)
+            }
+            if !modes.chromeVisible, !modes.ad.active, !model.viewModel.menu.open, modes.error == nil {
                 LuxUIRemoteSurface(remote: remote)
             }
             if modes.chromeVisible {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     LuxUIControlBar(model: model, icons: icons, theme: theme.onScrim, remote: remote, focus: $focused)
-                        .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.size.height
-                        } action: { height in
-                            model.controlBarHeight = height
-                        }
-                        .onDisappear {
-                            model.controlBarHeight = 0
-                        }
+                        .modifier(LuxUIControlBarHeight(model: model))
                 }
             }
             if modes.spinner {
@@ -151,6 +146,30 @@ struct LuxUIControlBar: View {
         ForEach(controls) { control in
             LuxUIControlView(control: control, model: model, icons: icons, theme: theme, remote: remote, focus: focus)
         }
+    }
+}
+
+struct LuxUIControlBarHeight: ViewModifier {
+    let model: LuxUIModel
+
+    @State private var measured: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                measured = height
+                model.controlBarHeight = height
+            }
+            .onAppear {
+                if measured > 0 {
+                    model.controlBarHeight = measured
+                }
+            }
+            .onDisappear {
+                model.controlBarHeight = 0
+            }
     }
 }
 
@@ -470,6 +489,7 @@ struct LuxUITouchSurface: View {
             .contentShape(Rectangle())
             .onTapGesture { model.send(.toggleControls) }
             .accessibilityHidden(true)
+            .ignoresSafeArea()
         #endif
     }
 }

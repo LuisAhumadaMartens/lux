@@ -13,7 +13,6 @@ struct PlayerScreen: View {
     @State private var session: PlaybackSession?
     @State private var failure = ""
     @State private var showsStatistics = false
-    @State private var fullscreen = false
 
     @Environment(\.dismiss) private var dismiss
 
@@ -21,9 +20,10 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let session {
-                LuxVideoView(player: session.player)
-                    .ignoresSafeArea()
-                LuxPlayerControls(model: session.model, icons: icons, density: session.density, remote: session.remote)
+                LuxPlayerView(
+                    player: session.player, model: session.model, icons: icons, density: session.density,
+                    remote: session.remote)
+                .ignoresSafeArea()
                 if showsStatistics, let statistics = session.statistics {
                     StatisticsOverlay(statistics: statistics)
                 }
@@ -45,8 +45,6 @@ struct PlayerScreen: View {
         }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(fullscreen ? .hidden : .visible, for: .navigationBar)
-        .statusBarHidden(fullscreen)
         #endif
         .onAppear(perform: open)
         .onDisappear(perform: close)
@@ -88,9 +86,6 @@ struct PlayerScreen: View {
 
     private func handle(_ effect: LuxUIEffect) {
         switch effect {
-        case .requestPresentation(let presentation):
-            fullscreen = presentation == .fullscreen
-            session?.model.notifyPresentation(fullscreen ? .fullscreen : .inline)
         case .backToApp:
             dismiss()
         default:

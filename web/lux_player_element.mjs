@@ -418,6 +418,7 @@ video, canvas, .poster {
   right: 0;
   z-index: var(--lux-layer-controls);
   padding: var(--lux-spacing-medium);
+  color: var(--lux-on-media-color-text-primary, var(--lux-color-text-primary));
   pointer-events: none;
   opacity: 1;
   visibility: visible;
@@ -495,7 +496,7 @@ ${GLASS_STYLE}
 .spinner[data-drawn] {
   background: transparent;
   mask: none;
-  color: var(--lux-player-button-foreground);
+  color: var(--lux-on-media-player-button-foreground, var(--lux-player-button-foreground));
 }
 .icon svg, .spinner svg {
   display: block;
@@ -524,6 +525,15 @@ ${GLASS_STYLE}
 .region:not([data-glass]) > .region-backdrop {
   background-color: var(--region-surface-colour);
 }
+.region[data-panel] {
+  --lux-on-media-color-text-primary: initial;
+  --lux-on-media-color-text-secondary: initial;
+  --lux-on-media-player-button-foreground: initial;
+  --lux-on-media-player-captions-text: initial;
+  --lux-on-media-player-focus-ring: initial;
+  --lux-on-media-player-seekbar-track: initial;
+  color: var(--lux-color-text-primary);
+}
 .seek-feedback {
   position: absolute;
   top: 50%;
@@ -531,7 +541,7 @@ ${GLASS_STYLE}
   width: var(--lux-spacing-extra_large);
   height: var(--lux-spacing-extra_large);
   margin: calc(var(--lux-spacing-large) * -1) 0 0 calc(var(--lux-spacing-large) * -1);
-  color: var(--lux-player-button-foreground);
+  color: var(--lux-on-media-player-button-foreground, var(--lux-player-button-foreground));
   z-index: var(--lux-layer-controls);
   pointer-events: none;
 }
@@ -752,10 +762,10 @@ input[type="range"]::-moz-range-track {
   width: calc(var(--lux-target-minimum) * 2);
 }
 input.volume {
-  background: linear-gradient(to right, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-player-seekbar-track) var(--lux-volume-level, 0%)) center / 100% var(--lux-spacing-small) no-repeat;
+  background: linear-gradient(to right, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-on-media-player-seekbar-track, var(--lux-player-seekbar-track)) var(--lux-volume-level, 0%)) center / 100% var(--lux-spacing-small) no-repeat;
 }
 :is(.controls, .region-host)[dir="rtl"] input.volume {
-  background-image: linear-gradient(to left, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-player-seekbar-track) var(--lux-volume-level, 0%));
+  background-image: linear-gradient(to left, var(--lux-player-seekbar-played) var(--lux-volume-level, 0%), var(--lux-on-media-player-seekbar-track, var(--lux-player-seekbar-track)) var(--lux-volume-level, 0%));
 }
 .root[data-layout="mobile"] :is(.bar:not(.row), .leading, .trailing),
 .root[data-layout="tv"] .bar:not(.row) {
@@ -1541,7 +1551,7 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   #adoptStyles() {
-    this.#themeSheet = adoptedSheet(this.ownerDocument, `:host {}\n${OVER_MEDIA} {}`);
+    this.#themeSheet = adoptedSheet(this.ownerDocument, `:host {}\n${OVER_MEDIA} {}\n.region[data-panel] {}`);
     this.#sizeSheet = adoptedSheet(this.ownerDocument, this.#sizeRule);
     this.shadowRoot.adoptedStyleSheets = [
       adoptedSheet(this.ownerDocument, STYLE), this.#themeSheet, this.#sizeSheet,
@@ -1549,9 +1559,10 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   #applyThemeTokens() {
-    const [host, overMedia] = [...this.#themeSheet.cssRules].map((rule) => rule.style);
+    const [host, overMedia, panel] = [...this.#themeSheet.cssRules].map((rule) => rule.style);
     host.cssText = "";
     overMedia.cssText = "";
+    panel.cssText = "";
     if (this.hasAttribute("page-tokens")) {
       return;
     }
@@ -1563,6 +1574,8 @@ export class LuxPlayerElement extends HTMLElement {
       host.setProperty(onMediaName(name), media.get(name) ?? "initial");
       if (media.has(name)) {
         overMedia.setProperty(name, `var(${onMediaName(name)})`);
+        panel.setProperty(name, value);
+        panel.setProperty(onMediaName(name), "initial");
       }
     }
   }
@@ -1574,7 +1587,6 @@ export class LuxPlayerElement extends HTMLElement {
       return;
     }
     const section = this.#sections.theme_surfaces;
-    const surfaces = { ...section?.surfaces, ...section?.media };
     const pageTokens = this.hasAttribute("page-tokens");
     const glass = [];
     for (const { region, surface } of layout.regions) {
@@ -1582,8 +1594,10 @@ export class LuxPlayerElement extends HTMLElement {
       if (node === null) {
         continue;
       }
-      this.#decorateRegion(node, surface === null ? undefined : surfaces[surface]?.decoration);
-      let colour = surface === null ? null : surfaceColor(surfaces[surface]);
+      const selected = surface === null ? undefined : section?.surfaces?.[surface];
+      const drawn = selected?.kind === "scrim" ? section.media?.[surface] ?? selected : selected;
+      this.#decorateRegion(node, drawn?.decoration);
+      let colour = surfaceColor(drawn);
       if (colour !== null && pageTokens) {
         colour = "var(--lux-color-surface-scrim)";
       }
@@ -1594,8 +1608,9 @@ export class LuxPlayerElement extends HTMLElement {
         node.style.setProperty("background-color", colour);
         node.style.setProperty("--region-surface-colour", colour);
       }
-      const recipe = surface === null || pageTokens
-        ? null : glassRecipe(surfaces[surface], this.#sections.theme_surfaces?.filters);
+      node.toggleAttribute("data-panel", colour !== null && !pageTokens && drawn.kind !== "scrim");
+      const recipe = drawn === undefined || pageTokens
+        ? null : glassRecipe(drawn, section.filters);
       if (recipe !== null) {
         glass.push({ node, recipe, fallback: colour });
       }

@@ -131,17 +131,19 @@ Each frame the UI reports which sections changed. The element reads only those a
 What the element draws over the video stays readable in the light scheme. It reads each colour there from a
 `--lux-on-media-*` property before the token itself, for example
 `var(--lux-on-media-color-text-primary, var(--lux-color-text-primary))`. That covers the text of the control bar, ad
-band, statistics, rotation hint and captions, the time, the buffered range and markers, the seek bar track,
-the spinner and the focus ring. The settings menu and the error panel have their own opaque surface and follow the
-scheme.
+band, statistics, rotation hint and captions, the time, the buffered range and markers, the seek bar and volume tracks,
+the spinner, the seek feedback, the text of the top and centre regions and the focus ring. The settings menu and the
+error panel have their own opaque surface and follow the scheme. So does a region whose theme surface is a panel of its
+own colour, such as the `edge` dock: a surface of any kind but `scrim` carries `data-panel`, and such a region takes the
+selected scheme's surface and tokens.
 
 Without a theme, [`design-tokens.css`](../../antumbra/generated/design-tokens.css) sets those properties to the dark
 scheme's values in the light scheme and leaves them unset in the dark one. With a theme, the element sets them from the
 `media` member of the [theme sections](ui-projection.md#media), so the theme's own dark values are drawn, with or without
-the stylesheet, and the themed regions use them for every colour, shadow and surface that differs. Spacing, radii and
-type keep the selected scheme's values. A token that does not differ, and every token of a theme without a dark scheme,
-leaves its property unset. The element sets these on itself, so a page overrides them with a rule on `lux-player`, not on
-an ancestor: in the dark scheme it overrides the token, and in the light scheme the `--lux-on-media-*` property.
+the stylesheet, and `scrim` surfaces use them for every colour, shadow and surface that differs. Spacing, radii and type
+keep the selected scheme's values. A token that does not differ, and every token of a theme without a dark scheme, leaves
+its property unset. The element sets these on itself, so a page overrides them with a rule on `lux-player`, not on an
+ancestor: in the dark scheme it overrides the token, and in the light scheme the `--lux-on-media-*` property.
 
 A button has its own fill, so its label follows the selected scheme with that fill and does not read the
 `--lux-on-media-*` value of the secondary text colour. The live button shows that colour only at rest, while playback is
