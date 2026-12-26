@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -845,6 +846,35 @@ class RefusingCodec final : public penumbra::CapabilityProvider {
   penumbra::CodecId codec_;
 };
 
+class CountingRefusal final : public penumbra::CapabilityProvider {
+ public:
+  explicit CountingRefusal(penumbra::CodecId codec) : codec_(codec) {}
+
+  void Allow() { allowed_.store(true); }
+  [[nodiscard]] size_t Queries() const { return queries_.load(); }
+
+  absl::StatusOr<penumbra::DecodingCapability> QueryDecoding(
+      const penumbra::CapabilityRequest& request) const override {
+    queries_.fetch_add(1);
+    penumbra::DecodingCapability capability;
+    capability.supported = allowed_.load() || request.stream.codec != codec_;
+    return capability;
+  }
+
+  absl::StatusOr<bool> CanChangeType(
+      const penumbra::StreamConfig& from,
+      const penumbra::StreamConfig& to) const override {
+    static_cast<void>(from);
+    static_cast<void>(to);
+    return false;
+  }
+
+ private:
+  penumbra::CodecId codec_;
+  std::atomic<bool> allowed_{false};
+  mutable std::atomic<size_t> queries_{0};
+};
+
 class WarningRecorder final : public observability::Sink {
  public:
   void Write(const observability::LogRecord& record) override {
@@ -893,6 +923,27 @@ TEST_F(ProgressiveSeekResolutionTest, SkipsVideoThePortCannotDecode) {
   ASSERT_EQ(description.audio_tracks.size(), 1U);
   ASSERT_TRUE(runner_->PostTask([raw = source.get()] { raw->Close(); }));
   Run();
+}
+
+TEST_F(ProgressiveSeekResolutionTest, DecidesWhichTracksToSkipOnceAtOpening) {
+  std::vector<uint8_t> joined = TwoAudio(demux::test::MkvTestCodec::kAc3);
+  const std::vector<uint8_t> again = joined;
+  joined.insert(joined.end(), again.begin(), again.end());
+  auto capabilities =
+      std::make_shared<CountingRefusal>(penumbra::CodecId::kAc3);
+  auto source = OpenBytes(std::move(joined), 0, true, capabilities);
+  ASSERT_NE(source, nullptr);
+  ASSERT_FALSE(sink_->error.has_value());
+  ASSERT_EQ(sink_->description->audio_tracks.size(), 1U);
+  const size_t asked_at_opening = capabilities->Queries();
+  EXPECT_GT(asked_at_opening, 0U);
+  capabilities->Allow();
+  Request(*source, 2, 1000);
+  ASSERT_FALSE(sink_->error.has_value());
+  EXPECT_GT(sink_->history[2].size(), 15U);
+  EXPECT_EQ(capabilities->Queries(), asked_at_opening);
+  EXPECT_FALSE(source->SelectAudioTrack("3"));
+  EXPECT_EQ(source->SelectedAudioTrackId(), "2");
 }
 
 TEST_F(ProgressiveSeekResolutionTest, KeepsEveryTrackWhenThePortDecodesNone) {

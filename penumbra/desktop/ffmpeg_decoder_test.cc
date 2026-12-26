@@ -1593,6 +1593,23 @@ INSTANTIATE_TEST_SUITE_P(
                       SampleFormat::kF32),
     [](const auto& info) { return PcmFormatName(info.param); });
 
+TEST(PcmDecoderTest, RefusesALayoutChangeInPlaceWithUnimplemented) {
+  const std::vector<uint8_t> input = PcmPattern(64);
+  const ClipStream clip = PcmClip(SampleFormat::kS16, input, 4);
+  AudioInfo other_format = std::get<AudioInfo>(clip.info.format);
+  other_format.sample_format = SampleFormat::kF32;
+  AudioInfo other_channels = std::get<AudioInfo>(clip.info.format);
+  other_channels.channel_count = 1;
+  AudioInfo other_rate = std::get<AudioInfo>(clip.info.format);
+  other_rate.sample_rate = kPcmRate * 2;
+  for (const AudioInfo& layout : {other_format, other_channels, other_rate}) {
+    const Session session("ffmpeg.pcm", clip);
+    auto change = std::make_shared<StreamInfo>(clip.info);
+    change->format = layout;
+    ExpectChangeRefused(session, clip, change);
+  }
+}
+
 TEST(PcmDecoderTest, RefusesAStreamWithoutAnInterleavedFormat) {
   for (const SampleFormat format :
        {SampleFormat::kUnknown, SampleFormat::kS16Planar,

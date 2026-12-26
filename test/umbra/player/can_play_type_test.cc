@@ -1,6 +1,7 @@
 #include "umbra/player/can_play_type.h"
 
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -37,6 +38,10 @@ class RecordingCapabilities final : public penumbra::CapabilityProvider {
   [[nodiscard]] absl::StatusOr<penumbra::DecodingCapability> QueryDecoding(
       const penumbra::CapabilityRequest& request) const override {
     codec_strings.push_back(request.stream.codec_string);
+    if (const auto* audio =
+            std::get_if<penumbra::AudioInfo>(&request.stream.format)) {
+      sample_formats.push_back(audio->sample_format);
+    }
     penumbra::DecodingCapability capability;
     capability.supported = true;
     return capability;
@@ -48,6 +53,7 @@ class RecordingCapabilities final : public penumbra::CapabilityProvider {
   }
 
   mutable std::vector<std::string> codec_strings;
+  mutable std::vector<penumbra::SampleFormat> sample_formats;
 };
 
 class CanPlayTypeTest : public PlayerFixture {
@@ -141,6 +147,28 @@ TEST_F(CanPlayTypeTest, BareVp9IsQueriedAsTheBaselineProfile) {
   }
   EXPECT_EQ(capabilities.codec_strings,
             std::vector<std::string>(4, "vp09.00.10.08"));
+}
+
+TEST_F(CanPlayTypeTest, LosslessAudioInMp4IsAskedOfThePort) {
+  const RecordingCapabilities capabilities;
+  for (const char* type :
+       {"audio/mp4; codecs=\"alac\"", "video/mp4; codecs=\"pcm-s16\"",
+        "audio/mp4; codecs=\"pcm-u8\"", "audio/mp4; codecs=\"pcm-s32\"",
+        "audio/mp4; codecs=\"pcm-f32\""}) {
+    EXPECT_EQ(internal::AnswerCanPlayType(type, &capabilities),
+              CanPlayTypeResult::kProbably)
+        << type;
+  }
+  EXPECT_EQ(capabilities.codec_strings,
+            (std::vector<std::string>{"alac", "pcm-s16", "pcm-u8", "pcm-s32",
+                                      "pcm-f32"}));
+  EXPECT_EQ(capabilities.sample_formats,
+            (std::vector<penumbra::SampleFormat>{
+                penumbra::SampleFormat::kF32, penumbra::SampleFormat::kS16,
+                penumbra::SampleFormat::kU8, penumbra::SampleFormat::kS32,
+                penumbra::SampleFormat::kF32}));
+  EXPECT_EQ(Ask("audio/webm; codecs=\"pcm-s16\""), CanPlayTypeResult::kNone);
+  EXPECT_EQ(Ask("audio/mp4; codecs=\"pcm-s24\""), CanPlayTypeResult::kNone);
 }
 
 TEST_F(CanPlayTypeTest, BareVp9FollowsTheContainerAndCapabilityRules) {

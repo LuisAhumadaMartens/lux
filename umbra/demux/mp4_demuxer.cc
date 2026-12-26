@@ -104,13 +104,40 @@ std::string_view SkipReason(const TrackDef& def) {
 
 std::vector<uint32_t> PcmFrameBytes(const TrackDef& def) {
   std::vector<uint32_t> bytes;
+  bool any_pcm = false;
   for (const SampleEntryInfo& entry : def.entries) {
-    if (!entry.pcm.has_value()) {
-      return {};
-    }
-    bytes.push_back(entry.pcm->frame_bytes);
+    any_pcm = any_pcm || entry.pcm.has_value();
+    bytes.push_back(entry.pcm.has_value() ? entry.pcm->frame_bytes : 0);
+  }
+  if (!any_pcm) {
+    return {};
   }
   return bytes;
+}
+
+bool IsLosslessOnly(const TrackDef& def) {
+  return std::ranges::all_of(def.entries, [](const SampleEntryInfo& entry) {
+    return !entry.stream.has_value() ||
+           entry.stream->codec == penumbra::CodecId::kPcm ||
+           entry.stream->codec == penumbra::CodecId::kAlac;
+  });
+}
+
+std::optional<penumbra::SharedBytes> WholePcmFrames(
+    const PcmEntry& pcm, penumbra::SharedBytes data) {
+  const size_t whole =
+      pcm.frame_bytes == 0 ? 0 : data.size() - (data.size() % pcm.frame_bytes);
+  if (whole == 0) {
+    return std::nullopt;
+  }
+  if (!codec::IsCanonicalPcm(pcm.layout)) {
+    return penumbra::SharedBytes::Adopt(
+        codec::ToCanonicalPcm(pcm.layout, data.span().first(whole)));
+  }
+  if (whole == data.size()) {
+    return data;
+  }
+  return data.Slice(0, whole);
 }
 
 std::optional<int64_t> ToMicros(uint64_t value, uint32_t timescale) {
@@ -400,9 +427,13 @@ absl::Status Mp4Demuxer::EmitSample(Track& track, const SampleRef& ref,
   }
   const TrackDef& def = movie_.tracks[track.def_index];
   const penumbra::Rational base = entry->stream->time_base;
-  if (entry->pcm.has_value() && !codec::IsCanonicalPcm(entry->pcm->layout)) {
-    data = penumbra::SharedBytes::Adopt(
-        codec::ToCanonicalPcm(entry->pcm->layout, data.span()));
+  if (entry->pcm.has_value()) {
+    std::optional<penumbra::SharedBytes> frames =
+        WholePcmFrames(*entry->pcm, std::move(data));
+    if (!frames.has_value()) {
+      return absl::OkStatus();
+    }
+    data = *std::move(frames);
   }
   penumbra::EncodedSample sample;
   sample.track_id = def.track_id;
@@ -554,6 +585,12 @@ absl::Status Mp4Demuxer::BuildTracks(Movie movie) {
       WarnSkippedTrack(def, SkipReason(def));
       continue;
     }
+    const bool lossless_only = IsLosslessOnly(def);
+    if (def.timescale == 0 && lossless_only) {
+      ++stats_.skipped_tracks;
+      WarnSkippedTrack(def, "the track has a zero timescale");
+      continue;
+    }
     if (def.timescale == 0) {
       return codec::Corrupt("track has a zero timescale");
     }
@@ -564,7 +601,7 @@ absl::Status Mp4Demuxer::BuildTracks(Movie movie) {
         StoresSinglePcmFrames(def.table, pcm)
             ? BuildPcmSampleList(def.table, pcm, budget)
             : BuildSampleList(def.table, budget);
-    if (!samples.ok() && !pcm.empty()) {
+    if (!samples.ok() && lossless_only) {
       ++stats_.skipped_tracks;
       WarnSkippedTrack(def, samples.status().message());
       continue;

@@ -27,7 +27,7 @@ load on every port that does not decode it yet.
 - A port adds PCM without writing byte-order or sample-width conversion, and no two ports can disagree about it.
 - Umbra stays free of decoders: it may reorder bytes, but it does not decompress.
 - A track that cannot be played is named in a warning, and the rest of the file still plays.
-- No new dependency ([ADR-0014](0014-dependency-and-licence-policy.md)).
+- No new dependency ([ADR-0014](0014-dependency-and-licensing-policy.md)).
 
 ## Considered options
 
@@ -48,7 +48,12 @@ load on every port that does not decode it yet.
   `pcm-f32`, the names of the WebCodecs codec registry for the same layouts. Umbra converts on the way out of the
   demuxer: signed 8-bit moves to unsigned, 24-bit widens to 32 without losing a bit, 64-bit floats narrow to 32,
   and big-endian samples are swapped. A layout with no such form (unsigned samples wider than 8 bits, widths such
-  as 12 or 20 bits) is not played.
+  as 12 or 20 bits, samples stored in containers wider than their width) is not played. A stored sample that ends
+  inside a frame is cut to whole frames, and one shorter than a frame is left out.
+- **The PCM layout is part of the decoder configuration.** For `kPcm` the sample format, sample rate and channel
+  count in `AudioInfo` describe the encoded bytes, not only the decoded ones. A `config_change` may name another
+  canonical layout, and a decoder that cannot follow it in place answers `kUnimplemented` from `WriteSamples` and
+  is recreated, as for any configuration it cannot take in place.
 - **ALAC is decoded by the port.** `codec_config` is the payload of the `alac` box as the demuxer found it: the
   four version and flag bytes and the 24-byte `ALACSpecificConfig`. The codec string is `alac`.
 - **The MP4 demuxer groups PCM frames.** When the sample table stores one frame per sample, the demuxer indexes
@@ -58,7 +63,15 @@ load on every port that does not decode it yet.
   four-character code when it skips an audio or video track. The progressive source asks the port's
   `CapabilityProvider::QueryDecoding` about each announced audio and video stream, and leaves out a stream the
   port refuses, with a warning naming the codec, as long as another stream can be decoded. When the port can
-  decode none of them, every stream is kept and the load fails with `LUX-4001` as before.
+  decode none of them, every stream is kept and the load fails with `LUX-4001` as before. The source decides
+  once, when it opens: a later announcement of the same tracks neither revives a skipped track nor drops one that
+  is playing, so the track lists an application saw stay true for the whole load.
+- **A lossless track never fails a file that opened before.** A PCM or ALAC track with an unreadable sample
+  entry, a zero timescale or a sample table that cannot be indexed is skipped with the same warning, protected
+  ALAC included.
+- **`canPlayType` answers for both.** `alac` and the four `pcm-` names are accepted in `video/mp4` and
+  `audio/mp4` and passed to the port, with the named format in `AudioInfo::sample_format` for PCM, so the codec
+  string a track reports gets the same answer the load would.
 
 The desktop port decodes both with libavcodec: the `alac` decoder, and `pcm_u8`, `pcm_s16le`, `pcm_s32le` and
 `pcm_f32le` for the four canonical layouts, added to the reviewed component list. Neither is patent-encumbered, so

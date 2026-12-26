@@ -263,16 +263,23 @@ stores the samples, and `ToCanonicalPcm` rewrites each sample as it leaves the d
 | 64-bit float | `kF32`, `pcm-f32` | narrowed to 32 bits |
 
 Any other layout (unsigned samples wider than 8 bits, or another width) skips the track, as do more than eight
-channels and a missing sample rate. `twos`, `in24`, `in32`, `fl32` and `fl64` are big-endian unless an `enda` box in
+channels and a missing sample rate. `twos` is big-endian; `in24`, `in32`, `fl32` and `fl64` are big-endian unless an `enda` box in
 the `wave` box says otherwise; `sowt` is little-endian; `raw ` is unsigned at 8 bits and big-endian signed at 16;
 `lpcm` reads its layout from the format flags of the version 2 sound description, whose sample rate and channel count
 replace the 16-bit fields; `ipcm` and `fpcm` read `pcmC`. A sample rate of zero falls back to the media timescale.
+A version 2 description whose sample rate or channel count is out of range skips the track, as does one whose bytes
+per packet differ from the channel count times the sample width, because its samples sit in wider containers.
 
 A QuickTime sample table counts one PCM frame as one sample (`stsz` gives a constant size of 1 or of one frame). For
 such a table `BuildPcmSampleList` indexes blocks of at most 1024 frames that never cross a chunk, each a key frame
 with the summed `stts` duration, so an hour of audio needs about 170,000 index entries and not 172.8 million. A table
-whose samples already hold several frames is indexed as written. A PCM track whose table cannot be indexed is skipped
-with the warning, not treated as a corrupt file.
+whose samples already hold several frames is indexed as written. Only the sample descriptions that the chunk map
+refers to decide this, so an unused description of another format does not stop the grouping. A PCM or ALAC track
+whose table cannot be indexed, or whose media timescale is zero, is skipped with the warning, not treated as a
+corrupt file.
+
+A port receives whole frames only. A stored sample that ends inside a frame is cut to its whole frames, and a sample
+shorter than one frame is left out.
 
 ## ADTS, MPEG audio and ID3
 
@@ -339,7 +346,7 @@ unknown.
 |------|----------------|
 | `caption_reorder_test` | Presentation-order release, the decode-time watermark, equal times, discontinuity drains and the bounded backlog. |
 | `mp4_demuxer_test`, `mp4_fragment_test` | Exact timing, edit lists, signed composition offsets, `co64`, `stz2`, chunk runs, key frames, seeking, `sidx`, `emsg`, `prft`, captions, segments after an initialisation segment, one-byte feeding, zero-copy slices, the step budget, and that every truncation and every corrupted byte gives samples or `DataLoss`. |
-| `mp4_lossless_audio_test` | PCM from every supported sample entry, conversion of big-endian and 24-bit samples, block grouping across chunks and an hour-long table, ALAC with its configuration in the entry or in a `wave` box, and the warning and skip for audio that cannot be played, including a PCM track with a broken table. |
+| `mp4_lossless_audio_test` | PCM from every supported sample entry, conversion of big-endian and 24-bit samples, block grouping across chunks and an hour-long table, ALAC with its configuration in the entry or in a `wave` box, and the warning and skip for audio that cannot be played, including a PCM track with a broken table, a lossless track without a timescale, protected ALAC without its box and version 2 descriptions with fields out of range or wider containers, and samples cut to whole frames. |
 | `mp4_box_test` | Header forms, size and nesting limits, `esds` forms and the malformed-file cases: truncated or oversized boxes, size overflow, children larger than their parent, excessive nesting, impossible counts, zero timescale. |
 | `mp4_source_test` | The demuxer behind the real `BufferedReader` and the fake data source: `moov` at the end opens with at most three range requests. |
 | `mp4_golden_test` | Generated clips (`test/umbra/demux/fixtures/generate.sh`, FFmpeg `lavfi`, bit-exact) compared with `ffprobe -show_packets`: `pts`, `dts`, duration, size and key flag of every packet of a progressive file with `moov` last, a fast-start file, a fragmented file with `sidx`, an AAC file with priming and a six-codec file. |

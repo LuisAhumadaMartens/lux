@@ -222,13 +222,19 @@ absl::StatusOr<std::shared_ptr<const SampleList>> BuildSampleList(
 
 bool StoresSinglePcmFrames(const RawSampleTable& table,
                            std::span<const uint32_t> frame_bytes) {
-  if (frame_bytes.empty() || table.constant_size == 0) {
+  if (frame_bytes.empty() || table.constant_size == 0 || table.stsc.empty()) {
     return false;
   }
-  return std::ranges::all_of(frame_bytes, [&table](uint32_t bytes) {
-    return bytes != 0 &&
-           (table.constant_size == 1 || table.constant_size == bytes);
-  });
+  return std::ranges::all_of(
+      table.stsc, [&table, frame_bytes](const StscEntry& entry) {
+        if (entry.description_index < 1 ||
+            entry.description_index > frame_bytes.size()) {
+          return false;
+        }
+        const uint32_t bytes = frame_bytes[entry.description_index - 1];
+        return bytes != 0 &&
+               (table.constant_size == 1 || table.constant_size == bytes);
+      });
 }
 
 absl::StatusOr<std::shared_ptr<const SampleList>> BuildPcmSampleList(

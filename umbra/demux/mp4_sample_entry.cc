@@ -128,6 +128,8 @@ struct AudioEntry {
   uint16_t version = 0;
   uint32_t bits_per_sample = 0;
   uint32_t lpcm_flags = 0;
+  uint32_t bytes_per_packet = 0;
+  bool extended_fields_valid = true;
   std::vector<ChildBox> children;
 };
 
@@ -169,10 +171,13 @@ absl::Status ReadSoundExtras(codec::RecordReader& reader, AudioEntry& entry) {
   LUX_RETURN_IF_ERROR(reader.Skip(4));
   LUX_ASSIGN_OR_RETURN(entry.bits_per_sample, reader.U32());
   LUX_ASSIGN_OR_RETURN(entry.lpcm_flags, reader.U32());
-  LUX_RETURN_IF_ERROR(reader.Skip(8));
+  LUX_ASSIGN_OR_RETURN(entry.bytes_per_packet, reader.U32());
+  LUX_RETURN_IF_ERROR(reader.Skip(4));
   const auto rate = std::bit_cast<double>(rate_bits);
-  if (rate >= 1.0 && rate <= kMaxSoundSampleRate && channels >= 1 &&
-      channels <= static_cast<uint32_t>(codec::kMaxPcmChannels)) {
+  entry.extended_fields_valid =
+      rate >= 1.0 && rate <= kMaxSoundSampleRate && channels >= 1 &&
+      channels <= static_cast<uint32_t>(codec::kMaxPcmChannels);
+  if (entry.extended_fields_valid) {
     entry.sample_rate = static_cast<int32_t>(rate);
     entry.channels = static_cast<int32_t>(channels);
   }
@@ -688,17 +693,20 @@ absl::StatusOr<SampleEntryInfo> BuildPcm(uint32_t fourcc,
                            : QuickTimePcmLayout(fourcc, audio));
   LUX_RETURN_IF_ERROR(codec::ValidatePcmLayout(layout));
   const int32_t rate = PcmSampleRate(audio, context);
-  if (audio.channels < 1 || audio.channels > codec::kMaxPcmChannels ||
-      rate <= 0) {
+  if (!audio.extended_fields_valid || audio.channels < 1 ||
+      audio.channels > codec::kMaxPcmChannels || rate <= 0) {
     return codec::Unsupported("PCM channel count or sample rate");
+  }
+  const auto frame_bytes = static_cast<uint32_t>(
+      static_cast<size_t>(audio.channels) * codec::PcmBytesPerSample(layout));
+  if (audio.version == 2 && audio.bytes_per_packet != 0 &&
+      audio.bytes_per_packet != frame_bytes) {
+    return codec::Unsupported("PCM samples stored in wider containers");
   }
   SampleEntryInfo entry =
       MakeEntry(context, codec::ToCodec(layout), {},
                 codec::ToAudioInfo(layout, rate, audio.channels));
-  entry.pcm = PcmEntry{
-      .layout = layout,
-      .frame_bytes = static_cast<uint32_t>(static_cast<size_t>(audio.channels) *
-                                           codec::PcmBytesPerSample(layout))};
+  entry.pcm = PcmEntry{.layout = layout, .frame_bytes = frame_bytes};
   return entry;
 }
 
@@ -737,9 +745,6 @@ absl::StatusOr<SampleEntryInfo> ParseAudio(uint32_t fourcc,
   }
   if (fourcc == kEc3) {
     return BuildEac3(audio, context);
-  }
-  if (fourcc == kAlac) {
-    return BuildAlac(audio, context);
   }
   return BuildFlac(audio, context);
 }
@@ -820,6 +825,12 @@ absl::StatusOr<SampleEntryInfo> ParseProtected(
       (fourcc == kEnca) != IsAudioFourCc(original)) {
     return absl::UnimplementedError(absl::StrCat(
         "unsupported protected sample entry format ", FourCcString(original)));
+  }
+  if (original == kAlac) {
+    LUX_ASSIGN_OR_RETURN(SampleEntryInfo lossless,
+                         ParseLosslessAudio(original, payload, context));
+    lossless.protection = std::move(*protection);
+    return lossless;
   }
   LUX_ASSIGN_OR_RETURN(SampleEntryInfo entry,
                        fourcc == kEncv

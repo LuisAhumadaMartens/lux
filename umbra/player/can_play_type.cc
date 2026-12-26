@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -32,10 +33,12 @@ const std::array<Container, 8>& Containers() {
       {.essence = "video/mp4",
        .codecs = {CodecId::kH264, CodecId::kHevc, CodecId::kVp9, CodecId::kAv1,
                   CodecId::kAac, CodecId::kOpus, CodecId::kAc3, CodecId::kEac3,
-                  CodecId::kFlac, CodecId::kMp3, CodecId::kAlac}},
+                  CodecId::kFlac, CodecId::kMp3, CodecId::kAlac,
+                  CodecId::kPcm}},
       {.essence = "audio/mp4",
        .codecs = {CodecId::kAac, CodecId::kOpus, CodecId::kAc3, CodecId::kEac3,
-                  CodecId::kFlac, CodecId::kMp3, CodecId::kAlac}},
+                  CodecId::kFlac, CodecId::kMp3, CodecId::kAlac,
+                  CodecId::kPcm}},
       {.essence = "video/webm",
        .codecs = {CodecId::kVp8, CodecId::kVp9, CodecId::kAv1, CodecId::kVorbis,
                   CodecId::kOpus}},
@@ -128,11 +131,13 @@ penumbra::CapabilityRequest MakeRequest(const codec::CodecDescription& codec,
   if (IsVideoCodec(id)) {
     request.stream.format = penumbra::VideoInfo{};
   } else {
-    request.stream.format =
-        penumbra::AudioInfo{.sample_rate = 48000,
-                            .channel_count = 2,
-                            .channel_mask = 3,
-                            .sample_format = penumbra::SampleFormat::kF32};
+    const auto* pcm = std::get_if<codec::PcmCodec>(&codec);
+    request.stream.format = penumbra::AudioInfo{
+        .sample_rate = 48000,
+        .channel_count = 2,
+        .channel_mask = 3,
+        .sample_format =
+            pcm != nullptr ? pcm->format : penumbra::SampleFormat::kF32};
   }
   request.mime_type = std::string(essence);
   return request;

@@ -75,7 +75,9 @@ the build contains (asked of FFmpeg through `DecoderProbe`), named `ffmpeg.<deco
 `ffmpeg.vp8`, `ffmpeg.vp9`, `ffmpeg.theora`, `ffmpeg.aac`, `ffmpeg.vorbis`, `ffmpeg.opus`, `ffmpeg.mp3float`,
 `ffmpeg.ac3`, `ffmpeg.eac3`, `ffmpeg.flac`, `ffmpeg.alac` and `ffmpeg.pcm`. The PCM candidate opens `pcm_u8`,
 `pcm_s16le`, `pcm_s32le` or `pcm_f32le` to match the stream's `AudioInfo::sample_format`, and `CreateDecoder` fails
-with `kInvalidArgument` for a PCM stream in any other format. Each has
+with `kInvalidArgument` for a PCM stream in any other format. A configuration change that names another sample
+format, sample rate or channel count is refused in place with `kUnimplemented`, so the decoder is recreated for the
+new layout. Each has
 `kind = kBundledSoftware`, `output = kCpuBuffer`, `secure = false`, its one codec and no size limit. Text streams have
 no candidates. `CreateDecoder` fails with `kNotFound` for an unknown candidate, `kInvalidArgument` for a codec the
 candidate does not decode, a missing callback or a thread count outside 0 to 64, and `kFailedPrecondition` for an

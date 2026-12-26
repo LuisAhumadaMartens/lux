@@ -268,7 +268,8 @@ Number of channels.
 Channel layout as WAVE and FFmpeg channel bits; 0 when unspecified.
 
 \var SampleFormat penumbra::AudioInfo::sample_format
-Layout of decoded samples.
+Layout of decoded samples. For `CodecId::kPcm` it is also the layout of the encoded samples, and so part of the
+decoder configuration.
 
 \struct penumbra::TextInfo
 Placeholder description of a text track, until D-15 defines the cue model.

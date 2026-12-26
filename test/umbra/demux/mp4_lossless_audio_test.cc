@@ -76,6 +76,23 @@ Bytes AlacEntry(const Bytes& record) {
                                              {FullBox("alac", 0, 0, record)}));
 }
 
+Bytes PaddedLpcmEntry() {
+  Bytes payload = LpcmSampleEntryPayload(2, 24, kLpcmSigned, 48000.0);
+  payload[payload.size() - 5] = 8;
+  return Box("lpcm", payload);
+}
+
+Bytes ProtectedEntryWithoutAlacBox() {
+  const Bytes scheme = {'c', 'e', 'n', 'c', 0, 1, 0, 0};
+  Bytes encryption = {0, 0, 1, 8};
+  encryption.resize(encryption.size() + 16, 0x11);
+  const Bytes sinf =
+      Box("sinf", Concat({Box("frma", Writer().Text("alac").Data()),
+                          FullBox("schm", 0, 0, scheme),
+                          Box("schi", FullBox("tenc", 0, 0, encryption))}));
+  return Box("enca", SoundSampleEntryPayload(2, 16, 44100, {sinf}));
+}
+
 Bytes FramesOf(const BuiltFile& file, uint32_t track_id, size_t first,
                size_t count) {
   Bytes data;
@@ -390,6 +407,14 @@ TEST(Mp4LosslessAudioTest, WarnsAndSkipsAudioItCannotPlay) {
       {"no pcmC", QuickTimeEntry("ipcm", 2, 16), "ipcm"},
       {"no alac box", QuickTimeEntry("alac", 2, 16), "alac"},
       {"bad alac", AlacEntry(AlacRecord(12, 2)), "alac"},
+      {"protected alac without its box", ProtectedEntryWithoutAlacBox(),
+       "enca"},
+      {"nine lpcm channels",
+       Box("lpcm", LpcmSampleEntryPayload(9, 16, kLpcmSigned, 48000.0)),
+       "lpcm"},
+      {"lpcm without a rate",
+       Box("lpcm", LpcmSampleEntryPayload(2, 16, kLpcmSigned, 0.5)), "lpcm"},
+      {"lpcm in wider containers", PaddedLpcmEntry(), "lpcm"},
       {"mu-law", QuickTimeEntry("ulaw", 1, 16), "ulaw"},
   };
   for (const Case& entry : cases) {
@@ -456,6 +481,84 @@ TEST(Mp4LosslessAudioTest, APcmTrackWithABrokenTableIsSkippedNotFatal) {
   EXPECT_NE(FieldOf(warnings[0], "reason").find("stts"), std::string::npos);
 }
 
+TEST(Mp4LosslessAudioTest, ALosslessTrackWithoutATimescaleIsSkippedNotFatal) {
+  for (const Bytes& entry :
+       {QuickTimeEntry("sowt", 2, 16), AlacEntry(AlacRecord(16, 2))}) {
+    const LogCapture log;
+    ProgressiveSpec spec;
+    TrackSpec audio = PcmTrack(entry, 4, 50);
+    audio.samples_per_chunk = 50;
+    spec.tracks = {VideoTrack(4), audio};
+    Bytes bytes = BuildProgressive(spec).Flatten();
+    const Bytes name = {'m', 'd', 'h', 'd'};
+    const auto found = std::ranges::find_end(bytes, name);
+    ASSERT_FALSE(found.empty());
+    const auto timescale = found.begin() + 16;
+    ASSERT_LT(timescale + 4, bytes.end());
+    ASSERT_EQ(*(timescale + 2), 44100 >> 8);
+    std::fill_n(timescale, 4, 0);
+    RecordingOutput output;
+    Mp4Demuxer demuxer(output);
+    const DriveResult result = DriveBytes(demuxer, bytes, 4096);
+    ASSERT_TRUE(result.status.ok()) << result.status;
+    ASSERT_EQ(output.streams.size(), 1U);
+    EXPECT_EQ(output.streams[0].track_id, kVideoId);
+    EXPECT_EQ(output.samples.size(), 4U);
+    EXPECT_EQ(demuxer.Stats().skipped_tracks, 1U);
+    const std::vector<observability::LogRecord> warnings = log.Warnings();
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_NE(FieldOf(warnings[0], "reason").find("timescale"),
+              std::string::npos);
+  }
+}
+
+TEST(Mp4LosslessAudioTest, APcmSampleIsCutToWholeFrames) {
+  for (const std::string_view fourcc : {"sowt", "twos"}) {
+    ProgressiveSpec spec;
+    TrackSpec audio = PcmTrack(QuickTimeEntry(fourcc, 2, 16), 4, 3);
+    audio.constant_sample_size = 0;
+    for (SampleSpec& sample : audio.samples) {
+      sample.size = 402;
+      sample.duration = 100;
+    }
+    spec.tracks = {audio};
+    const BuiltFile file = BuildProgressive(spec);
+    const Parsed parsed(file);
+    ASSERT_TRUE(parsed.result.status.ok()) << parsed.result.status;
+    ASSERT_EQ(parsed.output.samples.size(), 3U) << fourcc;
+    for (size_t index = 0; index < 3; ++index) {
+      const Bytes stored = FramesOf(file, kAudioId, index, 1);
+      const Bytes sent = DataOf(parsed.output.samples[index]);
+      ASSERT_EQ(sent.size(), 400U) << fourcc;
+      const bool swapped = fourcc == "twos";
+      EXPECT_EQ(sent[0], stored[swapped ? 1 : 0]) << fourcc;
+      EXPECT_EQ(sent[399], stored[swapped ? 398 : 399]) << fourcc;
+    }
+  }
+}
+
+TEST(Mp4LosslessAudioTest, APcmSampleShorterThanOneFrameIsLeftOut) {
+  for (const std::string_view fourcc : {"sowt", "in24"}) {
+    ProgressiveSpec spec;
+    TrackSpec audio = PcmTrack(QuickTimeEntry(fourcc, 2, 16), 4, 3);
+    audio.constant_sample_size = 0;
+    for (SampleSpec& sample : audio.samples) {
+      sample.size = 3;
+      sample.duration = 1;
+    }
+    audio.samples[1].size = 12;
+    spec.tracks = {VideoTrack(4), audio};
+    const Parsed parsed(BuildProgressive(spec));
+    ASSERT_TRUE(parsed.result.status.ok()) << fourcc << parsed.result.status;
+    size_t audio_samples = 0;
+    for (const penumbra::EncodedSample& sample : parsed.output.samples) {
+      audio_samples += sample.track_id == kAudioId ? 1 : 0;
+    }
+    EXPECT_EQ(audio_samples, 1U) << fourcc;
+    EXPECT_EQ(parsed.output.samples.size(), 5U) << fourcc;
+  }
+}
+
 SttsEntry Durations(uint32_t count, uint32_t delta) {
   SttsEntry entry;
   entry.count = count;
@@ -497,8 +600,23 @@ TEST(PcmSampleListTest, OnlyConstantSingleFrameTablesAreRegrouped) {
   EXPECT_FALSE(StoresSinglePcmFrames(table, four));
   table.constant_size = 1;
   EXPECT_FALSE(StoresSinglePcmFrames(table, {}));
-  const std::vector<uint32_t> mixed = {4, 0};
-  EXPECT_FALSE(StoresSinglePcmFrames(table, mixed));
+  const std::vector<uint32_t> unused_unplayable = {4, 0};
+  EXPECT_TRUE(StoresSinglePcmFrames(table, unused_unplayable));
+  table.stsc = {Chunks(1, 2000, 1), Chunks(2, 2000, 2)};
+  EXPECT_FALSE(StoresSinglePcmFrames(table, unused_unplayable));
+  table.stsc = {Chunks(1, 2000, 3)};
+  EXPECT_FALSE(StoresSinglePcmFrames(table, unused_unplayable));
+  table.stsc.clear();
+  EXPECT_FALSE(StoresSinglePcmFrames(table, four));
+}
+
+TEST(PcmSampleListTest, AnUnusedDescriptionDoesNotStopRegrouping) {
+  const std::vector<uint32_t> unused_unplayable = {4, 0};
+  const auto list = BuildPcmSampleList(PcmTable(3000), unused_unplayable, 100);
+  ASSERT_TRUE(list.ok()) << list.status();
+  ASSERT_EQ((*list)->size(), 3U);
+  EXPECT_EQ((**list)[0].size, 1024U * 4);
+  EXPECT_EQ((**list)[0].description, 1);
 }
 
 TEST(PcmSampleListTest, AnHourOfAudioFitsTheSampleLimit) {

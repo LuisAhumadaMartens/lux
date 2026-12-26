@@ -235,30 +235,18 @@ class ProgressiveSource::Impl final
       video_track_id_.reset();
       audio_input_.reset();
       video_input_.reset();
+      SkipUndecodable(streams);
     }
     text_streams_.clear();
     if (text_observer_ != nullptr) {
       text_observer_->OnTextStreams(streams);
     }
-    const bool keep_undecodable = std::ranges::none_of(
-        streams, [this](const penumbra::StreamInfo& stream) {
-          return stream.type() != penumbra::StreamType::kText &&
-                 PortDecodes(stream);
-        });
     for (penumbra::StreamInfo& stream : streams) {
       if (stream.type() == penumbra::StreamType::kText) {
         text_streams_.emplace(stream.track_id, stream);
         continue;
       }
-      if (!keep_undecodable && !PortDecodes(stream)) {
-        if (!opened_) {
-          LUX_LOG(kDecode, kWarning)
-                  .Field("track", stream.track_id)
-                  .Field("type", penumbra::StreamTypeName(stream.type()))
-                  .Field("codec", penumbra::CodecName(stream.codec))
-                  .Field("codec_string", stream.codec_string)
-              << "skipping a track this device cannot decode";
-        }
+      if (skipped_tracks_.contains(stream.track_id)) {
         continue;
       }
       if (!opened_) {
@@ -356,6 +344,9 @@ class ProgressiveSource::Impl final
       }
       return;
     }
+    if (skipped_tracks_.contains(input)) {
+      return;
+    }
     if (sample.config_change != nullptr) {
       Configure(input, sample.config_change);
     }
@@ -418,6 +409,29 @@ class ProgressiveSource::Impl final
       }
     }
     return std::nullopt;
+  }
+
+  void SkipUndecodable(const std::vector<penumbra::StreamInfo>& streams) {
+    skipped_tracks_.clear();
+    const auto decodable = [this](const penumbra::StreamInfo& stream) {
+      return stream.type() != penumbra::StreamType::kText &&
+             PortDecodes(stream);
+    };
+    if (std::ranges::none_of(streams, decodable)) {
+      return;
+    }
+    for (const penumbra::StreamInfo& stream : streams) {
+      if (stream.type() == penumbra::StreamType::kText || decodable(stream)) {
+        continue;
+      }
+      skipped_tracks_.insert(stream.track_id);
+      LUX_LOG(kDecode, kWarning)
+              .Field("track", stream.track_id)
+              .Field("type", penumbra::StreamTypeName(stream.type()))
+              .Field("codec", penumbra::CodecName(stream.codec))
+              .Field("codec_string", stream.codec_string)
+          << "skipping a track this device cannot decode";
+    }
   }
 
   bool PortDecodes(const penumbra::StreamInfo& stream) const {
@@ -1107,6 +1121,7 @@ class ProgressiveSource::Impl final
   std::shared_ptr<ProgressiveTextObserver> text_observer_;
   std::shared_ptr<const penumbra::CapabilityProvider> capabilities_;
   std::map<uint32_t, penumbra::StreamInfo> text_streams_;
+  std::set<uint32_t> skipped_tracks_;
 };
 
 absl::StatusOr<std::unique_ptr<ProgressiveSource>> ProgressiveSource::Create(
